@@ -15,21 +15,13 @@ module.exports = {
       return interaction.reply({ content: '❌ 봇 소유자만 사용 가능합니다.', flags: 64 }).catch(() => {});
     }
 
-    const guild = interaction.guild;
-    const res = airdrop.startCollect(guild);
+    airdrop.startCollect(interaction.guild);
 
-    const embed = new EmbedBuilder()
-      .setColor(0x3b82f6)
-      .setTitle('🎯 에어드랍 추첨 시작!')
-      .setDescription(
-        `지금부터 **채팅하는 사람**은 자동으로 추첨 대상에 포함돼요!\n` +
-        `채팅 치고 포인트 에어드랍 받아가세요! 💸🪂`
-      )
-      .addFields({ name: '현재 참여 인원', value: `${res.total}명`, inline: true })
-      .setFooter({ text: '활동중인 유저 + 지금부터 채팅하는 모두가 대상!' })
-      .setTimestamp();
-
-    // 전체 공개 (참여 유도)
-    return interaction.reply({ embeds: [embed] }).catch(() => {});
+    // 전체 공개 (참여 유도) — 이후 실시간으로 인원 갱신
+    await interaction.reply({ embeds: [airdrop.getStatusEmbed()] }).catch(() => {});
+    try {
+      const msg = await interaction.fetchReply();
+      airdrop.attachStatusMessage(msg);
+    } catch (_) { /* noop */ }
   },
 };

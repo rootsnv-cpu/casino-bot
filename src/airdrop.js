@@ -1,5 +1,6 @@
 'use strict';
 
+const { EmbedBuilder } = require('discord.js');
 const { db, queries } = require('./database');
 
 // ─── 수집 상태 (메모리, 단발성) ───
@@ -9,10 +10,54 @@ const state = {
   startedAt: 0,
 };
 
+// ─── 실시간 상태 메시지 (추첨대기 임베드 자동 갱신) ───
+let _liveMsg   = null;
+let _liveTimer = null;
+let _lastSize  = -1;
+
 const ONLINE_STATUSES = new Set(['online', 'idle', 'dnd']);
+
+// ─── 모집 현황 임베드 (실시간 갱신용) ───
+function getStatusEmbed(closed = false) {
+  return new EmbedBuilder()
+    .setColor(closed ? 0x6b7280 : 0x3b82f6)
+    .setTitle(closed ? '🏁 에어드랍 모집 마감' : '🎯 에어드랍 추첨 모집 중!')
+    .setDescription(
+      closed
+        ? '모집이 마감됐어요. 추첨 결과를 확인하세요! 🎉'
+        : '지금부터 **채팅하는 사람**은 자동으로 추첨 대상에 포함돼요!\n' +
+          '채팅 치고 포인트 에어드랍 받아가세요! 💸🪂'
+    )
+    .addFields({ name: '현재 참여 인원', value: `**${state.pool.size}명**`, inline: true })
+    .setFooter({ text: closed ? '추첨 실행됨' : '실시간 갱신 중 · 🎉 추첨 실행 시 마감' })
+    .setTimestamp();
+}
+
+// ─── 상태 메시지 연결: 4초마다 인원 변동 시 임베드 자동 수정 ───
+function attachStatusMessage(msg) {
+  _liveMsg  = msg || null;
+  _lastSize = -1;
+  if (_liveTimer) clearInterval(_liveTimer);
+  if (!_liveMsg) return;
+  _liveTimer = setInterval(() => {
+    if (!state.active || !_liveMsg) return;
+    if (state.pool.size === _lastSize) return;   // 변동 없으면 스킵 (rate-limit 보호)
+    _lastSize = state.pool.size;
+    _liveMsg.edit({ embeds: [getStatusEmbed(false)] }).catch(() => {});
+  }, 4000);
+}
+
+// ─── 갱신 중단 (closed=true면 마감 임베드로 최종 수정) ───
+function _stopLiveStatus(closed = true) {
+  if (_liveTimer) { clearInterval(_liveTimer); _liveTimer = null; }
+  if (closed && _liveMsg) _liveMsg.edit({ embeds: [getStatusEmbed(true)] }).catch(() => {});
+  _liveMsg  = null;
+  _lastSize = -1;
+}
 
 // ─── 수집 시작: 풀 리셋 + 현재 온라인 멤버 수집 ───
 function startCollect(guild) {
+  _stopLiveStatus(false);   // 이전 모집 갱신 타이머 정리 (마감 임베드 X)
   state.pool = new Set();
   state.active = true;
   state.startedAt = Date.now();
@@ -46,6 +91,7 @@ function getStatus() {
 }
 
 function reset() {
+  _stopLiveStatus(true);   // 마감 임베드로 최종 수정 (pool 비우기 전)
   state.active = false;
   state.pool = new Set();
 }
@@ -121,4 +167,4 @@ function draw(client, n, total) {
   return { ok: true, winners, requested: n, actualN, total };
 }
 
-module.exports = { startCollect, addActivity, draw, reset, getStatus };
+module.exports = { startCollect, addActivity, draw, reset, getStatus, getStatusEmbed, attachStatusMessage };

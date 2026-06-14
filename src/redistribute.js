@@ -10,19 +10,31 @@ const DAY = 24 * 3600;
 function getSeizeDays()  { const r = queries.getSetting.get('redist_seize_days');  return r ? (parseInt(r.value) || 7) : 7; }
 function getActiveDays() { const r = queries.getSetting.get('redist_active_days'); return r ? (parseInt(r.value) || 2) : 2; }
 
-// ─── 몰수 대상: N일간 채팅·음성 둘 다 무활동 & 잔액>0 (소유자 제외) ───
-function getSeizeTargets() {
+// ─── 활동 유저 id 집합 (N일 내 채팅/음성 보상 받은 user.id) ───
+function getActiveUserIdSet() {
   const since = Math.floor(Date.now() / 1000) - getSeizeDays() * DAY;
-  return db.prepare(`
-    SELECT u.id, u.discord_id, u.username, u.balance
-    FROM users u
-    WHERE u.balance > 0
-      AND u.discord_id != ?
-      AND u.id NOT IN (
-        SELECT DISTINCT user_id FROM transactions
-        WHERE type IN ('chat_reward','voice_reward') AND created_at >= ?
-      )
-  `).all(OWNER_ID, since);
+  const rows = db.prepare(`
+    SELECT DISTINCT user_id FROM transactions
+    WHERE type IN ('chat_reward','voice_reward') AND created_at >= ?
+  `).all(since);
+  return new Set(rows.map(r => r.user_id));
+}
+
+// ─── 몰수 대상: 잔액>0 (소유자 제외) 중 'N일 무활동' OR '서버 탈퇴자' ───
+// memberIdSet: 현재 길드 멤버 discord_id Set. 없으면(null) 탈퇴 감지 생략(기존 동작)
+function getSeizeTargets(memberIdSet = null) {
+  const activeSet = getActiveUserIdSet();
+  const rows = db.prepare(`
+    SELECT id, discord_id, username, balance FROM users
+    WHERE balance > 0 AND discord_id != ?
+  `).all(OWNER_ID);
+  const victims = [];
+  for (const u of rows) {
+    const inactive = !activeSet.has(u.id);
+    const left = memberIdSet ? !memberIdSet.has(u.discord_id) : false;
+    if (inactive || left) victims.push({ ...u, left });
+  }
+  return victims;
 }
 
 // ─── 분배 후보: 최근 N일 채팅 활동자 (discord_id) ───
@@ -36,13 +48,16 @@ function getActiveCandidates() {
 }
 
 // ─── 미리보기 집계 ───
-function preview() {
-  const victims = getSeizeTargets();
+function preview(memberIdSet = null) {
+  const victims = getSeizeTargets(memberIdSet);
   const seizeTotal = victims.reduce((a, v) => a + v.balance, 0);
+  const leftCount  = victims.filter(v => v.left).length;
   const candidates = getActiveCandidates();
   return {
     seizeCount: victims.length,
     seizeTotal,
+    leftCount,                                  // 서버 탈퇴자 수
+    inactiveCount: victims.length - leftCount,  // 잔류 무활동자 수
     candCount: candidates.length,
     seizeDays: getSeizeDays(),
     activeDays: getActiveDays(),
@@ -75,8 +90,8 @@ function randomSplit(total, n) {
 
 // ─── 실제 실행 (단일 트랜잭션) ───
 // 반환: { ok, error?, seizeCount, seizeTotal, winners:[{id,amount}], actualN, requested }
-function execute(n) {
-  const victims = getSeizeTargets();
+function execute(n, memberIdSet = null) {
+  const victims = getSeizeTargets(memberIdSet);
   const seizeTotal = victims.reduce((a, v) => a + v.balance, 0);
   if (victims.length === 0 || seizeTotal <= 0) {
     return { ok: false, error: 'no_seize' };
@@ -95,12 +110,14 @@ function execute(n) {
 
   const picked = shuffle(candidates.slice()).slice(0, actualN);
   const winners = [];
+  const leftCount = victims.filter(v => v.left).length;
 
   const run = db.transaction(() => {
-    // 1) 몰수 — 한 푼도 빠짐없이 전액
+    // 1) 몰수 — 한 푼도 빠짐없이 전액 (무활동 + 서버 탈퇴자)
     for (const v of victims) {
       db.prepare('UPDATE users SET balance = 0 WHERE discord_id = ?').run(v.discord_id);
-      queries.logTransaction.run(v.id, 'redistribute_seized', -v.balance, 0, '포인트 재분배 몰수 (7일 무활동)', null);
+      queries.logTransaction.run(v.id, 'redistribute_seized', -v.balance, 0,
+        v.left ? '포인트 재분배 몰수 (서버 탈퇴)' : '포인트 재분배 몰수 (무활동)', null);
     }
     // 2) 분배
     for (let i = 0; i < picked.length; i++) {
@@ -114,7 +131,7 @@ function execute(n) {
   });
   run();
 
-  return { ok: true, seizeCount: victims.length, seizeTotal, winners, actualN, requested: n };
+  return { ok: true, seizeCount: victims.length, seizeTotal, leftCount, winners, actualN, requested: n };
 }
 
 // ─── 버튼 핸들러 (index.js isButton에서 위임) ───
@@ -134,7 +151,14 @@ async function handleButton(interaction) {
     // 먼저 버튼 비활성화 (중복 클릭 방지)
     await interaction.update({ content: '⏳ 재분배 처리 중...', embeds: [], components: [] }).catch(() => {});
 
-    const res = execute(n);
+    // 현재 길드 멤버 목록 → 서버 탈퇴자 감지용 (실패 시 탈퇴 감지 생략)
+    let memberIdSet = null;
+    try {
+      const members = await interaction.guild.members.fetch();
+      if (members && members.size > 0) memberIdSet = new Set(members.keys());
+    } catch (_) { /* 멤버 조회 실패 → 무활동 기준만 적용 */ }
+
+    const res = execute(n, memberIdSet);
 
     if (!res.ok) {
       const msg = res.error === 'no_seize'      ? '❌ 몰수 대상이 없습니다. (7일 무활동 & 잔액 보유자 없음)'
@@ -151,8 +175,10 @@ async function handleButton(interaction) {
       .setColor(0xef4444)
       .setTitle('💸 포인트 재분배 완료!')
       .setDescription(
-        `**${res.seizeCount}명**의 잠수 유저에게서 몰수한 **${res.seizeTotal.toLocaleString()} P** 를\n` +
-        `최근 활동한 **${res.actualN}명**에게 랜덤 분배했습니다! 🎲\n\n` +
+        `**${res.seizeCount}명**(잠수+탈퇴)에게서 몰수한 **${res.seizeTotal.toLocaleString()} P** 를\n` +
+        `최근 활동한 **${res.actualN}명**에게 랜덤 분배했습니다! 🎲` +
+        (res.leftCount ? `\n_(서버 탈퇴자 ${res.leftCount}명 포함)_` : '') +
+        `\n\n` +
         lines.join('\n')
       )
       .setFooter({ text: '활동 안 하면 포인트가 재분배됩니다 — 활동 ㄱㄱ!' })

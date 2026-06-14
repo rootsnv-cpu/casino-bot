@@ -24,10 +24,18 @@ module.exports = {
     try { await interaction.deferReply({ flags: 64 }); } catch { return; }
 
     const n = interaction.options.getInteger('인원수');
-    const p = redistribute.preview();
+
+    // 현재 길드 멤버 목록 → 서버 탈퇴자 감지용 (실패 시 무활동 기준만)
+    let memberIdSet = null;
+    try {
+      const members = await interaction.guild.members.fetch();
+      if (members && members.size > 0) memberIdSet = new Set(members.keys());
+    } catch (_) { /* noop */ }
+
+    const p = redistribute.preview(memberIdSet);
 
     if (p.seizeCount === 0 || p.seizeTotal === 0) {
-      return interaction.editReply(`📭 몰수 대상이 없습니다.\n(최근 ${p.seizeDays}일간 채팅·음성 둘 다 무활동 & 잔액 보유자 없음)`);
+      return interaction.editReply(`📭 몰수 대상이 없습니다.\n(최근 ${p.seizeDays}일 무활동 & 잔액 보유자 + 탈퇴자 없음)`);
     }
     if (p.candCount === 0) {
       return interaction.editReply(`📭 분배 대상이 없습니다. (최근 ${p.activeDays}일 채팅 활동자 없음)`);
@@ -41,7 +49,7 @@ module.exports = {
       .setTitle('⚠️ 포인트 재분배 미리보기')
       .setDescription('아래 내용으로 실행할까요? **되돌릴 수 없습니다.**')
       .addFields(
-        { name: `🔻 몰수 대상 (${p.seizeDays}일 무활동)`, value: `**${p.seizeCount}명** / **${p.seizeTotal.toLocaleString()} P**`, inline: false },
+        { name: `🔻 몰수 대상`, value: `**${p.seizeCount}명** / **${p.seizeTotal.toLocaleString()} P**\n_(무활동 ${p.inactiveCount}명 · 서버탈퇴 ${p.leftCount}명)_`, inline: false },
         { name: `🎯 분배 대상 (최근 ${p.activeDays}일 활동)`, value: `${p.candCount}명 중 **${actualN}명** 추첨`, inline: true },
         { name: '👤 1인당 평균', value: `약 ${avg.toLocaleString()} P`, inline: true },
       )

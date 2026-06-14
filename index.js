@@ -1020,18 +1020,9 @@ async function handleAdminPanelButton(interaction, customId) {
   // 🪂 ap_air_start: 에어드랍 추첨 대상 수집 시작 (모달 없이 즉시)
   if (customId === 'ap_air_start') {
     const res = airdrop.startCollect(interaction.guild);
-    const embed = new EmbedBuilder()
-      .setColor(0x3b82f6)
-      .setTitle('🎯 에어드랍 추첨 시작!')
-      .setDescription(
-        '지금부터 **채팅하는 사람**은 자동으로 추첨 대상에 포함돼요!\n' +
-        '채팅 치고 포인트 에어드랍 받아가세요! 💸🪂'
-      )
-      .addFields({ name: '현재 참여 인원', value: `${res.total}명`, inline: true })
-      .setFooter({ text: '활동중인 유저 + 지금부터 채팅하는 모두가 대상! — 🎉 추첨 실행으로 마감' })
-      .setTimestamp();
-    await interaction.channel.send({ embeds: [embed] }).catch(() => {});
-    await interaction.reply({ content: `✅ 추첨 수집 시작 (온라인 ${res.online}명 / 풀 ${res.total}명). 마감하려면 **🎉 추첨 실행**.`, flags: 64 }).catch(() => {});
+    const sent = await interaction.channel.send({ embeds: [airdrop.getStatusEmbed()] }).catch(() => null);
+    if (sent) airdrop.attachStatusMessage(sent);   // 실시간 인원 갱신
+    await interaction.reply({ content: `✅ 추첨 수집 시작 (온라인 ${res.online}명 / 풀 ${res.total}명). 인원은 실시간 갱신돼요. 마감하려면 **🎉 추첨 실행**.`, flags: 64 }).catch(() => {});
     return;
   }
 
@@ -1370,9 +1361,16 @@ async function handleAdminPanelModal(interaction, rawId) {
     const n = parseInt(get('count'));
     if (!Number.isFinite(n) || n < 1) return interaction.editReply('❌ 인원수는 1 이상이어야 합니다.');
 
-    const p = redistribute.preview();
+    // 현재 길드 멤버 목록 → 서버 탈퇴자 감지용 (실패 시 무활동 기준만)
+    let memberIdSet = null;
+    try {
+      const members = await interaction.guild.members.fetch();
+      if (members && members.size > 0) memberIdSet = new Set(members.keys());
+    } catch (_) { /* noop */ }
+
+    const p = redistribute.preview(memberIdSet);
     if (p.seizeCount === 0 || p.seizeTotal === 0) {
-      return interaction.editReply(`📭 몰수 대상이 없습니다.\n(최근 ${p.seizeDays}일간 채팅·음성 둘 다 무활동 & 잔액 보유자 없음)`);
+      return interaction.editReply(`📭 몰수 대상이 없습니다.\n(최근 ${p.seizeDays}일 무활동 & 잔액 보유자 + 탈퇴자 없음)`);
     }
     if (p.candCount === 0) {
       return interaction.editReply(`📭 분배 대상이 없습니다. (최근 ${p.activeDays}일 채팅 활동자 없음)`);
@@ -1384,7 +1382,7 @@ async function handleAdminPanelModal(interaction, rawId) {
       .setTitle('⚠️ 포인트 재분배 미리보기')
       .setDescription('아래 내용으로 실행할까요? **되돌릴 수 없습니다.**')
       .addFields(
-        { name: `🔻 몰수 대상 (${p.seizeDays}일 무활동)`, value: `**${p.seizeCount}명** / **${p.seizeTotal.toLocaleString()} P**`, inline: false },
+        { name: `🔻 몰수 대상`, value: `**${p.seizeCount}명** / **${p.seizeTotal.toLocaleString()} P**\n_(무활동 ${p.inactiveCount}명 · 서버탈퇴 ${p.leftCount}명)_`, inline: false },
         { name: `🎯 분배 대상 (최근 ${p.activeDays}일 활동)`, value: `${p.candCount}명 중 **${actualN}명** 추첨`, inline: true },
         { name: '👤 1인당 평균', value: `약 ${avg.toLocaleString()} P`, inline: true },
       )
