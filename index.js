@@ -19,6 +19,7 @@ const attendance              = require('./src/attendance');
 const { handleBumpMessage }   = require('./src/bump');
 const airdrop                 = require('./src/airdrop');
 const redistribute            = require('./src/redistribute');
+const help                    = require('./src/help');
 const { approveLoan, repayLoan, forceCollect, loanStatusText, calcInterest } = require('./src/loans');
 const {
   makeDeck, handValue, formatHand, isBust, dealerPlay, resolveGame,
@@ -253,6 +254,13 @@ client.on('interactionCreate', async interaction => {
   if (interaction.isButton()) {
     try {
       const customId = interaction.customId;
+
+      // ── 도움말 페이지 네비게이션 ──
+      if (customId === 'help_noop') return;
+      if (customId.startsWith('help|')) {
+        const idx = parseInt(customId.split('|')[1]) || 0;
+        return interaction.update(help.buildHelp(idx)).catch(() => {});
+      }
 
       // ── 포인트 재분배 확인/취소 버튼 ──
       if (customId.startsWith('redist_')) {
