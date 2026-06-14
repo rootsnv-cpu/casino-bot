@@ -6,6 +6,33 @@ const { db, queries } = require('./database');
 const OWNER_ID = '1476855845454217399';
 const DAY = 24 * 3600;
 
+// ─── 멤버 목록 조회: REST 페이지네이션 (게이트웨이 fetch보다 안정적) ───
+async function fetchMemberIdSet(guild) {
+  const ids = new Set();
+  let after = '0';
+  while (true) {
+    const batch = await guild.members.list({ limit: 1000, after });
+    if (!batch || batch.size === 0) break;
+    const keys = [...batch.keys()];
+    for (const id of keys) ids.add(id);
+    after = keys[keys.length - 1];
+    if (batch.size < 1000) break;
+  }
+  return ids;
+}
+
+// ─── 미리보기 시점의 멤버 스냅샷 저장 (실행 시 동일 데이터 사용 보장) ───
+const pendingMembers = new Map(); // userId -> { ids:Set, ts }
+function rememberMembers(userId, idSet) {
+  if (idSet) pendingMembers.set(userId, { ids: idSet, ts: Date.now() });
+}
+function takeMembers(userId) {
+  const e = pendingMembers.get(userId);
+  pendingMembers.delete(userId);
+  if (e && Date.now() - e.ts < 15 * 60 * 1000) return e.ids; // 15분 내 유효
+  return null;
+}
+
 // ─── 설정 ───
 function getSeizeDays()  { const r = queries.getSetting.get('redist_seize_days');  return r ? (parseInt(r.value) || 7) : 7; }
 function getActiveDays() { const r = queries.getSetting.get('redist_active_days'); return r ? (parseInt(r.value) || 2) : 2; }
@@ -37,14 +64,16 @@ function getSeizeTargets(memberIdSet = null) {
   return victims;
 }
 
-// ─── 분배 후보: 최근 N일 채팅 활동자 (discord_id) ───
-function getActiveCandidates() {
+// ─── 분배 후보: 최근 N일 채팅 활동자 (현재 멤버만). 반환 [{discord_id, username}] ───
+// memberIdSet 있으면 서버 나간 사람은 후보에서 제외 (나간 사람에게 분배 방지)
+function getActiveCandidates(memberIdSet = null) {
   const since = Math.floor(Date.now() / 1000) - getActiveDays() * DAY;
-  return db.prepare(`
-    SELECT DISTINCT u.discord_id
+  const rows = db.prepare(`
+    SELECT DISTINCT u.discord_id, u.username
     FROM transactions t JOIN users u ON u.id = t.user_id
     WHERE t.type = 'chat_reward' AND t.created_at >= ?
-  `).all(since).map(r => r.discord_id);
+  `).all(since);
+  return memberIdSet ? rows.filter(r => memberIdSet.has(r.discord_id)) : rows;
 }
 
 // ─── 미리보기 집계 ───
@@ -52,7 +81,8 @@ function preview(memberIdSet = null) {
   const victims = getSeizeTargets(memberIdSet);
   const seizeTotal = victims.reduce((a, v) => a + v.balance, 0);
   const leftCount  = victims.filter(v => v.left).length;
-  const candidates = getActiveCandidates();
+  const candidates = getActiveCandidates(memberIdSet);
+  console.log(`[Redist] preview memberSet=${memberIdSet ? memberIdSet.size : 'null'} seize=${victims.length} left=${leftCount} total=${seizeTotal} cand=${candidates.length}`);
   return {
     seizeCount: victims.length,
     seizeTotal,
@@ -97,7 +127,7 @@ function execute(n, memberIdSet = null) {
     return { ok: false, error: 'no_seize' };
   }
 
-  const candidates = getActiveCandidates();
+  const candidates = getActiveCandidates(memberIdSet);  // 현재 멤버 활동자만 [{discord_id, username}]
   if (candidates.length === 0) {
     return { ok: false, error: 'no_candidates' };
   }
@@ -121,12 +151,13 @@ function execute(n, memberIdSet = null) {
     }
     // 2) 분배
     for (let i = 0; i < picked.length; i++) {
-      const discordId = picked[i];
+      const discordId = picked[i].discord_id;
+      const username  = picked[i].username;
       const amount = shares[i];
       db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(amount, discordId);
       const updated = queries.getUser.get(discordId);
       queries.logTransaction.run(updated.id, 'redistribute_recv', amount, updated.balance, '포인트 재분배 당첨', null);
-      winners.push({ id: discordId, amount });
+      winners.push({ id: discordId, amount, username });
     }
   });
   run();
@@ -151,12 +182,12 @@ async function handleButton(interaction) {
     // 먼저 버튼 비활성화 (중복 클릭 방지)
     await interaction.update({ content: '⏳ 재분배 처리 중...', embeds: [], components: [] }).catch(() => {});
 
-    // 현재 길드 멤버 목록 → 서버 탈퇴자 감지용 (실패 시 탈퇴 감지 생략)
-    let memberIdSet = null;
-    try {
-      const members = await interaction.guild.members.fetch();
-      if (members && members.size > 0) memberIdSet = new Set(members.keys());
-    } catch (_) { /* 멤버 조회 실패 → 무활동 기준만 적용 */ }
+    // 미리보기 때 저장한 멤버 스냅샷 우선 사용 (미리보기=실행 일치 보장)
+    let memberIdSet = takeMembers(interaction.user.id);
+    if (!memberIdSet) {
+      try { memberIdSet = await fetchMemberIdSet(interaction.guild); } catch (e) { console.error('[Redist] handleButton 멤버조회 실패:', e.message); }
+    }
+    console.log(`[Redist] handleButton memberSet=${memberIdSet ? memberIdSet.size : 'null'}`);
 
     const res = execute(n, memberIdSet);
 
@@ -169,7 +200,7 @@ async function handleButton(interaction) {
     }
 
     const sorted = res.winners.slice().sort((a, b) => b.amount - a.amount);
-    const lines = sorted.map((w, i) => `${i + 1}. <@${w.id}> — **+${w.amount.toLocaleString()} P**`);
+    const lines = sorted.map((w, i) => `${i + 1}. <@${w.id}> (${w.username || '알수없음'}) — **+${w.amount.toLocaleString()} P**`);
 
     const embed = new EmbedBuilder()
       .setColor(0xef4444)
@@ -195,4 +226,4 @@ async function handleButton(interaction) {
   }
 }
 
-module.exports = { preview, execute, handleButton, getSeizeTargets, getActiveCandidates, OWNER_ID };
+module.exports = { preview, execute, handleButton, getSeizeTargets, getActiveCandidates, fetchMemberIdSet, rememberMembers, takeMembers, OWNER_ID };

@@ -27,10 +27,8 @@ module.exports = {
 
     // 현재 길드 멤버 목록 → 서버 탈퇴자 감지용 (실패 시 무활동 기준만)
     let memberIdSet = null;
-    try {
-      const members = await interaction.guild.members.fetch();
-      if (members && members.size > 0) memberIdSet = new Set(members.keys());
-    } catch (_) { /* noop */ }
+    try { memberIdSet = await redistribute.fetchMemberIdSet(interaction.guild); }
+    catch (e) { console.error('[Redist] cmd 멤버조회 실패:', e.message); }
 
     const p = redistribute.preview(memberIdSet);
 
@@ -58,6 +56,9 @@ module.exports = {
     if (actualN < n) {
       embed.setFooter({ text: `요청 ${n}명 > 활동자 ${p.candCount}명 → ${actualN}명만 추첨` });
     }
+
+    // 미리보기에서 잡은 멤버 스냅샷 저장 → 실행 시 동일 데이터 사용
+    redistribute.rememberMembers(interaction.user.id, memberIdSet);
 
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`redist_confirm|${actualN}`).setLabel('✅ 실행').setStyle(ButtonStyle.Danger),
