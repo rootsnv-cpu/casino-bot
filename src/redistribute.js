@@ -1,0 +1,172 @@
+'use strict';
+
+const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { db, queries } = require('./database');
+
+const OWNER_ID = '1476855845454217399';
+const DAY = 24 * 3600;
+
+// ─── 설정 ───
+function getSeizeDays()  { const r = queries.getSetting.get('redist_seize_days');  return r ? (parseInt(r.value) || 7) : 7; }
+function getActiveDays() { const r = queries.getSetting.get('redist_active_days'); return r ? (parseInt(r.value) || 2) : 2; }
+
+// ─── 몰수 대상: N일간 채팅·음성 둘 다 무활동 & 잔액>0 (소유자 제외) ───
+function getSeizeTargets() {
+  const since = Math.floor(Date.now() / 1000) - getSeizeDays() * DAY;
+  return db.prepare(`
+    SELECT u.id, u.discord_id, u.username, u.balance
+    FROM users u
+    WHERE u.balance > 0
+      AND u.discord_id != ?
+      AND u.id NOT IN (
+        SELECT DISTINCT user_id FROM transactions
+        WHERE type IN ('chat_reward','voice_reward') AND created_at >= ?
+      )
+  `).all(OWNER_ID, since);
+}
+
+// ─── 분배 후보: 최근 N일 채팅 활동자 (discord_id) ───
+function getActiveCandidates() {
+  const since = Math.floor(Date.now() / 1000) - getActiveDays() * DAY;
+  return db.prepare(`
+    SELECT DISTINCT u.discord_id
+    FROM transactions t JOIN users u ON u.id = t.user_id
+    WHERE t.type = 'chat_reward' AND t.created_at >= ?
+  `).all(since).map(r => r.discord_id);
+}
+
+// ─── 미리보기 집계 ───
+function preview() {
+  const victims = getSeizeTargets();
+  const seizeTotal = victims.reduce((a, v) => a + v.balance, 0);
+  const candidates = getActiveCandidates();
+  return {
+    seizeCount: victims.length,
+    seizeTotal,
+    candCount: candidates.length,
+    seizeDays: getSeizeDays(),
+    activeDays: getActiveDays(),
+  };
+}
+
+// ─── 셔플 ───
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// ─── 총액 → n명 랜덤 분배 (각자 최소 1P, 합=total) ───
+function randomSplit(total, n) {
+  if (n <= 0) return [];
+  if (total < n) return null;
+  if (n === 1) return [total];
+  const cuts = new Set();
+  while (cuts.size < n - 1) cuts.add(1 + Math.floor(Math.random() * (total - 1)));
+  const sorted = [...cuts].sort((a, b) => a - b);
+  const shares = [];
+  let prev = 0;
+  for (const c of sorted) { shares.push(c - prev); prev = c; }
+  shares.push(total - prev);
+  return shares;
+}
+
+// ─── 실제 실행 (단일 트랜잭션) ───
+// 반환: { ok, error?, seizeCount, seizeTotal, winners:[{id,amount}], actualN, requested }
+function execute(n) {
+  const victims = getSeizeTargets();
+  const seizeTotal = victims.reduce((a, v) => a + v.balance, 0);
+  if (victims.length === 0 || seizeTotal <= 0) {
+    return { ok: false, error: 'no_seize' };
+  }
+
+  const candidates = getActiveCandidates();
+  if (candidates.length === 0) {
+    return { ok: false, error: 'no_candidates' };
+  }
+
+  const actualN = Math.min(n, candidates.length);
+  const shares = randomSplit(seizeTotal, actualN);
+  if (!shares) {
+    return { ok: false, error: 'too_small', seizeTotal, actualN };
+  }
+
+  const picked = shuffle(candidates.slice()).slice(0, actualN);
+  const winners = [];
+
+  const run = db.transaction(() => {
+    // 1) 몰수 — 한 푼도 빠짐없이 전액
+    for (const v of victims) {
+      db.prepare('UPDATE users SET balance = 0 WHERE discord_id = ?').run(v.discord_id);
+      queries.logTransaction.run(v.id, 'redistribute_seized', -v.balance, 0, '포인트 재분배 몰수 (7일 무활동)', null);
+    }
+    // 2) 분배
+    for (let i = 0; i < picked.length; i++) {
+      const discordId = picked[i];
+      const amount = shares[i];
+      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(amount, discordId);
+      const updated = queries.getUser.get(discordId);
+      queries.logTransaction.run(updated.id, 'redistribute_recv', amount, updated.balance, '포인트 재분배 당첨', null);
+      winners.push({ id: discordId, amount });
+    }
+  });
+  run();
+
+  return { ok: true, seizeCount: victims.length, seizeTotal, winners, actualN, requested: n };
+}
+
+// ─── 버튼 핸들러 (index.js isButton에서 위임) ───
+async function handleButton(interaction) {
+  const customId = interaction.customId;
+
+  if (interaction.user.id !== OWNER_ID) {
+    return interaction.reply({ content: '❌ 봇 소유자만 사용 가능합니다.', flags: 64 }).catch(() => {});
+  }
+
+  if (customId === 'redist_cancel') {
+    return interaction.update({ content: '❌ 포인트 재분배가 취소되었습니다.', embeds: [], components: [] }).catch(() => {});
+  }
+
+  if (customId.startsWith('redist_confirm|')) {
+    const n = parseInt(customId.split('|')[1]) || 1;
+    // 먼저 버튼 비활성화 (중복 클릭 방지)
+    await interaction.update({ content: '⏳ 재분배 처리 중...', embeds: [], components: [] }).catch(() => {});
+
+    const res = execute(n);
+
+    if (!res.ok) {
+      const msg = res.error === 'no_seize'      ? '❌ 몰수 대상이 없습니다. (7일 무활동 & 잔액 보유자 없음)'
+                : res.error === 'no_candidates' ? '❌ 분배 대상(최근 활동자)이 없습니다.'
+                : res.error === 'too_small'     ? `❌ 몰수 총액(${res.seizeTotal.toLocaleString()}P)이 ${res.actualN}명에게 분배하기엔 너무 적습니다.`
+                : '❌ 재분배 중 오류가 발생했습니다.';
+      return interaction.editReply({ content: msg }).catch(() => {});
+    }
+
+    const sorted = res.winners.slice().sort((a, b) => b.amount - a.amount);
+    const lines = sorted.map((w, i) => `${i + 1}. <@${w.id}> — **+${w.amount.toLocaleString()} P**`);
+
+    const embed = new EmbedBuilder()
+      .setColor(0xef4444)
+      .setTitle('💸 포인트 재분배 완료!')
+      .setDescription(
+        `**${res.seizeCount}명**의 잠수 유저에게서 몰수한 **${res.seizeTotal.toLocaleString()} P** 를\n` +
+        `최근 활동한 **${res.actualN}명**에게 랜덤 분배했습니다! 🎲\n\n` +
+        lines.join('\n')
+      )
+      .setFooter({ text: '활동 안 하면 포인트가 재분배됩니다 — 활동 ㄱㄱ!' })
+      .setTimestamp();
+
+    // 미리보기(ephemeral)는 완료 안내로 정리
+    await interaction.editReply({ content: '✅ 포인트 재분배 완료! 결과를 채널에 공개했어요.', embeds: [], components: [] }).catch(() => {});
+
+    // 최종 결과는 채널 전체 공개
+    return interaction.channel.send({
+      embeds: [embed],
+      allowedMentions: { users: sorted.map(w => w.id) },
+    }).catch(() => {});
+  }
+}
+
+module.exports = { preview, execute, handleButton, getSeizeTargets, getActiveCandidates, OWNER_ID };

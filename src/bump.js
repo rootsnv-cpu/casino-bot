@@ -1,0 +1,91 @@
+'use strict';
+
+const { EmbedBuilder } = require('discord.js');
+const { db, queries } = require('./database');
+
+const DISBOARD_ID    = '302050872383242240';
+const DEFAULT_REWARD = 5000;
+
+// Disboard 성공 임베드 마커 (한글/영어). 쿨다운·실패 응답에는 없음.
+const SUCCESS_MARKERS = ['서버 갱신 완료', 'bump done', '서버를 끌어올렸'];
+
+function isEnabled() {
+  const r = queries.getSetting.get('bump_enabled');
+  return !r || r.value !== '0';
+}
+function getReward() {
+  const r = queries.getSetting.get('bump_reward');
+  return r ? (parseInt(r.value) || DEFAULT_REWARD) : DEFAULT_REWARD;
+}
+
+// ─── Disboard 성공 bump 여부 판정 ───
+function isBumpSuccess(message) {
+  const embeds = message.embeds || [];
+  for (const e of embeds) {
+    const text = ((e.description || '') + ' ' + (e.title || '')).toLowerCase();
+    for (const marker of SUCCESS_MARKERS) {
+      if (text.includes(marker.toLowerCase())) return true;
+    }
+  }
+  return false;
+}
+
+// ─── 범프 보상 지급 ───
+function giveBumpReward(discordId, username, messageId, reward) {
+  return db.transaction(() => {
+    let user = queries.getUser.get(discordId);
+    if (!user) {
+      queries.createUser.run(discordId, username);
+      user = queries.getUser.get(discordId);
+    }
+    db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(reward, discordId);
+    const updated = queries.getUser.get(discordId);
+    queries.logTransaction.run(updated.id, 'bump_reward', reward, updated.balance, '범프 보상', messageId);
+    queries.addBump.run(discordId, messageId, 'disboard', reward);
+    return updated.balance;
+  })();
+}
+
+// ─── messageCreate 핸들러 ───
+async function handleBumpMessage(client, message) {
+  try {
+    if (!message || !message.author || message.author.id !== DISBOARD_ID) return;
+    if (!isEnabled()) return;
+    if (!isBumpSuccess(message)) return;
+
+    // 중복 지급 방지
+    if (queries.getBumpByMsg.get(message.id)) return;
+
+    // 실행자 추적 (슬래시 커맨드 응답 메타데이터)
+    const bumper = message.interactionMetadata?.user || message.interaction?.user;
+    if (!bumper) {
+      console.warn('[Bump] 성공 감지했으나 실행자를 찾을 수 없음 msg:', message.id);
+      return;
+    }
+
+    const reward  = getReward();
+    const balance = giveBumpReward(bumper.id, bumper.username, message.id, reward);
+
+    const embed = new EmbedBuilder()
+      .setColor(0x8b5cf6)
+      .setTitle('🚀 범프 감사합니다!')
+      .setDescription(
+        `<@${bumper.id}>님 덕분에 서버가 끌어올려졌어요!\n` +
+        `범프 보상 **${reward.toLocaleString()}P**가 지급되었습니다! 🎉\n\n` +
+        `💰 현재 잔액: **${balance.toLocaleString()} P**`
+      )
+      .setTimestamp();
+
+    await message.channel.send({
+      content: `<@${bumper.id}>`,
+      embeds: [embed],
+      allowedMentions: { users: [bumper.id] },
+    }).catch(() => {});
+
+    console.log(`[Bump] 범프 보상 지급: ${bumper.username} (${bumper.id}) +${reward}P`);
+  } catch (e) {
+    console.error('[Bump] 처리 실패:', e.message);
+  }
+}
+
+module.exports = { handleBumpMessage, isBumpSuccess, DISBOARD_ID };

@@ -1,0 +1,63 @@
+'use strict';
+
+const { SlashCommandBuilder } = require('discord.js');
+const { db, queries } = require('../database');
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('송금')
+    .setDescription('다른 유저에게 포인트 송금 (수수료 차감)')
+    .addUserOption(o => o.setName('유저').setDescription('받을 유저').setRequired(true))
+    .addIntegerOption(o => o.setName('금액').setDescription('송금할 금액 (P)').setRequired(true).setMinValue(1)),
+
+  async execute(interaction) {
+    try { await interaction.deferReply(); } catch { return; }
+
+    const target   = interaction.options.getUser('유저');
+    const amount   = interaction.options.getInteger('금액');
+    const senderId = interaction.user.id;
+
+    if (target.id === senderId) return interaction.editReply('❌ 본인에게 송금할 수 없습니다.');
+    if (target.bot)             return interaction.editReply('❌ 봇에게 송금할 수 없습니다.');
+
+    const sender   = queries.getUser.get(senderId);
+    if (!sender)   return interaction.editReply('❌ 계정이 없습니다. 패널에서 가입 먼저 하세요.');
+
+    const receiver = queries.getUser.get(target.id);
+    if (!receiver) return interaction.editReply(`❌ **${target.username}** 계정이 없습니다.`);
+
+    // 수수료 조회 (기본 5%)
+    const feeRow  = queries.getSetting.get('transfer_fee');
+    const feeRate = feeRow ? (parseFloat(feeRow.value) || 0.05) : 0.05;
+    const fee      = Math.ceil(amount * feeRate);
+    const received = amount - fee;
+
+    if (received <= 0) return interaction.editReply('❌ 수수료 차감 후 금액이 0 이하입니다.');
+
+    try {
+      db.transaction(() => {
+        const r = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?')
+          .run(amount, senderId, amount);
+        if (r.changes === 0) throw new Error('잔액이 부족합니다.');
+
+        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?')
+          .run(received, target.id);
+
+        const senderAfter   = queries.getUser.get(senderId);
+        const receiverAfter = queries.getUser.get(target.id);
+
+        queries.logTransaction.run(sender.id,   'transfer_out', -amount,   senderAfter.balance,   `송금 → ${target.username} (수수료 ${fee.toLocaleString()}P)`, null);
+        queries.logTransaction.run(receiver.id,  'transfer_in',  received,  receiverAfter.balance,  `송금 ← ${interaction.user.username}`, null);
+      })();
+
+      const senderAfter = queries.getUser.get(senderId);
+      return interaction.editReply(
+        `✅ **${target.username}**에게 송금 완료!\n` +
+        `송금액: **${amount.toLocaleString()}P** | 수수료: **${fee.toLocaleString()}P** (${(feeRate * 100).toFixed(1)}%) | 수령액: **${received.toLocaleString()}P**\n` +
+        `내 잔액: **${senderAfter.balance.toLocaleString()}P**`
+      );
+    } catch (e) {
+      return interaction.editReply(`❌ ${e.message}`);
+    }
+  },
+};

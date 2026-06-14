@@ -1,0 +1,30 @@
+# ── 민감 정보 (절대 업로드 금지) ──
+.env
+.env.*
+cookies.txt
+*.session
+
+# ── 데이터베이스 (유저 데이터) ──
+*.db
+*.db-shm
+*.db-wal
+casino.db*
+data/
+
+# ── 의존성 ──
+node_modules/
+
+# ── 수동 백업 (git이 대체) ──
+*.bak
+*.bak[0-9]
+*.bak_*
+.server-edit/
+
+# ── 로그 ──
+*.log
+npm-debug.log*
+logs/
+
+# ── OS ──
+.DS_Store
+Thumbs.db

@@ -1,0 +1,224 @@
+'use strict';
+
+const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { db, queries } = require('../database');
+const { calcInterest, totalOwed, loanStatusText, repayLoan } = require('../loans');
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('대출')
+    .setDescription('대출 신청 / 목록 / 상환')
+
+    .addSubcommand(s => s
+      .setName('신청')
+      .setDescription('대출 신청 (관리자 또는 상대방 승인 필요)')
+      .addIntegerOption(o => o.setName('금액').setDescription('대출 금액 (P)').setRequired(true).setMinValue(100))
+      .addUserOption(o => o.setName('대출자').setDescription('돈을 빌려줄 유저 (없으면 관리자에게 신청)').setRequired(false))
+      .addIntegerOption(o => o.setName('기간').setDescription('상환 기간 (일, 미입력 시 무기한)').setRequired(false).setMinValue(1))
+      .addNumberOption(o => o.setName('이자율').setDescription('이자율 % (기간 대출: 총 이자율 / 무기한: 일 이자율, 기본 5%)').setRequired(false).setMinValue(0).setMaxValue(1000))
+      .addStringOption(o => o.setName('메모').setDescription('대출 사유 메모').setRequired(false))
+    )
+    .addSubcommand(s => s
+      .setName('목록')
+      .setDescription('내 대출 현황 조회')
+    )
+    .addSubcommand(s => s
+      .setName('상환')
+      .setDescription('대출 상환')
+      .addIntegerOption(o => o.setName('대출id').setDescription('대출 ID').setRequired(true).setMinValue(1))
+      .addIntegerOption(o => o.setName('금액').setDescription('상환 금액 (미입력 시 전액)').setRequired(false).setMinValue(1))
+    )
+    .addSubcommand(s => s
+      .setName('제의')
+      .setDescription('상대방에게 대출 제의 (내가 먼저 돈을 빌려주겠다고 제안)')
+      .addUserOption(o => o.setName('대상').setDescription('돈을 빌려줄 유저').setRequired(true))
+      .addIntegerOption(o => o.setName('금액').setDescription('대출 금액 (P)').setRequired(true).setMinValue(100))
+      .addIntegerOption(o => o.setName('기간').setDescription('상환 기간 (일, 미입력 시 무기한)').setRequired(false).setMinValue(1))
+      .addNumberOption(o => o.setName('이자율').setDescription('이자율 % (기간 대출: 총 이자율 / 무기한: 일 이자율, 기본 5%)').setRequired(false).setMinValue(0).setMaxValue(1000))
+      .addStringOption(o => o.setName('메모').setDescription('메모').setRequired(false))
+    ),
+
+  async execute(interaction) {
+    const sub       = interaction.options.getSubcommand();
+    try { await interaction.deferReply(); } catch { return; }
+    const discordId = interaction.user.id;
+
+    // ─── 신청 ───
+    if (sub === '신청') {
+      const user = queries.getUser.get(discordId);
+      if (!user) return interaction.editReply('❌ 계정이 없습니다. `/register`로 먼저 가입하세요.');
+
+      const amount     = interaction.options.getInteger('금액');
+      const lenderUser = interaction.options.getUser('대출자');
+      const days       = interaction.options.getInteger('기간');
+      const rateInput  = interaction.options.getNumber('이자율');
+      const note       = interaction.options.getString('메모') || '';
+      const rate       = rateInput !== null ? rateInput / 100 : 0.05;
+      const dueDate    = days ? Math.floor(Date.now() / 1000) + days * 86400 : null;
+      const lenderId   = lenderUser ? lenderUser.id : null;
+
+      if (lenderId === discordId) return interaction.editReply('❌ 자기 자신에게 대출 신청할 수 없습니다.');
+      if (lenderId) {
+        const lender = queries.getUser.get(lenderId);
+        if (!lender) return interaction.editReply(`❌ ${lenderUser.username}님은 계정이 없습니다.`);
+        if (lender.balance < amount) return interaction.editReply(`❌ ${lenderUser.username}님의 잔액이 부족합니다.`);
+      }
+
+      const info = queries.createLoan.run(discordId, lenderId, amount, amount, rate, 1, dueDate, 'pending', note);
+      const loanId = info.lastInsertRowid;
+
+      let repayField;
+      if (days) {
+        const total = Math.round(amount + amount * rate);
+        repayField = { name: '예상 상환액', value: `**${total.toLocaleString()}P** (${days}일 후 전액 기준)`, inline: false };
+      } else {
+        const est7  = Math.round(amount + amount * rate * 7);
+        const est30 = Math.round(amount + amount * rate * 30);
+        const est90 = Math.round(amount + amount * rate * 90);
+        repayField = { name: '예상 상환액 (무기한)', value: `7일: **${est7.toLocaleString()}P** | 30일: **${est30.toLocaleString()}P** | 90일: **${est90.toLocaleString()}P**`, inline: false };
+      }
+
+      const embed = new EmbedBuilder()
+        .setColor(0xf59e0b)
+        .setTitle('💳 대출 신청 완료')
+        .addFields(
+          { name: '대출 ID', value: `#${loanId}`, inline: true },
+          { name: '금액',     value: `${amount.toLocaleString()}P`, inline: true },
+          { name: '이자율',   value: `${(rate * 100).toFixed(1)}%${days ? ' (기간 총 이자율)' : '/일 (일별 누적)'}`, inline: true },
+          { name: '기간',     value: days ? `${days}일` : '무기한', inline: true },
+          { name: '대출자',   value: lenderId ? `<@${lenderId}>` : '관리자', inline: true },
+          { name: '상태',     value: '⏳ 승인 대기', inline: true },
+          repayField,
+          ...(note ? [{ name: '메모', value: note, inline: false }] : []),
+        )
+        .setDescription(lenderId
+          ? `<@${lenderId}>님이 승인하거나 관리자가 /admin 대출승인 을 실행해야 지급됩니다. (ID: ${loanId})`
+          : `관리자가 /admin 대출승인 을 실행해야 지급됩니다. (ID: ${loanId})`)
+        .setTimestamp();
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`loan_approve|${loanId}`).setLabel('✅ 승인').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`loan_reject|${loanId}`).setLabel('❌ 거절').setStyle(ButtonStyle.Danger),
+      );
+
+      return interaction.editReply({ embeds: [embed], components: [row] });
+    }
+
+    // ─── 제의 ───
+    if (sub === '제의') {
+      const targetUser = interaction.options.getUser('대상');
+      const amount     = interaction.options.getInteger('금액');
+      const days       = interaction.options.getInteger('기간');
+      const rateInput  = interaction.options.getNumber('이자율');
+      const note       = interaction.options.getString('메모') || '';
+      const rate       = rateInput !== null ? rateInput / 100 : 0.05;
+      const dueDate    = days ? Math.floor(Date.now() / 1000) + days * 86400 : null;
+
+      if (targetUser.id === discordId) return interaction.editReply('❌ 본인에게 제의할 수 없습니다.');
+      if (targetUser.bot)             return interaction.editReply('❌ 봇에게 제의할 수 없습니다.');
+
+      const lender = queries.getUser.get(discordId);
+      if (!lender) return interaction.editReply('❌ 계정이 없습니다. 패널에서 가입 먼저 하세요.');
+      if (lender.balance < amount) return interaction.editReply(`❌ 잔액 부족. 현재: **${lender.balance.toLocaleString()}P**`);
+
+      const borrower = queries.getUser.get(targetUser.id);
+      if (!borrower) return interaction.editReply(`❌ **${targetUser.username}**님은 계정이 없습니다.`);
+
+      // 대출자 잔액 예치
+      db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(amount, discordId, amount);
+      queries.logTransaction.run(lender.id, 'loan_offer_escrow', -amount, lender.balance - amount, `대출 제의 예치 → ${targetUser.username}`, null);
+
+      const info   = queries.createLoan.run(targetUser.id, discordId, amount, amount, rate, 1, dueDate, 'pending', note);
+      const loanId = info.lastInsertRowid;
+
+      let repayField;
+      if (days) {
+        const total = Math.round(amount + amount * rate);
+        repayField = { name: '예상 상환액', value: `**${total.toLocaleString()}P** (${days}일 기준)`, inline: false };
+      } else {
+        const est7  = Math.round(amount + amount * rate * 7);
+        const est30 = Math.round(amount + amount * rate * 30);
+        repayField = { name: '예상 상환액', value: `7일: **${est7.toLocaleString()}P** | 30일: **${est30.toLocaleString()}P**`, inline: false };
+      }
+
+      const embed = new EmbedBuilder()
+        .setColor(0x6366f1)
+        .setTitle('💳 대출 제의')
+        .setDescription(`<@${discordId}>님이 <@${targetUser.id}>님에게 대출을 제의했습니다.\n수락하면 즉시 지급됩니다.`)
+        .addFields(
+          { name: '대출 ID', value: `#${loanId}`, inline: true },
+          { name: '금액',    value: `${amount.toLocaleString()}P`, inline: true },
+          { name: '이자율',  value: `${(rate * 100).toFixed(1)}%${days ? ' (기간 총 이자율)' : '/일'}`, inline: true },
+          { name: '기간',    value: days ? `${days}일` : '무기한', inline: true },
+          repayField,
+          ...(note ? [{ name: '메모', value: note, inline: false }] : []),
+        )
+        .setTimestamp();
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`loan_accept|${loanId}`).setLabel('✅ 수락').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`loan_decline|${loanId}`).setLabel('❌ 거절').setStyle(ButtonStyle.Danger),
+      );
+
+      return interaction.editReply({ embeds: [embed], components: [row] });
+    }
+
+    // ─── 목록 ───
+    if (sub === '목록') {
+      const loans     = queries.getLoansBy.all(discordId);
+      const asLender  = queries.getLoansByLender.all(discordId);
+
+      if (loans.length === 0 && asLender.length === 0)
+        return interaction.editReply('📭 활성 대출이 없습니다.');
+
+      const embed = new EmbedBuilder().setColor(0x6366f1).setTitle('💳 내 대출 현황').setTimestamp();
+
+      if (loans.length > 0) {
+        const lines = loans.map(l => {
+          const interest = calcInterest(l.principal, l.interest_rate, l.created_at, l.due_date);
+          const owed     = l.remaining + interest;
+          return `**#${l.id}** ${loanStatusText(l)} | 원금 ${l.principal.toLocaleString()}P | 이자 ${interest.toLocaleString()}P | **총 ${owed.toLocaleString()}P** | ${(l.interest_rate * 100).toFixed(1)}%/일`;
+        });
+        embed.addFields({ name: '📥 내 빌린 대출', value: lines.join('\n'), inline: false });
+      }
+
+      if (asLender.length > 0) {
+        const lines = asLender.map(l => {
+          const owed = totalOwed(l);
+          return `**#${l.id}** <@${l.borrower_id}> | ${loanStatusText(l)} | 회수 예정 **${owed.toLocaleString()}P**`;
+        });
+        embed.addFields({ name: '📤 내가 빌려준 대출', value: lines.join('\n'), inline: false });
+      }
+
+      return interaction.editReply({ embeds: [embed] });
+    }
+
+    // ─── 상환 ───
+    if (sub === '상환') {
+      const loanId = interaction.options.getInteger('대출id');
+      const loan   = queries.getLoan.get(loanId);
+      if (!loan) return interaction.editReply('❌ 해당 대출을 찾을 수 없습니다.');
+      if (loan.borrower_id !== discordId) return interaction.editReply('❌ 본인 대출만 상환할 수 있습니다.');
+
+      const interest  = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date);
+      const owed      = loan.remaining + interest;
+      const inputAmt  = interaction.options.getInteger('금액');
+      const amount    = inputAmt || owed;
+
+      const { ok, msg, paid } = repayLoan(loanId, discordId, amount);
+      if (!ok) return interaction.editReply(`❌ ${msg}`);
+
+      const updated = queries.getLoan.get(loanId);
+      const embed = new EmbedBuilder()
+        .setColor(updated.status === 'repaid' ? 0x22c55e : 0x6366f1)
+        .setTitle(updated.status === 'repaid' ? '✅ 대출 완전 상환!' : '💳 일부 상환 완료')
+        .addFields(
+          { name: '대출 ID',   value: `#${loanId}`, inline: true },
+          { name: '상환 금액', value: `${paid.toLocaleString()}P`, inline: true },
+          { name: '남은 원금', value: `${updated.remaining.toLocaleString()}P`, inline: true },
+        ).setTimestamp();
+
+      return interaction.editReply({ embeds: [embed] });
+    }
+  },
+};

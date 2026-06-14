@@ -1,0 +1,21 @@
+{
+  "name": "discord-casino-bot",
+  "version": "1.0.0",
+  "description": "Pragmatic Play 바카라 디스코드 봇",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "deploy": "node deploy-commands.js"
+  },
+  "dependencies": {
+    "@discordjs/voice": "^0.18.0",
+    "@napi-rs/canvas": "^1.0.0",
+    "better-sqlite3": "^9.4.3",
+    "discord.js": "^14.15.3",
+    "dotenv": "^16.4.5",
+    "https-proxy-agent": "^9.0.0",
+    "node-fetch": "^2.7.0",
+    "tweetnacl": "^1.0.3",
+    "ws": "^8.17.1"
+  }
+}

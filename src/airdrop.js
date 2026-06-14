@@ -1,0 +1,124 @@
+'use strict';
+
+const { db, queries } = require('./database');
+
+// ─── 수집 상태 (메모리, 단발성) ───
+const state = {
+  active: false,
+  pool: new Set(),     // discordId
+  startedAt: 0,
+};
+
+const ONLINE_STATUSES = new Set(['online', 'idle', 'dnd']);
+
+// ─── 수집 시작: 풀 리셋 + 현재 온라인 멤버 수집 ───
+function startCollect(guild) {
+  state.pool = new Set();
+  state.active = true;
+  state.startedAt = Date.now();
+
+  let onlineCount = 0;
+  if (guild) {
+    for (const [, member] of guild.members.cache) {
+      if (member.user.bot) continue;
+      const status = member.presence?.status; // presence 인텐트 필요
+      if (status && ONLINE_STATUSES.has(status)) {
+        state.pool.add(member.user.id);
+        onlineCount++;
+      }
+    }
+  }
+  console.log(`[Airdrop] 수집 시작 — 온라인 ${onlineCount}명`);
+  return { online: onlineCount, total: state.pool.size };
+}
+
+// ─── 채팅 활동자 누적 (messageCreate에서 호출) ───
+function addActivity(message) {
+  try {
+    if (!state.active) return;
+    if (!message || !message.author || message.author.bot || !message.guild) return;
+    state.pool.add(message.author.id);
+  } catch (_) { /* noop */ }
+}
+
+function getStatus() {
+  return { active: state.active, size: state.pool.size };
+}
+
+function reset() {
+  state.active = false;
+  state.pool = new Set();
+}
+
+// ─── 배열 셔플 (Fisher–Yates) ───
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// ─── 총액을 n명에게 랜덤 분배 (각자 최소 1P, 합 = total) ───
+function randomSplit(total, n) {
+  if (n <= 0) return [];
+  if (total < n) return null;        // 1P씩도 못 줌
+  if (n === 1) return [total];
+
+  // [1, total-1] 에서 서로 다른 n-1개의 컷 선택 → 구간 길이 = 각자 몫
+  const cuts = new Set();
+  while (cuts.size < n - 1) {
+    cuts.add(1 + Math.floor(Math.random() * (total - 1)));
+  }
+  const sorted = [...cuts].sort((a, b) => a - b);
+  const shares = [];
+  let prev = 0;
+  for (const c of sorted) { shares.push(c - prev); prev = c; }
+  shares.push(total - prev);
+  return shares;
+}
+
+// ─── 추첨 + 분배 + 지급 ───
+// 반환: { ok, error?, winners: [{id, amount}], requested, actualN, total }
+function draw(client, n, total) {
+  if (!state.active || state.pool.size === 0) {
+    return { ok: false, error: 'empty' };
+  }
+  const candidates = [...state.pool];
+  if (candidates.length === 0) return { ok: false, error: 'empty' };
+
+  // 인원수 초과 시 풀 크기로 자동 축소
+  const actualN = Math.min(n, candidates.length);
+
+  if (total < actualN) {
+    return { ok: false, error: 'too_small', actualN };
+  }
+
+  const picked = shuffle(candidates.slice()).slice(0, actualN);
+  const shares = randomSplit(total, actualN);
+  if (!shares) return { ok: false, error: 'too_small', actualN };
+
+  const winners = [];
+  const give = db.transaction(() => {
+    for (let i = 0; i < picked.length; i++) {
+      const discordId = picked[i];
+      const amount = shares[i];
+      let user = queries.getUser.get(discordId);
+      if (!user) {
+        queries.createUser.run(discordId, discordId);
+        user = queries.getUser.get(discordId);
+      }
+      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(amount, discordId);
+      const updated = queries.getUser.get(discordId);
+      queries.logTransaction.run(updated.id, 'airdrop', amount, updated.balance, '에어드랍 추첨 당첨', null);
+      winners.push({ id: discordId, amount });
+    }
+  });
+  give();
+
+  reset(); // 추첨 후 수집 종료 + 풀 리셋
+
+  return { ok: true, winners, requested: n, actualN, total };
+}
+
+module.exports = { startCollect, addActivity, draw, reset, getStatus };

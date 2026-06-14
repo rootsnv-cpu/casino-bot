@@ -1,0 +1,225 @@
+'use strict';
+
+const { EmbedBuilder } = require('discord.js');
+const { db, queries } = require('./database');
+
+// ─── 포인트 적립 제외 채널 (블랙리스트) ───
+const REWARD_BLACKLIST_CHANNELS = new Set(['1501216584830816387', '1513554971222872109']);
+
+class RewardManager {
+  constructor(client = null) {
+    this.client        = client;
+    this.chatCooldowns    = new Map(); // discordId → lastRewardTimestamp
+    this.voiceSessions    = new Map(); // discordId → { username, joinTime }
+    this.jackpotCooldowns = new Map(); // discordId → lastJackpotAttemptTimestamp
+    this._voiceTimer   = null;
+  }
+
+  // ─── 설정 조회 ───
+  getChatPoints()    { const r = queries.getSetting.get('chat_reward');           return r ? (parseInt(r.value) || 0) : 0; }
+  getVoicePoints()   { const r = queries.getSetting.get('voice_reward');          return r ? (parseInt(r.value) || 0) : 0; }
+  isChatEnabled()    { const r = queries.getSetting.get('chat_reward_enabled');   return !r || r.value !== '0'; }
+  isVoiceEnabled()   { const r = queries.getSetting.get('voice_reward_enabled');  return !r || r.value !== '0'; }
+
+  // ─── 채팅 잭팟 설정 ───
+  isJackpotEnabled()     { const r = queries.getSetting.get('chat_jackpot_enabled');     return !r || r.value !== '0'; }
+  getJackpotChance()     { const r = queries.getSetting.get('chat_jackpot_chance');      return r ? (parseFloat(r.value) || 0.02) : 0.02; }
+  getJackpotMax()        { const r = queries.getSetting.get('chat_jackpot_max');         return r ? (parseInt(r.value) || 1000) : 1000; }
+  getJackpotMin()        { const r = queries.getSetting.get('chat_jackpot_min');         return r ? (parseInt(r.value) || 1) : 1; }
+  getJackpotCooldownMs() { const r = queries.getSetting.get('chat_jackpot_cooldown_ms'); return r ? (parseInt(r.value) || 60000) : 60000; }
+
+  // ─── 채널 화이트리스트 캐시 ───
+  _getAllowedChatChannels() {
+    try {
+      const rows = queries.getAllowedChannels.all();
+      if (rows.length === 0) return null; // 없으면 전체 허용
+      const chatRows = rows.filter(r => r.channel_type === 'chat' || r.channel_type === 'both');
+      if (chatRows.length === 0) return null; // chat/both 채널 없으면 전체 허용
+      return new Set(chatRows.map(r => r.channel_id));
+    } catch { return null; }
+  }
+
+  _getAllowedVoiceChannels() {
+    try {
+      const rows = queries.getAllowedChannels.all();
+      if (rows.length === 0) return null;
+      const voiceRows = rows.filter(r => r.channel_type === 'voice' || r.channel_type === 'both');
+      if (voiceRows.length === 0) return null; // voice/both 채널 없으면 전체 허용
+      return new Set(voiceRows.map(r => r.channel_id));
+    } catch { return null; }
+  }
+
+  // ─── 채팅 보상 (1분 쿨다운) ───
+  async onMessage(message) {
+    if (message.author.bot || !message.guild) return;
+
+    // ─── 채팅 잭팟 (채팅보상과 독립적으로 판정) ───
+    this._tryJackpot(message);
+
+    if (!this.isChatEnabled()) return;
+    const points = this.getChatPoints();
+    if (points <= 0) return;
+
+    // 블랙리스트 채널 차단
+    if (REWARD_BLACKLIST_CHANNELS.has(message.channelId)) return;
+
+    // 채널 화이트리스트 체크
+    const allowed = this._getAllowedChatChannels();
+    if (allowed !== null && !allowed.has(message.channelId)) return;
+
+    const discordId = message.author.id;
+    const now       = Date.now();
+    const last      = this.chatCooldowns.get(discordId) || 0;
+    if (now - last < 60000) return;
+
+    this.chatCooldowns.set(discordId, now);
+    const chatMult = await this._getTagMultiplier(discordId, message.author);
+    this._givePoints(discordId, message.author.username, points, 'chat_reward', '채팅 활동 보상', chatMult);
+  }
+
+  // ─── 채팅 잭팟 판정 (확률 당첨, 쿨다운으로 도배 방지) ───
+  _tryJackpot(message) {
+    try {
+      if (!this.isJackpotEnabled()) return;
+
+      // 블랙리스트 / 화이트리스트 채널 (채팅보상과 동일 정책)
+      if (REWARD_BLACKLIST_CHANNELS.has(message.channelId)) return;
+      const allowed = this._getAllowedChatChannels();
+      if (allowed !== null && !allowed.has(message.channelId)) return;
+
+      const discordId = message.author.id;
+
+      // 가입자만 (미가입자는 당첨 무효)
+      const user = queries.getUser.get(discordId);
+      if (!user) return;
+
+      // 쿨다운 체크 — 도배해도 쿨다운당 1회만 확률 굴림
+      const now  = Date.now();
+      const cd   = this.getJackpotCooldownMs();
+      const last = this.jackpotCooldowns.get(discordId) || 0;
+      if (now - last < cd) return;
+      this.jackpotCooldowns.set(discordId, now); // 당첨 여부와 무관하게 시도 시점 갱신
+
+      // 확률 판정
+      if (Math.random() >= this.getJackpotChance()) return;
+
+      // 당첨! 1 ~ max 랜덤 (min~max)
+      const min = this.getJackpotMin();
+      const max = Math.max(min, this.getJackpotMax());
+      const amount = min + Math.floor(Math.random() * (max - min + 1));
+
+      this._givePoints(discordId, message.author.username, amount, 'chat_jackpot', '채팅 잭팟 당첨');
+
+      const embed = new EmbedBuilder()
+        .setColor(0xfbbf24)
+        .setTitle('🎉 채팅포인트 당첨!')
+        .setDescription(`<@${discordId}> 님 **+${amount.toLocaleString()} P** 지급! 🎰`)
+        .setTimestamp();
+
+      message.channel.send({
+        embeds: [embed],
+        allowedMentions: { users: [discordId] },
+      }).catch(() => {});
+
+      console.log(`[Jackpot] ${message.author.username} (${discordId}) +${amount}P 당첨`);
+    } catch (e) {
+      console.error('[Jackpot] 판정 실패:', e.message);
+    }
+  }
+
+  // ─── 보이스 입장 ───
+  onVoiceJoin(discordId, username, channelId, member = null) {
+    if (!this.voiceSessions.has(discordId)) {
+      this.voiceSessions.set(discordId, { username, channelId, joinTime: Date.now(), member });
+      console.log(`[Reward] 보이스 입장: ${username}`);
+    }
+  }
+
+  // ─── 보이스 퇴장 ───
+  onVoiceLeave(discordId) {
+    const session = this.voiceSessions.get(discordId);
+    if (!session) return;
+    this.voiceSessions.delete(discordId);
+    console.log(`[Reward] 보이스 퇴장: ${session.username}`);
+  }
+
+  // ─── 보이스 타이머 (1분마다 지급) ───
+  startVoiceTimer() {
+    if (this._voiceTimer) return;
+    this._voiceTimer = setInterval(async () => {
+      if (!this.isVoiceEnabled()) return;
+      const points = this.getVoicePoints();
+      if (points <= 0 || this.voiceSessions.size === 0) return;
+
+      const allowed = this._getAllowedVoiceChannels();
+
+      for (const [discordId, session] of this.voiceSessions) {
+        // 블랙리스트 채널 차단
+        if (session.channelId && REWARD_BLACKLIST_CHANNELS.has(session.channelId)) continue;
+        // 채널 화이트리스트 체크
+        if (allowed !== null && session.channelId && !allowed.has(session.channelId)) continue;
+        const voiceMult = await this._getTagMultiplier(discordId, session.member?.user);
+        this._givePoints(discordId, session.username, points, 'voice_reward', '보이스 활동 보상 (1분)', voiceMult);
+      }
+      console.log(`[Reward] 보이스 ${this.voiceSessions.size}명 → ${points}P 지급`);
+    }, 60000);
+    console.log('[Reward] 보이스 타이머 시작');
+  }
+
+  stopVoiceTimer() {
+    if (this._voiceTimer) { clearInterval(this._voiceTimer); this._voiceTimer = null; }
+  }
+
+  // ─── 포인트 지급 내부 함수 ───
+  _givePoints(discordId, username, amount, type, desc, multiplier = 1) {
+    const finalAmount = Math.floor(amount * multiplier);
+    try {
+      db.transaction(() => {
+        const user = queries.getUser.get(discordId);
+        if (!user) return; // 미가입자 스킵
+        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(finalAmount, discordId);
+        const updated = queries.getUser.get(discordId);
+        queries.logTransaction.run(user.id, type, finalAmount, updated.balance, desc, null);
+      })();
+    } catch (e) {
+      console.error('[Reward] 포인트 지급 실패:', e.message);
+    }
+  }
+
+  // ─── 서버 태그 배율 ───
+  async _getTagMultiplier(discordId, user) {
+    try {
+      const r = queries.getSetting.get('tag_bonus_enabled');
+      if (!r || r.value === '0') return 1;
+      const guildId = process.env.GUILD_ID;
+      if (!guildId) return 1;
+      let checkUser = user;
+      if (!checkUser?.primaryGuild && this.client) {
+        try {
+          checkUser = await this.client.users.fetch(discordId, { force: true });
+        } catch (fe) {
+          console.error('[Reward] user fetch 실패:', fe.message);
+        }
+      }
+      if (checkUser?.primaryGuild?.identityEnabled === true &&
+          checkUser.primaryGuild.identityGuildId === guildId) {
+        const mr = queries.getSetting.get('tag_bonus_multiplier');
+        return mr ? (parseFloat(mr.value) || 1.5) : 1.5;
+      }
+    } catch (e) {
+      console.error('[Reward] 태그 배율 체크 실패:', e.message);
+    }
+    return 1;
+  }
+
+  // ─── 현재 설정 요약 ───
+  getStatus() {
+    return {
+      chat:  { enabled: this.isChatEnabled(),  points: this.getChatPoints()  },
+      voice: { enabled: this.isVoiceEnabled(), points: this.getVoicePoints() },
+      voiceActive: this.voiceSessions.size,
+    };
+  }
+}
+
+module.exports = { RewardManager };

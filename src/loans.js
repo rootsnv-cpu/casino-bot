@@ -1,0 +1,122 @@
+'use strict';
+
+const { db, queries } = require('./database');
+
+/**
+ * 대출 이자 계산
+ * - 기간 있는 대출 (dueDate 있음): 기간 총 이자율 고정 — principal * rate (일수 무관)
+ * - 무기한 대출 (dueDate 없음): 매일 단리 누적 — principal * rate * daysPassed
+ */
+function calcInterest(principal, rate, createdAt, dueDate = null) {
+  if (dueDate) {
+    return Math.floor(principal * rate);
+  }
+  const daysPassed = Math.floor((Date.now() / 1000 - createdAt) / 86400);
+  return Math.floor(principal * rate * daysPassed);
+}
+
+function totalOwed(loan) {
+  const interest = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date);
+  return loan.remaining + interest;
+}
+
+function loanStatusText(loan) {
+  if (loan.status === 'pending')  return '⏳ 승인 대기';
+  if (loan.status === 'active')   return '🟢 진행 중';
+  if (loan.status === 'overdue')  return '🔴 연체';
+  if (loan.status === 'repaid')   return '✅ 상환 완료';
+  if (loan.status === 'cancelled')return '⛔ 취소됨';
+  return loan.status;
+}
+
+/**
+ * 대출 승인 처리 (status pending → active, 차용인에게 포인트 지급)
+ */
+function approveLoan(loanId) {
+  const loan = queries.getLoan.get(loanId);
+  if (!loan || loan.status !== 'pending') return { ok: false, msg: '승인할 수 없는 대출입니다.' };
+
+  db.transaction(() => {
+    queries.updateLoanStatus.run('active', loanId);
+    db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(loan.principal, loan.borrower_id);
+    const u = queries.getUser.get(loan.borrower_id);
+    if (u) queries.logTransaction.run(u.id, 'loan_receive', loan.principal, u.balance, `대출 지급 (ID:${loanId})`, `loan_${loanId}`);
+  })();
+
+  return { ok: true };
+}
+
+/**
+ * 상환 처리
+ */
+function repayLoan(loanId, payerId, amount) {
+  const loan = queries.getLoan.get(loanId);
+  if (!loan) return { ok: false, msg: '대출을 찾을 수 없습니다.' };
+  if (!['active', 'overdue'].includes(loan.status)) return { ok: false, msg: '상환할 수 없는 상태입니다.' };
+
+  const payer = queries.getUser.get(payerId);
+  if (!payer) return { ok: false, msg: '계정이 없습니다.' };
+  if (payer.balance < amount) return { ok: false, msg: `잔액 부족. 현재: ${payer.balance.toLocaleString()}P` };
+
+  const interest    = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date);
+  const owed        = loan.remaining + interest;
+  const actualPay   = Math.min(amount, owed);
+
+  db.transaction(() => {
+    db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(actualPay, payerId);
+    // 원금에서 차감 (이자 먼저 소진)
+    let principalPay = Math.max(0, actualPay - interest);
+    const newPrin    = Math.max(0, loan.remaining - principalPay);
+    const newStatus  = newPrin === 0 ? 'repaid' : loan.status;
+    queries.updateLoan.run(newPrin, newStatus, loanId);
+    queries.logLoanPayment.run(loanId, payerId, actualPay);
+
+    const u = queries.getUser.get(payerId);
+    if (u) queries.logTransaction.run(u.id, 'loan_repay', -actualPay, u.balance, `대출 상환 (ID:${loanId})`, `loan_${loanId}`);
+
+    // 대출자에게 반환
+    if (loan.lender_id) {
+      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(actualPay, loan.lender_id);
+      const lender = queries.getUser.get(loan.lender_id);
+      if (lender) queries.logTransaction.run(lender.id, 'loan_repaid', actualPay, lender.balance, `대출 회수 (ID:${loanId})`, `loan_${loanId}`);
+    }
+  })();
+
+  return { ok: true, paid: actualPay, repaid: loan.remaining - Math.max(0, loan.remaining - Math.max(0, actualPay - interest)) <= 0 };
+}
+
+/**
+ * 강제 징수 (관리자)
+ */
+function forceCollect(borrowerId, adminId) {
+  const loans = queries.getLoansBy.all(borrowerId);
+  const active = loans.filter(l => ['active', 'overdue'].includes(l.status));
+  if (active.length === 0) return { ok: false, msg: '활성 대출이 없습니다.' };
+
+  const user = queries.getUser.get(borrowerId);
+  if (!user) return { ok: false, msg: '유저를 찾을 수 없습니다.' };
+
+  let totalCollected = 0;
+
+  db.transaction(() => {
+    for (const loan of active) {
+      const interest = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date);
+      const owed     = loan.remaining + interest;
+      const collected = Math.min(user.balance - totalCollected, owed);
+      if (collected <= 0) continue;
+
+      totalCollected += collected;
+      queries.updateLoan.run(Math.max(0, loan.remaining - Math.max(0, collected - interest)), collected >= owed ? 'repaid' : 'overdue', loan.id);
+      queries.logLoanPayment.run(loan.id, borrowerId, collected);
+    }
+
+    if (totalCollected > 0) {
+      db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(totalCollected, borrowerId, totalCollected);
+      queries.logTransaction.run(user.id, 'loan_force_collect', -totalCollected, Math.max(0, user.balance - totalCollected), '관리자 강제 징수', null);
+    }
+  })();
+
+  return { ok: true, collected: totalCollected };
+}
+
+module.exports = { calcInterest, totalOwed, loanStatusText, approveLoan, repayLoan, forceCollect };
