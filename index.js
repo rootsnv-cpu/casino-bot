@@ -257,7 +257,7 @@ client.on('interactionCreate', async interaction => {
 
       // ── 도움말 페이지 네비게이션 ──
       if (customId === 'help_noop') return;
-      if (customId.startsWith('help|')) {
+      if (customId.startsWith('help|') || customId.startsWith('helpnav|')) {
         const idx = parseInt(customId.split('|')[1]) || 0;
         return interaction.update(help.buildHelp(idx)).catch(() => {});
       }

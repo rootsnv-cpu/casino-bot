@@ -101,9 +101,9 @@ function buildHelp(idx = 0) {
 
   // 1행: 이전 / 페이지표시 / 다음
   const nav = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`help|${i - 1}`).setLabel('◀ 이전').setStyle(ButtonStyle.Secondary).setDisabled(i === 0),
+    new ButtonBuilder().setCustomId(`helpnav|${i - 1}`).setLabel('◀ 이전').setStyle(ButtonStyle.Secondary).setDisabled(i === 0),
     new ButtonBuilder().setCustomId('help_noop').setLabel(`${i + 1} / ${total}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-    new ButtonBuilder().setCustomId(`help|${i + 1}`).setLabel('다음 ▶').setStyle(ButtonStyle.Primary).setDisabled(i === total - 1),
+    new ButtonBuilder().setCustomId(`helpnav|${i + 1}`).setLabel('다음 ▶').setStyle(ButtonStyle.Primary).setDisabled(i === total - 1),
   );
 
   // 2행~: 카테고리 바로가기 (이모지 버튼, 5개/행, 현재 페이지는 Success+비활성)
