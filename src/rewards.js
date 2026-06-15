@@ -73,12 +73,13 @@ class RewardManager {
     if (now - last < 60000) return;
 
     this.chatCooldowns.set(discordId, now);
-    const chatMult = await this._getTagMultiplier(discordId, message.author);
-    this._givePoints(discordId, message.author.username, points, 'chat_reward', '채팅 활동 보상', chatMult);
+    const tagMult   = await this._getTagMultiplier(discordId, message.author);
+    const boostMult = this._getBoostMultiplier(discordId);
+    this._givePoints(discordId, message.author.username, points, 'chat_reward', '채팅 활동 보상', tagMult * boostMult);
   }
 
   // ─── 채팅 잭팟 판정 (확률 당첨, 쿨다운으로 도배 방지) ───
-  _tryJackpot(message) {
+  async _tryJackpot(message) {
     try {
       if (!this.isJackpotEnabled()) return;
 
@@ -106,14 +107,25 @@ class RewardManager {
       // 당첨! 1 ~ max 랜덤 (min~max)
       const min = this.getJackpotMin();
       const max = Math.max(min, this.getJackpotMax());
-      const amount = min + Math.floor(Math.random() * (max - min + 1));
+      const baseAmount = min + Math.floor(Math.random() * (max - min + 1));
+
+      // 부스트 활성 시에만 잭팟 당첨금에 배율 적용 (태그배율 × 부스트배율)
+      const boostMult   = this._getBoostMultiplier(discordId);
+      const jackpotMult = boostMult > 1 ? (await this._getTagMultiplier(discordId, message.author)) * boostMult : 1;
+      const amount      = Math.floor(baseAmount * jackpotMult);
 
       this._givePoints(discordId, message.author.username, amount, 'chat_jackpot', '채팅 잭팟 당첨');
 
+      const multLabel = jackpotMult % 1 === 0 ? `${jackpotMult}` : jackpotMult.toFixed(1);
       const embed = new EmbedBuilder()
-        .setColor(0xfbbf24)
+        .setColor(boostMult > 1 ? 0xa855f7 : 0xfbbf24)
         .setTitle('🎉 채팅포인트 당첨!')
-        .setDescription(`<@${discordId}> 님 **+${amount.toLocaleString()} P** 지급! 🎰`)
+        .setDescription(
+          `<@${discordId}> 님 **+${amount.toLocaleString()} P** 지급! 🎰` +
+          (boostMult > 1
+            ? `\n\n⚡ **적립률 부스트 ${multLabel}배 적용!**\n기본 ${baseAmount.toLocaleString()}P → **${amount.toLocaleString()}P**`
+            : '')
+        )
         .setTimestamp();
 
       message.channel.send({
@@ -158,8 +170,9 @@ class RewardManager {
         if (session.channelId && REWARD_BLACKLIST_CHANNELS.has(session.channelId)) continue;
         // 채널 화이트리스트 체크
         if (allowed !== null && session.channelId && !allowed.has(session.channelId)) continue;
-        const voiceMult = await this._getTagMultiplier(discordId, session.member?.user);
-        this._givePoints(discordId, session.username, points, 'voice_reward', '보이스 활동 보상 (1분)', voiceMult);
+        const tagMult   = await this._getTagMultiplier(discordId, session.member?.user);
+        const boostMult = this._getBoostMultiplier(discordId);
+        this._givePoints(discordId, session.username, points, 'voice_reward', '보이스 활동 보상 (1분)', tagMult * boostMult);
       }
       console.log(`[Reward] 보이스 ${this.voiceSessions.size}명 → ${points}P 지급`);
     }, 60000);
@@ -184,6 +197,20 @@ class RewardManager {
     } catch (e) {
       console.error('[Reward] 포인트 지급 실패:', e.message);
     }
+  }
+
+  // ─── 적립률 부스트 배율 (24시간, /부스트) ───
+  // 활성 부스트가 있으면 multiplier(기본 3), 없으면 1
+  _getBoostMultiplier(discordId) {
+    try {
+      const row = queries.getBoost.get(discordId);
+      if (!row) return 1;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (row.expires_at > nowSec) return (parseFloat(row.multiplier) || 3);
+    } catch (e) {
+      console.error('[Reward] 부스트 배율 체크 실패:', e.message);
+    }
+    return 1;
   }
 
   // ─── 서버 태그 배율 ───

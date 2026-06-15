@@ -216,6 +216,13 @@ db.exec(`
     reward      INTEGER NOT NULL DEFAULT 0,
     created_at  INTEGER DEFAULT (unixepoch())
   );
+
+  CREATE TABLE IF NOT EXISTS boosts (
+    discord_id  TEXT    PRIMARY KEY,
+    expires_at  INTEGER NOT NULL,
+    multiplier  REAL    NOT NULL DEFAULT 3,
+    created_at  INTEGER DEFAULT (unixepoch())
+  );
 `);
 
 const queries = {
@@ -332,6 +339,11 @@ const queries = {
   // Bump (범프 보상)
   getBumpByMsg:         db.prepare("SELECT 1 FROM bump_log WHERE message_id = ?"),
   addBump:              db.prepare("INSERT OR IGNORE INTO bump_log (discord_id, message_id, source, reward) VALUES (?, ?, ?, ?)"),
+
+  // Boost (적립률 부스트)
+  getBoost:             db.prepare("SELECT * FROM boosts WHERE discord_id = ?"),
+  setBoost:             db.prepare("INSERT OR REPLACE INTO boosts (discord_id, expires_at, multiplier) VALUES (?, ?, ?)"),
+  deleteBoost:          db.prepare("DELETE FROM boosts WHERE discord_id = ?"),
 
 };
 
