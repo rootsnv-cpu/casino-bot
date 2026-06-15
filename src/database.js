@@ -203,6 +203,10 @@ db.exec(`
   );
 `);
 
+// 기존 하드코딩 적립제외 채널을 DB에도 등록 (관리자 패널 목록 표시/관리용)
+db.prepare("INSERT OR IGNORE INTO allowed_channels (channel_id, channel_name, channel_type) VALUES ('1513554971222872109', '잠수방', 'blacklist')").run();
+db.prepare("INSERT OR IGNORE INTO allowed_channels (channel_id, channel_name, channel_type) VALUES ('1501216584830816387', '적립제외', 'blacklist')").run();
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS scratch_tickets (
     discord_id TEXT PRIMARY KEY,

@@ -6,6 +6,8 @@ const { boostBreakdown } = require('./boost-format');
 
 // ─── 포인트 적립 제외 채널 (블랙리스트) ───
 const REWARD_BLACKLIST_CHANNELS = new Set(['1501216584830816387', '1513554971222872109']);
+// DB(allowed_channels type='blacklist') 적립 제외 채널 캐시 (30초 TTL)
+let _blCache = null, _blCacheAt = 0;
 
 class RewardManager {
   constructor(client = null) {
@@ -62,7 +64,7 @@ class RewardManager {
     if (points <= 0) return;
 
     // 블랙리스트 채널 차단
-    if (REWARD_BLACKLIST_CHANNELS.has(message.channelId)) return;
+    if (this._isBlacklisted(message.channelId)) return;
 
     // 채널 화이트리스트 체크
     const allowed = this._getAllowedChatChannels();
@@ -85,7 +87,7 @@ class RewardManager {
       if (!this.isJackpotEnabled()) return;
 
       // 블랙리스트 / 화이트리스트 채널 (채팅보상과 동일 정책)
-      if (REWARD_BLACKLIST_CHANNELS.has(message.channelId)) return;
+      if (this._isBlacklisted(message.channelId)) return;
       const allowed = this._getAllowedChatChannels();
       if (allowed !== null && !allowed.has(message.channelId)) return;
 
@@ -169,7 +171,7 @@ class RewardManager {
 
       for (const [discordId, session] of this.voiceSessions) {
         // 블랙리스트 채널 차단
-        if (session.channelId && REWARD_BLACKLIST_CHANNELS.has(session.channelId)) continue;
+        if (this._isBlacklisted(session.channelId)) continue;
         // 채널 화이트리스트 체크
         if (allowed !== null && session.channelId && !allowed.has(session.channelId)) continue;
         const tagMult   = await this._getTagMultiplier(discordId, session.member?.user);
@@ -199,6 +201,21 @@ class RewardManager {
     } catch (e) {
       console.error('[Reward] 포인트 지급 실패:', e.message);
     }
+  }
+
+  // ─── 적립 제외(블랙리스트) 채널 판정: 하드코딩 + DB(type='blacklist') ───
+  _isBlacklisted(channelId) {
+    if (!channelId) return false;
+    if (REWARD_BLACKLIST_CHANNELS.has(channelId)) return true;
+    const now = Date.now();
+    if (!_blCache || now - _blCacheAt > 30000) {
+      try {
+        const rows = queries.getAllowedChannels.all();
+        _blCache = new Set(rows.filter(r => r.channel_type === 'blacklist').map(r => r.channel_id));
+      } catch { _blCache = new Set(); }
+      _blCacheAt = now;
+    }
+    return _blCache.has(channelId);
   }
 
   // ─── 적립률 부스트 배율 (24시간, /부스트) ───

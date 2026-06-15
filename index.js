@@ -993,7 +993,7 @@ async function handleAdminPanelButton(interaction, customId) {
     ap_removegame:   () => makeModal('removegame',   '🗑️ 게임 제거',      [{ id: 'gameId', label: '게임 ID' }]),
     ap_commission:   () => makeModal('commission',   '📊 수수료 설정',    [{ id: 'gameId', label: '게임 ID' }, { id: 'rate', label: '수수료 % (예: 5)' }]),
     ap_panel:        () => makeModal('panel',        '📋 배팅패널 생성',  [{ id: 'gameId', label: '게임 ID' }, { id: 'channelId', label: '채널 ID' }]),
-    ap_addch:        () => makeModal('addch',        '📣 채널 추가',      [{ id: 'channelId', label: '채널 ID' }, { id: 'type', label: '타입 (chat/voice/both)', placeholder: 'both' }]),
+    ap_addch:        () => makeModal('addch',        '📣 채널 추가/제외',  [{ id: 'channelId', label: '채널 ID' }, { id: 'type', label: '타입 (chat/voice/both/제외)', placeholder: 'both' }]),
     ap_removech:     () => makeModal('removech',     '🚫 채널 제거',      [{ id: 'channelId', label: '채널 ID' }]),
     ap_setreward:    () => makeModal('setreward',    '⚙️ 보상 설정',      [{ id: 'type', label: '타입 (chat/voice)' }, { id: 'points', label: '포인트 (0=비활성화)' }]),
     ap_loanapprove:  () => makeModal('loanapprove',  '✅ 대출 승인',      [{ id: 'loanId', label: '대출 ID' }]),
@@ -1056,17 +1056,23 @@ async function handleAdminPanelButton(interaction, customId) {
     const channels = queries.getAllowedChannels.all();
     const typeLabel = { chat: '💬 채팅', voice: '🔊 보이스', both: '🔀 채팅+보이스' };
 
-    let text;
-    if (channels.length === 0) {
-      text = '⚠️ 등록된 채널 없음 → **전체 채널에서 적립 허용 중**\n채널을 추가하면 해당 채널만 허용됩니다.';
-    } else {
-      const chatChs  = channels.filter(c => c.channel_type === 'chat'  || c.channel_type === 'both');
-      const voiceChs = channels.filter(c => c.channel_type === 'voice' || c.channel_type === 'both');
-      const lines = channels.map(c => `${typeLabel[c.channel_type] || '?'} <#${c.channel_id}> \`${c.channel_name || c.channel_id}\``).join('\n');
-      text = lines
-        + `\n\n💬 채팅 적립: ${chatChs.length === 0 ? '**전체 채널 허용**' : `${chatChs.length}개 채널만 허용`}`
-        + `\n🔊 보이스 적립: ${voiceChs.length === 0 ? '**전체 채널 허용**' : `${voiceChs.length}개 채널만 허용`}`;
-    }
+    const wl = channels.filter(c => c.channel_type !== 'blacklist');
+    const bl = channels.filter(c => c.channel_type === 'blacklist');
+    const chatChs  = wl.filter(c => c.channel_type === 'chat'  || c.channel_type === 'both');
+    const voiceChs = wl.filter(c => c.channel_type === 'voice' || c.channel_type === 'both');
+
+    const wlLines = wl.length
+      ? wl.map(c => `${typeLabel[c.channel_type] || '?'} <#${c.channel_id}>`).join('\n')
+      : '(없음 → 전체 채널 적립 허용)';
+    const blLines = bl.length
+      ? bl.map(c => `🚫 <#${c.channel_id}> \`${c.channel_name || c.channel_id}\``).join('\n')
+      : '(없음)';
+
+    const text =
+      `**[적립 허용 화이트리스트]**\n${wlLines}\n` +
+      `💬 채팅: ${chatChs.length === 0 ? '전체 허용' : `${chatChs.length}개만`} · 🔊 보이스: ${voiceChs.length === 0 ? '전체 허용' : `${voiceChs.length}개만`}\n\n` +
+      `**[적립 제외 블랙리스트]** (이 채널은 적립 안 됨)\n${blLines}`;
+
     await interaction.reply({ content: `📋 **채널 목록**\n${text}`, flags: 64 }).catch(() => {});
     return;
   }
@@ -1249,9 +1255,14 @@ async function handleAdminPanelModal(interaction, rawId) {
   }
 
   if (type === 'addch') {
-    const channelId = get('channelId'), chType = get('type') || 'both';
+    const channelId = get('channelId').replace(/[<#>]/g, '').trim();
+    if (!channelId) return interaction.editReply('❌ 채널 ID를 입력하세요.');
+    let chType = (get('type') || 'both').toLowerCase();
+    if (['제외', 'blacklist', 'block', '차단', '잠수'].includes(chType)) chType = 'blacklist';
+    if (!['chat', 'voice', 'both', 'blacklist'].includes(chType)) chType = 'both';
     queries.addChannel.run(channelId, channelId, chType);
-    return interaction.editReply(`✅ <#${channelId}> 포인트 적립 추가 (${chType})`);
+    const label = chType === 'blacklist' ? '🚫 적립 제외(블랙리스트) 등록' : `포인트 적립 허용 (${chType})`;
+    return interaction.editReply(`✅ <#${channelId}> ${label}`);
   }
 
   if (type === 'removech') {
