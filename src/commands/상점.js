@@ -8,7 +8,7 @@ const {
 const { db, queries } = require('../database');
 const lottery = require('../lottery');
 
-const TYPE_LABEL = { general: '일반', timeout: '⏱️ 타임아웃', defense: '🛡️ 방어', admin: '🔒 관리자', lottery: '🎟️ 복권' };
+const TYPE_LABEL = { general: '일반', timeout: '⏱️ 타임아웃', defense: '🛡️ 방어', admin: '🔒 관리자', lottery: '🎟️ 복권', role_lottery: '🎭 역할복권' };
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -37,7 +37,7 @@ module.exports = {
 
     const lines = items.map(item => {
       const typeLabel = TYPE_LABEL[item.item_type] || item.item_type;
-      if (item.item_type === 'lottery') {
+      if (item.item_type === 'lottery' || item.item_type === 'role_lottery') {
         const rem = lottery.remainingToday(item);
         const remText = rem === Infinity ? '무제한' : `오늘 ${rem}장 남음`;
         return `**#${item.id}** ${item.name} — ${typeLabel} | **${item.price.toLocaleString()}P** | ${remText}`;
@@ -55,7 +55,7 @@ module.exports = {
       .setTimestamp();
 
     const options = items.slice(0, 25).map(item => {
-      if (item.item_type === 'lottery') {
+      if (item.item_type === 'lottery' || item.item_type === 'role_lottery') {
         const rem = lottery.remainingToday(item);
         return {
           label: item.name,
@@ -170,6 +170,65 @@ module.exports = {
           .setColor(0xa855f7)
           .setTitle('🎟️ 복권 당첨자 등장!')
           .setDescription(`<@${interaction.user.id}> 님이 **${selectedItem.name}** ${qty}장에서 당첨됐어요! 🎉\n\n${wonLines.join('\n')}`)
+          .setTimestamp();
+        const chRow = queries.getSetting.get('lotto_announce_channel');
+        let targetCh = null;
+        if (chRow && chRow.value) targetCh = await interaction.client.channels.fetch(chRow.value).catch(() => null);
+        if (!targetCh) targetCh = interaction.channel;
+        targetCh?.send({ embeds: [announceEmbed], allowedMentions: { users: [interaction.user.id] } }).catch(() => {});
+      }
+      return;
+    }
+
+    // ── 역할 뽑기 복권: 당첨 시 역할 부여(7일, 최대 2주 누적) ──
+    if (selectedItem.item_type === 'role_lottery') {
+      const buyer = queries.getUser.get(interaction.user.id);
+      if (!buyer) {
+        await submit.reply({ content: '❌ 미가입 계정입니다.', flags: 64 });
+        return interaction.editReply({ components: [] });
+      }
+      const res = lottery.drawRole(buyer, selectedItem, qty, interaction.guildId);
+      if (!res.ok) {
+        const msg = res.error === 'daily_limit'
+          ? `❌ 오늘 판매 수량이 거의 소진됐어요. 남은 수량: **${res.remain}장**`
+          : res.error === 'insufficient'
+            ? `❌ 포인트 부족!\n필요: **${res.total.toLocaleString()}P** | 보유: **${buyer.balance.toLocaleString()}P**`
+            : res.error === 'no_role'
+              ? '❌ 이 복권에 역할이 설정되지 않았어요. 관리자에게 문의하세요.'
+              : '❌ 구매 처리 중 오류가 발생했어요.';
+        await submit.reply({ content: msg, flags: 64 });
+        return interaction.editReply({ components: [] });
+      }
+
+      // 당첨 시 실제 역할 부여
+      if (res.won) {
+        try {
+          const member = await interaction.guild.members.fetch(interaction.user.id);
+          await member.roles.add(res.roleId, '역할복권 당첨');
+        } catch (e) {
+          console.error('[RoleLottery] 역할 부여 실패:', e.message);
+        }
+      }
+
+      const selfEmbed = new EmbedBuilder()
+        .setColor(res.won ? 0x57f287 : 0x6b7280)
+        .setTitle(res.won ? '🎉 역할 당첨!' : '🎭 역할복권 결과')
+        .setDescription(
+          `**${selectedItem.name}** ${qty}장 구매!\n` +
+          (res.won
+            ? `\n🎭 <@&${res.roleId}> 역할 획득! (만료 <t:${res.expiresAt}:R>)\n`
+            : '\n아쉽게도 전부 꽝이에요... 😢\n') +
+          `\n🎫 꽝 ${res.blanks}장 · 💸 ${res.spent.toLocaleString()}P · 잔액 ${res.balance.toLocaleString()}P`
+        )
+        .setTimestamp();
+      await submit.reply({ embeds: [selfEmbed], flags: 64 });
+      interaction.editReply({ content: '✅ 처리 완료!', embeds: [], components: [] }).catch(() => {});
+
+      if (res.won) {
+        const announceEmbed = new EmbedBuilder()
+          .setColor(0xa855f7)
+          .setTitle('🎭 역할 당첨자 등장!')
+          .setDescription(`<@${interaction.user.id}> 님이 **${selectedItem.name}**에서 <@&${res.roleId}> 역할을 획득했어요! 🎉\n만료 <t:${res.expiresAt}:R>`)
           .setTimestamp();
         const chRow = queries.getSetting.get('lotto_announce_channel');
         let targetCh = null;

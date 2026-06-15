@@ -193,6 +193,11 @@ alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_defense_chance REAL    DEFAUL
 alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_timeout_item   INTEGER DEFAULT 0');
 alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_defense_item   INTEGER DEFAULT 0');
 alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_daily_limit    INTEGER DEFAULT 0');
+// 역할 뽑기 복권(item_type='role_lottery') 메타
+alterSafe('ALTER TABLE shop_items ADD COLUMN role_id         TEXT    DEFAULT NULL');
+alterSafe('ALTER TABLE shop_items ADD COLUMN role_win_chance REAL    DEFAULT 0');
+alterSafe('ALTER TABLE shop_items ADD COLUMN role_days       INTEGER DEFAULT 7');
+alterSafe('ALTER TABLE shop_items ADD COLUMN role_max_stack  INTEGER DEFAULT 2');
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS lottery_sales (
@@ -200,6 +205,16 @@ db.exec(`
     date_key  TEXT    NOT NULL,
     sold      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (item_id, date_key)
+  );
+
+  CREATE TABLE IF NOT EXISTS role_grants (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    discord_id  TEXT    NOT NULL,
+    role_id     TEXT    NOT NULL,
+    guild_id    TEXT    NOT NULL,
+    expires_at  INTEGER NOT NULL,
+    created_at  INTEGER DEFAULT (unixepoch()),
+    UNIQUE(discord_id, role_id)
   );
 `);
 
@@ -378,6 +393,23 @@ const queries = {
   getLotterySold:       db.prepare("SELECT sold FROM lottery_sales WHERE item_id = ? AND date_key = ?"),
   addLotterySold:       db.prepare(`INSERT INTO lottery_sales (item_id, date_key, sold) VALUES (?, ?, ?)
                           ON CONFLICT(item_id, date_key) DO UPDATE SET sold = sold + excluded.sold`),
+
+  // Role Lottery (역할 뽑기 복권)
+  getRoleLotteryItems:  db.prepare("SELECT * FROM shop_items WHERE item_type = 'role_lottery' ORDER BY id"),
+  addRoleLotteryItem:   db.prepare(`INSERT INTO shop_items
+                          (name, description, price, item_type, stock, is_enabled,
+                           role_id, role_win_chance, role_days, role_max_stack, lotto_daily_limit)
+                          VALUES (?, ?, ?, 'role_lottery', -1, 1, ?, ?, ?, ?, ?)`),
+  updateRoleLotteryMeta: db.prepare(`UPDATE shop_items SET
+                          role_id = ?, role_win_chance = ?, role_days = ?, role_max_stack = ?, lotto_daily_limit = ?
+                          WHERE id = ?`),
+  // Role Grants (역할 부여 기록)
+  getRoleGrant:         db.prepare("SELECT * FROM role_grants WHERE discord_id = ? AND role_id = ?"),
+  upsertRoleGrant:      db.prepare(`INSERT INTO role_grants (discord_id, role_id, guild_id, expires_at) VALUES (?, ?, ?, ?)
+                          ON CONFLICT(discord_id, role_id) DO UPDATE SET expires_at = excluded.expires_at, guild_id = excluded.guild_id`),
+  getActiveRoleGrants:  db.prepare("SELECT * FROM role_grants WHERE expires_at > ? ORDER BY expires_at"),
+  getExpiredRoleGrants: db.prepare("SELECT * FROM role_grants WHERE expires_at <= ?"),
+  deleteRoleGrantById:  db.prepare("DELETE FROM role_grants WHERE id = ?"),
 
 };
 

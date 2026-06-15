@@ -107,6 +107,26 @@ client.once('ready', async () => {
   rewardManager.startVoiceTimer();
   attendance.startScheduler(client);
 
+  // ─── 역할복권 만료 역할 자동 회수 (1분 주기, 봇 재시작 안전) ───
+  setInterval(async () => {
+    try {
+      const nowSec  = Math.floor(Date.now() / 1000);
+      const expired = queries.getExpiredRoleGrants.all(nowSec);
+      for (const g of expired) {
+        try {
+          const guild  = client.guilds.cache.get(g.guild_id);
+          const member = guild ? await guild.members.fetch(g.discord_id).catch(() => null) : null;
+          if (member && member.roles.cache.has(g.role_id)) {
+            await member.roles.remove(g.role_id, '역할복권 기간 만료').catch(() => {});
+          }
+        } catch (e) { console.error('[RoleExpiry] 회수 실패:', e.message); }
+        queries.deleteRoleGrantById.run(g.id);
+      }
+      if (expired.length) console.log(`[RoleExpiry] 만료 역할 ${expired.length}개 회수`);
+    } catch (e) { console.error('[RoleExpiry] 타이머 오류:', e.message); }
+  }, 60000);
+  console.log('[RoleExpiry] 역할 만료 회수 타이머 시작');
+
   // ─── 봇 시작 시 음성방 세션 복구 ───
   let voiceRecoveryCount = 0;
   for (const [, guild] of client.guilds.cache) {

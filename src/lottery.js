@@ -82,6 +82,48 @@ function draw(user, item, qty) {
   };
 }
 
+// 역할 뽑기 복권: 차감 + 장별 판정 + 당첨 시 role_grant 누적(최대 max_stack 배수까지 캡)
+// 실제 디스코드 역할 부여는 호출측(상점.js)에서 member.roles.add 로 처리
+// 반환: { ok, error?, won, wins, blanks, spent, balance, roleId, expiresAt, days, remain? }
+function drawRole(user, item, qty, guildId) {
+  const total = item.price * qty;
+  const limit = item.lotto_daily_limit || 0;
+  if (limit > 0) {
+    const sold = getSoldToday(item.id);
+    if (sold + qty > limit) return { ok: false, error: 'daily_limit', remain: Math.max(0, limit - sold) };
+  }
+  if (user.balance < total) return { ok: false, error: 'insufficient', total };
+  if (!item.role_id) return { ok: false, error: 'no_role' };
+
+  const chance   = parseFloat(item.role_win_chance) || 0;
+  const days     = parseInt(item.role_days) || 7;
+  const maxStack = parseInt(item.role_max_stack) || 2;
+
+  let wins = 0;
+  for (let i = 0; i < qty; i++) if (Math.random() * 100 < chance) wins++;
+  const blanks = qty - wins;
+
+  const now = Math.floor(Date.now() / 1000);
+  let expiresAt = null;
+  const give = db.transaction(() => {
+    db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(total, user.discord_id);
+    const updated = queries.getUser.get(user.discord_id);
+    queries.logTransaction.run(user.id, 'role_lottery_buy', -total, updated.balance, `역할복권 구매: ${item.name} x${qty}`, String(item.id));
+    queries.addLotterySold.run(item.id, getTodayKey(), qty);
+    if (wins > 0) {
+      const existing = queries.getRoleGrant.get(user.discord_id, item.role_id);
+      const base = (existing && existing.expires_at > now) ? existing.expires_at : now;
+      const cap  = now + maxStack * days * 86400;
+      expiresAt  = Math.min(base + wins * days * 86400, cap);
+      queries.upsertRoleGrant.run(user.discord_id, item.role_id, guildId, expiresAt);
+    }
+  });
+  give();
+
+  const balance = queries.getUser.get(user.discord_id).balance;
+  return { ok: true, won: wins > 0, wins, blanks, spent: total, balance, roleId: item.role_id, expiresAt, days };
+}
+
 // 리필(충전): 오늘 판매량을 차감해서 더 팔 수 있게. qty=null이면 전량 리셋(sold=0)
 function refill(itemId, qty) {
   const key  = getTodayKey();
@@ -92,4 +134,4 @@ function refill(itemId, qty) {
   return { before: cur, after: next };
 }
 
-module.exports = { draw, getSoldToday, remainingToday, getTodayKey, refill };
+module.exports = { draw, drawRole, getSoldToday, remainingToday, getTodayKey, refill };

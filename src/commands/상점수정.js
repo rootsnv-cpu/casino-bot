@@ -71,6 +71,18 @@ module.exports = {
         .addIntegerOption(o => o.setName('하루한정').setDescription('서버 전체 하루 판매 한도 (0=무제한)').setRequired(false).setMinValue(0))
         .addStringOption(o => o.setName('설명').setDescription('복권 설명').setRequired(false))
       )
+      .addSubcommand(sub => sub
+        .setName('역할복권')
+        .setDescription('역할 뽑기 복권 추가 (당첨 시 역할 부여)')
+        .addStringOption(o => o.setName('이름').setDescription('복권 이름').setRequired(true))
+        .addIntegerOption(o => o.setName('가격').setDescription('1장 가격 (P)').setRequired(true).setMinValue(1))
+        .addRoleOption(o => o.setName('역할').setDescription('당첨 시 부여할 역할').setRequired(true))
+        .addNumberOption(o => o.setName('당첨확률').setDescription('당첨 % (0~100)').setRequired(true).setMinValue(0).setMaxValue(100))
+        .addIntegerOption(o => o.setName('지속일').setDescription('역할 지속 일수 (기본 7)').setRequired(false).setMinValue(1))
+        .addIntegerOption(o => o.setName('최대중복').setDescription('최대 누적 배수 (기본 2 → 최대 2주)').setRequired(false).setMinValue(1))
+        .addIntegerOption(o => o.setName('하루한정').setDescription('서버 전체 하루 판매 한도 (0=무제한)').setRequired(false).setMinValue(0))
+        .addStringOption(o => o.setName('설명').setDescription('복권 설명').setRequired(false))
+      )
     )
 
     // ── 수정 ──
@@ -126,6 +138,20 @@ module.exports = {
       .addIntegerOption(o => o.setName('방어권번호').setDescription('방어권 아이템 번호').setRequired(false).setMinValue(1))
       .addIntegerOption(o => o.setName('하루한정').setDescription('하루 판매 한도 (0=무제한)').setRequired(false).setMinValue(0))
       .addBooleanOption(o => o.setName('활성화').setDescription('활성(true)/비활성(false)').setRequired(false))
+    )
+
+    // ── 역할복권수정 ──
+    .addSubcommand(sub => sub
+      .setName('역할복권수정')
+      .setDescription('기존 역할복권 수정 (역할/확률/지속일/하루한정/활성화)')
+      .addIntegerOption(o => o.setName('번호').setDescription('역할복권 아이템 번호').setRequired(true).setMinValue(1))
+      .addIntegerOption(o => o.setName('가격').setDescription('새 가격 (P)').setRequired(false).setMinValue(1))
+      .addRoleOption(o => o.setName('역할').setDescription('부여할 역할').setRequired(false))
+      .addNumberOption(o => o.setName('당첨확률').setDescription('당첨 % (0~100)').setRequired(false).setMinValue(0).setMaxValue(100))
+      .addIntegerOption(o => o.setName('지속일').setDescription('역할 지속 일수').setRequired(false).setMinValue(1))
+      .addIntegerOption(o => o.setName('최대중복').setDescription('최대 누적 배수').setRequired(false).setMinValue(1))
+      .addIntegerOption(o => o.setName('하루한정').setDescription('하루 판매 한도 (0=무제한)').setRequired(false).setMinValue(0))
+      .addBooleanOption(o => o.setName('활성화').setDescription('활성(true)/비활성(false)').setRequired(false))
     ),
 
   async execute(interaction) {
@@ -159,6 +185,24 @@ module.exports = {
       return interaction.editReply(
         `✅ 복권 추가 완료!\n**#${result.lastInsertRowid}. ${name}** — 🎟️ 복권 | **${price.toLocaleString()}P**\n` +
         `└ 탐아권 ${tChance}% (지급 #${tItem}) · 방어권 ${dChance}% (지급 #${dItem}) · 하루한정 ${daily === 0 ? '무제한' : daily + '장'}`
+      );
+    }
+
+    // ─── 추가: 역할복권 ───
+    if (group === '추가' && sub === '역할복권') {
+      const name     = interaction.options.getString('이름');
+      const price    = interaction.options.getInteger('가격');
+      const role     = interaction.options.getRole('역할');
+      const chance   = interaction.options.getNumber('당첨확률');
+      const days     = interaction.options.getInteger('지속일') ?? 7;
+      const maxStack = interaction.options.getInteger('최대중복') ?? 2;
+      const daily    = interaction.options.getInteger('하루한정') ?? 0;
+      const desc     = interaction.options.getString('설명') || '';
+
+      const result = queries.addRoleLotteryItem.run(name, desc, price, role.id, chance, days, maxStack, daily);
+      return interaction.editReply(
+        `✅ 역할복권 추가 완료!\n**#${result.lastInsertRowid}. ${name}** — 🎭 역할복권 | **${price.toLocaleString()}P**\n` +
+        `└ 역할 <@&${role.id}> · 당첨 ${chance}% · ${days}일 · 최대 ${maxStack}회 누적 · 하루한정 ${daily === 0 ? '무제한' : daily + '장'}`
       );
     }
 
@@ -291,6 +335,33 @@ module.exports = {
       return interaction.editReply(
         `✅ **#${id}. ${item.name}** 복권 수정 완료!\n` +
         `└ **${price.toLocaleString()}P** · 탐아권 ${tChance}% (#${tItem}) · 방어권 ${dChance}% (#${dItem}) · 하루한정 ${daily === 0 ? '무제한' : daily + '장'} · ${active ? '활성 ✅' : '비활성 ❌'}`
+      );
+    }
+
+    // ─── 역할복권수정 ───
+    if (sub === '역할복권수정') {
+      const id    = interaction.options.getInteger('번호');
+      const items = queries.getAllShopItems.all();
+      const item  = items.find(i => i.id === id);
+      if (!item) return interaction.editReply(`❌ **${id}번** 아이템이 없습니다.`);
+      if (item.item_type !== 'role_lottery') return interaction.editReply(`❌ **#${id}**는 역할복권이 아닙니다. (타입: ${item.item_type})`);
+
+      const role     = interaction.options.getRole('역할');
+      const roleId   = role ? role.id : item.role_id;
+      const chance   = interaction.options.getNumber('당첨확률')  ?? item.role_win_chance;
+      const days     = interaction.options.getInteger('지속일')   ?? item.role_days;
+      const maxStack = interaction.options.getInteger('최대중복') ?? item.role_max_stack;
+      const daily    = interaction.options.getInteger('하루한정') ?? item.lotto_daily_limit;
+      const price    = interaction.options.getInteger('가격')     ?? item.price;
+      const active   = interaction.options.getBoolean('활성화')   ?? (item.is_enabled === 1);
+
+      db.transaction(() => {
+        queries.updateRoleLotteryMeta.run(roleId, chance, days, maxStack, daily, id);
+        db.prepare('UPDATE shop_items SET price = ?, is_enabled = ? WHERE id = ?').run(price, active ? 1 : 0, id);
+      })();
+      return interaction.editReply(
+        `✅ **#${id}. ${item.name}** 역할복권 수정 완료!\n` +
+        `└ **${price.toLocaleString()}P** · <@&${roleId}> · 당첨 ${chance}% · ${days}일 · 최대 ${maxStack}회 · 하루한정 ${daily === 0 ? '무제한' : daily + '장'} · ${active ? '활성 ✅' : '비활성 ❌'}`
       );
     }
 
