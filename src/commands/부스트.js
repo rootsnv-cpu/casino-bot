@@ -58,23 +58,30 @@ module.exports = {
     try { await interaction.deferReply(); } catch { return; }
 
     // 서버태그 보유 여부 판정 (개인화 안내용)
-    let tagMult = 1;
+    // 배율은 실제 적립 순간마다 실시간 계산됨 — 여기서 구한 값은 안내 표시용
+    let tagMult         = 1;
+    let tagBonusEnabled = true;
+    let tagBonusMult    = 1.5;
     try {
-      const tagEnabled = queries.getSetting.get('tag_bonus_enabled');
-      if (!tagEnabled || tagEnabled.value !== '0') {
+      const te = queries.getSetting.get('tag_bonus_enabled');
+      tagBonusEnabled = !te || te.value !== '0';
+      const mr = queries.getSetting.get('tag_bonus_multiplier');
+      if (mr) tagBonusMult = parseFloat(mr.value) || 1.5;
+      if (tagBonusEnabled) {
         const guildId = process.env.GUILD_ID;
         const u = await interaction.client.users.fetch(discordId, { force: true });
         if (guildId && u?.primaryGuild?.identityEnabled === true &&
             u.primaryGuild.identityGuildId === guildId) {
-          const mr = queries.getSetting.get('tag_bonus_multiplier');
-          tagMult = mr ? (parseFloat(mr.value) || 1.5) : 1.5;
+          tagMult = tagBonusMult;
         }
       }
     } catch (e) {
       console.error('[Boost] 태그 판정 실패:', e.message);
     }
+    const fmt       = (n) => (n % 1 === 0 ? `${n}` : n.toFixed(1));
     const effMult   = tagMult * BOOST_MULTIPLIER;
-    const multLabel = effMult % 1 === 0 ? `${effMult}` : effMult.toFixed(1);
+    const multLabel = fmt(effMult);
+    const potLabel  = fmt(tagBonusMult * BOOST_MULTIPLIER); // 태그 달면 도달하는 배율
 
     const expiresAt = nowSec + BOOST_HOURS * 3600;
 
@@ -99,7 +106,11 @@ module.exports = {
       .setDescription(
         `<@${discordId}> 님이 **${BOOST_COST.toLocaleString()}P**를 사용해 부스트를 켰어요! 🔥\n` +
         `앞으로 **${BOOST_HOURS}시간** 동안 채팅·보이스·잭팟 포인트 적립이 **${multLabel}배**!` +
-        (tagMult > 1 ? `\n\n🏷️ **서버태그 보유** → 일반 ${BOOST_MULTIPLIER}배가 아니라 **${multLabel}배** 적용! 개꿀 😎` : '')
+        (tagMult > 1
+          ? `\n\n🏷️ **서버태그 보유** → 일반 ${BOOST_MULTIPLIER}배가 아니라 **${multLabel}배** 적용! 개꿀 😎`
+          : (tagBonusEnabled
+              ? `\n\n🏷️ 부스트가 켜진 동안 **서버태그**를 달면 즉시 **${potLabel}배**로 올라가요! 배율은 적립할 때마다 실시간 계산돼서, 태그를 떼면 다시 ${BOOST_MULTIPLIER}배가 돼요.`
+              : ''))
       )
       .addFields(
         { name: '적립 배율', value: `**${multLabel}배**`, inline: true },
