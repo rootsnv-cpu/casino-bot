@@ -90,6 +90,11 @@ function getStatus() {
   return { active: state.active, size: state.pool.size };
 }
 
+// ─── 현재 수집 풀 스냅샷 (부스트 에어드랍 등 외부 추첨용) ───
+function getCandidates() {
+  return [...state.pool];
+}
+
 function reset() {
   _stopLiveStatus(true);   // 마감 임베드로 최종 수정 (pool 비우기 전)
   state.active = false;
@@ -167,4 +172,4 @@ function draw(client, n, total) {
   return { ok: true, winners, requested: n, actualN, total };
 }
 
-module.exports = { startCollect, addActivity, draw, reset, getStatus, getStatusEmbed, attachStatusMessage };
+module.exports = { startCollect, addActivity, draw, reset, getStatus, getCandidates, getStatusEmbed, attachStatusMessage };
