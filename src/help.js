@@ -2,115 +2,104 @@
 
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 
-// ──────────────────────────────────────────────────────────────
-// 유저 도움말 페이지 (카테고리별). 명령어 추가 = 해당 lines에 한 줄만 추가!
-// ──────────────────────────────────────────────────────────────
-const HELP_PAGES = [
-  {
-    emoji: '👤', title: '계정 / 포인트',
-    lines: [
-      '`/잔액 [유저]` — 포인트 잔액 확인 (미입력 시 본인)',
-      '`/송금 [유저] [금액]` — 다른 유저에게 포인트 송금 (수수료 차감)',
-      '`/리더보드` — 포인트 TOP 10',
-      '`/전적 [유저]` — 게임별 전적 통계',
-      '',
-      '💬 계정은 자동 생성돼요. 채팅·음성 활동으로 포인트가 쌓입니다!',
-    ],
-  },
-  {
-    emoji: '🎰', title: '바카라',
-    lines: [
-      '`/games` — 활성 게임 목록 및 현재 상태',
-      '배팅은 **바카라 패널의 버튼**으로 해요!',
-      '',
-      '배당: 플레이어 `1:1` · 뱅커 `1:0.95` · 타이 `1:8` · P/B 페어 `1:11`',
-    ],
-  },
-  {
-    emoji: '🃏', title: '블랙잭 / 가위바위보',
-    lines: [
-      '`/블랙잭 [금액]` — 딜러와 1:1 블랙잭',
-      '   버튼으로 Hit / Stand / Double, 블랙잭(21) 시 1.5배!',
-      '',
-      '`/가위바위보 [상대] [금액]` — 다른 유저와 1:1 베팅 대결',
-      '   상대가 수락하면 시작, 이기면 판돈 획득!',
-    ],
-  },
-  {
-    emoji: '🎟️', title: '로또',
-    lines: [
-      '`/로또 [금액]` — 복권을 구매하고 긁어서 상금 획득',
-      '   버튼을 눌러 복권을 긁어보세요! 🎴',
-    ],
-  },
-  {
-    emoji: '🛒', title: '상점 / 아이템',
-    lines: [
-      '`/상점` — 상점 아이템 구매',
-      '`/인벤토리 [유저]` — 보유 아이템 목록 확인',
-      '`/갈 [대상]` — 타임아웃권으로 대상을 타임아웃 (방어권으로 방어 가능)',
-    ],
-  },
-  {
-    emoji: '💳', title: '대출 / 페이백',
-    lines: [
-      '`/대출 신청` — 대출 신청 (관리자 또는 상대방 승인 필요)',
-      '`/대출 목록` — 내 대출 현황 조회',
-      '`/대출 상환` — 대출 상환',
-      '`/대출 제의` — 상대방에게 내가 빌려주겠다고 제의',
-      '',
-      '`/페이백` — 지난 24시간 게임 순손실의 10% 환급 (쿨타임 24h)',
-    ],
-  },
-  {
-    emoji: '📅', title: '출석 / 활동 보상',
-    lines: [
-      '`/출석체크` — 매일 출석하고 보상 받기 (지정 채널에서)',
-      '',
-      '🎁 이렇게도 포인트를 모아요:',
-      '• 채팅/음성 활동 (1분마다 적립)',
-      '• 채팅 잭팟 랜덤 당첨 🎉',
-      '• 서버 범프(Disboard `/bump`) 보상 🚀',
-      '• 에어드랍 추첨 이벤트 🪂',
-    ],
-  },
-  {
-    emoji: '💡', title: 'TIP',
-    lines: [
-      '• 포인트는 채팅·음성·출석·범프·이벤트로 차곡차곡 모여요',
-      '• 잠수 타면 포인트가 회수돼 활동 유저에게 재분배될 수 있어요!',
-      '• 관리자 명령어는 `/관리자도움말` 에서 확인 (관리자 전용)',
-    ],
-  },
-];
+// ──────────────────────────────────────────────────────────────────────────────
+// 자동 도움말: 봇에 로드된 슬래시 커맨드(client.commands)에서 유저용 명령어를
+// 자동 수집 → 카테고리별로 표시. 새 유저 기능 추가 시 도움말 자동 갱신!
+//
+//  · 관리자/소유자 명령어 제외 규칙:
+//      - 설명에 "관리자 / 소유자 / 전용" 포함  (예: "...(봇 소유자 전용)")
+//      - 또는 커맨드 모듈에서 module.exports.adminOnly = true 로 명시
+//  · 카테고리 지정(선택): 커맨드 모듈에서 module.exports.helpCategory = '게임' 등.
+//      지정 안 하면 아래 CATEGORY_BY_CMD 매핑 → 그래도 없으면 '기타'(자동 노출)
+// ──────────────────────────────────────────────────────────────────────────────
 
-// ──────────────────────────────────────────────────────────────
-// idx 페이지의 임베드 + 네비게이션 버튼 빌드 (stateless: customId에 인덱스 인코딩)
-// ──────────────────────────────────────────────────────────────
-function buildHelp(idx = 0) {
-  const total = HELP_PAGES.length;
+const ADMIN_DESC_RE = /관리자|소유자|전용/;
+
+const CATEGORY_ORDER = ['계정/포인트', '게임', '상점/아이템', '대출/페이백', '출석/활동', '기타'];
+const CATEGORY_EMOJI = {
+  '계정/포인트': '👤', '게임': '🎮', '상점/아이템': '🛒',
+  '대출/페이백': '💳', '출석/활동': '📅', '기타': '📦',
+};
+// 현재 명령어 → 카테고리 (신규 명령어는 자동으로 '기타'에 들어가 노출됨)
+const CATEGORY_BY_CMD = {
+  잔액: '계정/포인트', 송금: '계정/포인트', 전적: '계정/포인트', 리더보드: '계정/포인트', history: '계정/포인트',
+  games: '게임', 블랙잭: '게임', 가위바위보: '게임', 로또: '게임',
+  상점: '상점/아이템', 인벤토리: '상점/아이템', 갈: '상점/아이템',
+  대출: '대출/페이백', 페이백: '대출/페이백',
+  출석체크: '출석/활동',
+};
+const EXCLUDE = new Set(['도움말', '관리자도움말']); // 메타 명령어는 목록에서 제외
+
+// 항상 마지막에 붙는 정적 TIP 페이지
+const TIP_PAGE = {
+  emoji: '💡', title: 'TIP',
+  lines: [
+    '• 포인트는 채팅·음성·출석·범프·이벤트로 차곡차곡 모여요',
+    '• 채팅 중 잭팟 랜덤 당첨 🎉 / 서버 범프(Disboard) 보상 🚀 / 에어드랍 추첨 🪂',
+    '• 잠수 타면 포인트가 회수돼 활동 유저에게 재분배될 수 있어요!',
+    '• 관리자 명령어는 `/관리자도움말` 에서 확인 (관리자 전용)',
+  ],
+};
+
+// ── client.commands → 유저 명령어를 카테고리별 페이지 배열로 변환 ──
+function buildPages(commands) {
+  const groups = {};
+  if (commands && typeof commands.values === 'function') {
+    for (const cmd of commands.values()) {
+      if (!cmd || !cmd.data) continue;
+      const name = cmd.data.name;
+      const desc = cmd.data.description || '';
+      if (EXCLUDE.has(name)) continue;
+      if (cmd.adminOnly || ADMIN_DESC_RE.test(desc)) continue; // 관리자/소유자 명령어 제외
+      const cat = cmd.helpCategory || CATEGORY_BY_CMD[name] || '기타';
+      (groups[cat] || (groups[cat] = [])).push({ name, desc });
+    }
+  }
+
+  // 카테고리 정렬: 정의된 순서 우선, 그 외(신규 카테고리)는 뒤에, '기타'는 항상 마지막
+  const known = CATEGORY_ORDER.filter(c => c !== '기타' && groups[c]);
+  const extra = Object.keys(groups).filter(c => !CATEGORY_ORDER.includes(c)).sort();
+  const ordered = [...known, ...extra];
+  if (groups['기타']) ordered.push('기타');
+
+  const pages = ordered.map(cat => ({
+    emoji: CATEGORY_EMOJI[cat] || '📁',
+    title: cat,
+    lines: groups[cat]
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
+      .map(c => `\`/${c.name}\` — ${c.desc}`),
+  }));
+
+  pages.push(TIP_PAGE); // TIP은 항상 마지막
+  return pages;
+}
+
+// ── idx 페이지의 임베드 + 네비 버튼 (stateless: customId에 인덱스 인코딩) ──
+function buildHelp(idx = 0, commands = null) {
+  const pages = buildPages(commands);
+  const total = pages.length;
   const i = Math.max(0, Math.min(parseInt(idx) || 0, total - 1));
-  const p = HELP_PAGES[i];
+  const p = pages[i];
 
   const embed = new EmbedBuilder()
     .setColor(0x6366f1)
     .setAuthor({ name: '📖 카지노봇 도움말' })
     .setTitle(`${p.emoji} ${p.title}`)
-    .setDescription(p.lines.join('\n'))
+    .setDescription(p.lines.length ? p.lines.join('\n') : '(명령어 없음)')
     .setFooter({ text: `페이지 ${i + 1}/${total} · 버튼으로 넘겨보세요 (나만 보여요)` });
 
-  // 1행: 이전 / 페이지표시 / 다음
+  // 1행: 이전 / 페이지표시 / 다음  (네비는 helpnav| 프리픽스 → 카테고리버튼과 customId 충돌 방지)
   const nav = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`helpnav|${i - 1}`).setLabel('◀ 이전').setStyle(ButtonStyle.Secondary).setDisabled(i === 0),
     new ButtonBuilder().setCustomId('help_noop').setLabel(`${i + 1} / ${total}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
     new ButtonBuilder().setCustomId(`helpnav|${i + 1}`).setLabel('다음 ▶').setStyle(ButtonStyle.Primary).setDisabled(i === total - 1),
   );
 
-  // 2행~: 카테고리 바로가기 (이모지 버튼, 5개/행, 현재 페이지는 Success+비활성)
-  const jumpRows = [];
+  // 2행~: 카테고리 바로가기 (이모지 버튼, 5개/행). 최대 4행(20개)까지만 — Discord 5행 제한 보호
+  const components = [nav];
   let row = null;
-  HELP_PAGES.forEach((pg, j) => {
-    if (j % 5 === 0) { row = new ActionRowBuilder(); jumpRows.push(row); }
+  pages.slice(0, 20).forEach((pg, j) => {
+    if (j % 5 === 0) { row = new ActionRowBuilder(); components.push(row); }
     row.addComponents(
       new ButtonBuilder()
         .setCustomId(`help|${j}`)
@@ -120,7 +109,7 @@ function buildHelp(idx = 0) {
     );
   });
 
-  return { embeds: [embed], components: [nav, ...jumpRows] };
+  return { embeds: [embed], components };
 }
 
-module.exports = { buildHelp, HELP_PAGES };
+module.exports = { buildHelp, buildPages };

@@ -259,7 +259,7 @@ client.on('interactionCreate', async interaction => {
       if (customId === 'help_noop') return;
       if (customId.startsWith('help|') || customId.startsWith('helpnav|')) {
         const idx = parseInt(customId.split('|')[1]) || 0;
-        return interaction.update(help.buildHelp(idx)).catch(() => {});
+        return interaction.update(help.buildHelp(idx, interaction.client.commands)).catch(() => {});
       }
 
       // ── 포인트 재분배 확인/취소 버튼 ──
@@ -640,40 +640,55 @@ client.on('interactionCreate', async interaction => {
           }
           if (rpsGame.status !== 'playing') { await interaction.reply({ content: '❌ 이미 종료된 게임입니다.', flags: 64 }).catch(() => {}); return; }
 
-          // 이미 선택했는지 체크
-          const alreadyChose = (isChallenger && rpsGame.challenger_choice) || (isOpponent && rpsGame.opponent_choice);
-          if (alreadyChose) { await interaction.reply({ content: '✅ 이미 선택했습니다. 상대를 기다리는 중...', flags: 64 }).catch(() => {}); return; }
+          // 내 선택만 원자적으로 기록 (동시 클릭 시 상대 선택 덮어쓰기/중복 방지)
+          const rec = isChallenger
+            ? db.prepare("UPDATE rps_games SET challenger_choice = ? WHERE id = ? AND status = 'playing' AND challenger_choice IS NULL").run(choice, gameId)
+            : db.prepare("UPDATE rps_games SET opponent_choice = ? WHERE id = ? AND status = 'playing' AND opponent_choice IS NULL").run(choice, gameId);
+          if (rec.changes === 0) {
+            await interaction.reply({ content: '✅ 이미 선택했습니다. 상대를 기다리는 중...', flags: 64 }).catch(() => {}); return;
+          }
 
-          let cChoice = rpsGame.challenger_choice;
-          let oChoice = rpsGame.opponent_choice;
-          if (isChallenger) cChoice = choice;
-          else              oChoice = choice;
+          const fresh   = queries.getRPSGame.get(gameId);
+          const cChoice = fresh.challenger_choice;
+          const oChoice = fresh.opponent_choice;
 
-          // 둘 다 선택했으면 결과 처리
-          if (cChoice && oChoice) {
-            const outcome  = rpsWinner(cChoice, oChoice);
-            const winnerId = outcome === 'a' ? rpsGame.challenger_id : outcome === 'b' ? rpsGame.opponent_id : null;
-            const prize    = rpsGame.bet * 2;
+          // 아직 한 명만 선택 → 메인 메시지는 그대로, 본인에게만 안내 (경쟁 편집 방지)
+          if (!cChoice || !oChoice) {
+            await interaction.deferUpdate().catch(() => {});
+            await interaction.followUp({ content: '✅ 선택 완료! 상대방을 기다리는 중...', flags: 64 }).catch(() => {});
+            return;
+          }
 
-            if (winnerId) {
-              db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(prize, winnerId);
-              const wUser = queries.getUser.get(winnerId);
-              const loserId = winnerId === rpsGame.challenger_id ? rpsGame.opponent_id : rpsGame.challenger_id;
-              const lUser  = queries.getUser.get(loserId);
-              if (wUser) queries.logTransaction.run(wUser.id, 'rps_win', rpsGame.bet, wUser.balance, '가위바위보 승리', null);
-              if (lUser) queries.logTransaction.run(lUser.id, 'rps_lose', -rpsGame.bet, lUser.balance, '가위바위보 패배', null);
-              queries.logGameStat.run(rpsGame.challenger_id, 'rps', winnerId === rpsGame.challenger_id ? 'win' : 'lose', rpsGame.bet, winnerId === rpsGame.challenger_id ? prize : 0);
-              queries.logGameStat.run(rpsGame.opponent_id,   'rps', winnerId === rpsGame.opponent_id   ? 'win' : 'lose', rpsGame.bet, winnerId === rpsGame.opponent_id   ? prize : 0);
-            } else {
-              // 무승부 — 반환
-              db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.challenger_id);
-              db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.opponent_id);
-              queries.logGameStat.run(rpsGame.challenger_id, 'rps', 'draw', rpsGame.bet, rpsGame.bet);
-              queries.logGameStat.run(rpsGame.opponent_id,   'rps', 'draw', rpsGame.bet, rpsGame.bet);
-            }
+          // 둘 다 선택 → 공개 권한을 원자적으로 클레임 (단 하나의 핸들러만 정산/공개)
+          const claim = db.prepare("UPDATE rps_games SET status = 'revealing' WHERE id = ? AND status = 'playing'").run(gameId);
+          if (claim.changes === 0) { await interaction.deferUpdate().catch(() => {}); return; }
 
-            queries.updateRPSGame.run(cChoice, oChoice, 'done', winnerId, rpsGame.message_id, gameId);
-            {
+          // 즉시 정산 + done 기록 (재시작 안전) — 시각적 공개만 3초 뒤
+          const outcome  = rpsWinner(cChoice, oChoice);
+          const winnerId = outcome === 'a' ? rpsGame.challenger_id : outcome === 'b' ? rpsGame.opponent_id : null;
+          const prize    = rpsGame.bet * 2;
+          if (winnerId) {
+            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(prize, winnerId);
+            const wUser = queries.getUser.get(winnerId);
+            const loserId = winnerId === rpsGame.challenger_id ? rpsGame.opponent_id : rpsGame.challenger_id;
+            const lUser  = queries.getUser.get(loserId);
+            if (wUser) queries.logTransaction.run(wUser.id, 'rps_win', rpsGame.bet, wUser.balance, '가위바위보 승리', null);
+            if (lUser) queries.logTransaction.run(lUser.id, 'rps_lose', -rpsGame.bet, lUser.balance, '가위바위보 패배', null);
+            queries.logGameStat.run(rpsGame.challenger_id, 'rps', winnerId === rpsGame.challenger_id ? 'win' : 'lose', rpsGame.bet, winnerId === rpsGame.challenger_id ? prize : 0);
+            queries.logGameStat.run(rpsGame.opponent_id,   'rps', winnerId === rpsGame.opponent_id   ? 'win' : 'lose', rpsGame.bet, winnerId === rpsGame.opponent_id   ? prize : 0);
+          } else {
+            // 무승부 — 반환
+            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.challenger_id);
+            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.opponent_id);
+            queries.logGameStat.run(rpsGame.challenger_id, 'rps', 'draw', rpsGame.bet, rpsGame.bet);
+            queries.logGameStat.run(rpsGame.opponent_id,   'rps', 'draw', rpsGame.bet, rpsGame.bet);
+          }
+          db.prepare("UPDATE rps_games SET challenger_choice = ?, opponent_choice = ?, status = 'done', winner_id = ? WHERE id = ?").run(cChoice, oChoice, winnerId, gameId);
+
+          // 3초 서스펜스 후 결과 공개
+          await interaction.update({ content: '🥁 가위… 바위… 보! **3초 후 결과 공개** ⏳', embeds: [], components: [] }).catch(() => {});
+          setTimeout(async () => {
+            try {
               const cUserR2 = await interaction.client.users.fetch(rpsGame.challenger_id).catch(() => null);
               const oUserR2 = await interaction.client.users.fetch(rpsGame.opponent_id).catch(() => null);
               const resultBuf = drawRpsCanvas({
@@ -685,32 +700,11 @@ client.on('interactionCreate', async interaction => {
                 opponentChoice:   oChoice,
                 winner: outcome === 'draw' ? 'draw' : outcome === 'a' ? 'challenger' : 'opponent',
               });
-              await interaction.update({ files: [new AttachmentBuilder(resultBuf, { name: 'rps.png' })], embeds: [], components: [] }).catch(() => {});
+              await interaction.editReply({ content: '', files: [new AttachmentBuilder(resultBuf, { name: 'rps.png' })], attachments: [], embeds: [], components: [] }).catch(() => {});
+            } catch (e) {
+              console.error('[RPS] 결과 공개 실패:', e.message);
             }
-          } else {
-            // 한 명만 선택
-            queries.updateRPSGame.run(cChoice, oChoice, 'playing', null, rpsGame.message_id, gameId);
-            {
-              const cUserW = await interaction.client.users.fetch(rpsGame.challenger_id).catch(() => null);
-              const oUserW = await interaction.client.users.fetch(rpsGame.opponent_id).catch(() => null);
-              const waitBuf = drawRpsCanvas({
-                phase: 'waiting',
-                challengerName: cUserW?.username || rpsGame.challenger_id,
-                opponentName:   oUserW?.username || rpsGame.opponent_id,
-                bet: rpsGame.bet,
-                challengerReady: !!cChoice,
-                opponentReady:   !!oChoice,
-              });
-              const stillChoiceRow = new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId(`rps_choose|${gameId}|scissors`).setLabel('✂️ 가위').setStyle(ButtonStyle.Primary),
-                new ButtonBuilder().setCustomId(`rps_choose|${gameId}|rock`).setLabel('🪨 바위').setStyle(ButtonStyle.Primary),
-                new ButtonBuilder().setCustomId(`rps_choose|${gameId}|paper`).setLabel('📄 보').setStyle(ButtonStyle.Primary),
-              );
-              await interaction.deferUpdate().catch(() => {});
-              await interaction.editReply({ files: [new AttachmentBuilder(waitBuf, { name: 'rps.png' })], embeds: [], components: [stillChoiceRow] }).catch(() => {});
-              await interaction.followUp({ content: '✅ 선택 완료! 상대방을 기다리는 중...', flags: 64 }).catch(() => {});
-            }
-          }
+          }, 3000);
           return;
         }
       }
