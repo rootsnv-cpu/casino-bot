@@ -86,6 +86,10 @@ class RewardManager {
     try {
       if (!this.isJackpotEnabled()) return;
 
+      // 잭팟 전용 채널 제한: jackpot_channel 설정 시 해당 채널에서만 당첨
+      const jc = queries.getSetting.get('jackpot_channel');
+      if (jc && jc.value && message.channelId !== jc.value) return;
+
       // 블랙리스트 / 화이트리스트 채널 (채팅보상과 동일 정책)
       if (this._isBlacklisted(message.channelId)) return;
       const allowed = this._getAllowedChatChannels();
