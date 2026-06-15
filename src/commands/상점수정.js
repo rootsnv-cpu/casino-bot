@@ -131,6 +131,7 @@ module.exports = {
       .setName('복권수정')
       .setDescription('기존 복권의 가격/확률/물품/하루한정/활성화 수정')
       .addIntegerOption(o => o.setName('번호').setDescription('복권 아이템 번호').setRequired(true).setMinValue(1))
+      .addStringOption(o => o.setName('이름').setDescription('새 이름').setRequired(false))
       .addIntegerOption(o => o.setName('가격').setDescription('새 가격 (P)').setRequired(false).setMinValue(1))
       .addNumberOption(o => o.setName('탐아권확률').setDescription('탐아권 당첨 % (0~100)').setRequired(false).setMinValue(0).setMaxValue(100))
       .addNumberOption(o => o.setName('방어권확률').setDescription('방어권 당첨 % (0~100)').setRequired(false).setMinValue(0).setMaxValue(100))
@@ -145,6 +146,7 @@ module.exports = {
       .setName('역할복권수정')
       .setDescription('기존 역할복권 수정 (역할/확률/지속일/하루한정/활성화)')
       .addIntegerOption(o => o.setName('번호').setDescription('역할복권 아이템 번호').setRequired(true).setMinValue(1))
+      .addStringOption(o => o.setName('이름').setDescription('새 이름').setRequired(false))
       .addIntegerOption(o => o.setName('가격').setDescription('새 가격 (P)').setRequired(false).setMinValue(1))
       .addRoleOption(o => o.setName('역할').setDescription('부여할 역할').setRequired(false))
       .addNumberOption(o => o.setName('당첨확률').setDescription('당첨 % (0~100)').setRequired(false).setMinValue(0).setMaxValue(100))
@@ -317,6 +319,7 @@ module.exports = {
       if (!item) return interaction.editReply(`❌ **${id}번** 아이템이 없습니다.`);
       if (item.item_type !== 'lottery') return interaction.editReply(`❌ **#${id}**는 복권이 아닙니다. (타입: ${item.item_type})`);
 
+      const name    = interaction.options.getString('이름')       ?? item.name;
       const tChance = interaction.options.getNumber('탐아권확률')  ?? item.lotto_timeout_chance;
       const dChance = interaction.options.getNumber('방어권확률')  ?? item.lotto_defense_chance;
       const tItem   = interaction.options.getInteger('탐아권번호') ?? item.lotto_timeout_item;
@@ -330,10 +333,10 @@ module.exports = {
       }
       db.transaction(() => {
         queries.updateLotteryMeta.run(tChance, dChance, tItem, dItem, daily, id);
-        db.prepare('UPDATE shop_items SET price = ?, is_enabled = ? WHERE id = ?').run(price, active ? 1 : 0, id);
+        db.prepare('UPDATE shop_items SET name = ?, price = ?, is_enabled = ? WHERE id = ?').run(name, price, active ? 1 : 0, id);
       })();
       return interaction.editReply(
-        `✅ **#${id}. ${item.name}** 복권 수정 완료!\n` +
+        `✅ **#${id}. ${name}** 복권 수정 완료!\n` +
         `└ **${price.toLocaleString()}P** · 탐아권 ${tChance}% (#${tItem}) · 방어권 ${dChance}% (#${dItem}) · 하루한정 ${daily === 0 ? '무제한' : daily + '장'} · ${active ? '활성 ✅' : '비활성 ❌'}`
       );
     }
@@ -346,6 +349,7 @@ module.exports = {
       if (!item) return interaction.editReply(`❌ **${id}번** 아이템이 없습니다.`);
       if (item.item_type !== 'role_lottery') return interaction.editReply(`❌ **#${id}**는 역할복권이 아닙니다. (타입: ${item.item_type})`);
 
+      const name     = interaction.options.getString('이름')     ?? item.name;
       const role     = interaction.options.getRole('역할');
       const roleId   = role ? role.id : item.role_id;
       const chance   = interaction.options.getNumber('당첨확률')  ?? item.role_win_chance;
@@ -357,10 +361,10 @@ module.exports = {
 
       db.transaction(() => {
         queries.updateRoleLotteryMeta.run(roleId, chance, days, maxStack, daily, id);
-        db.prepare('UPDATE shop_items SET price = ?, is_enabled = ? WHERE id = ?').run(price, active ? 1 : 0, id);
+        db.prepare('UPDATE shop_items SET name = ?, price = ?, is_enabled = ? WHERE id = ?').run(name, price, active ? 1 : 0, id);
       })();
       return interaction.editReply(
-        `✅ **#${id}. ${item.name}** 역할복권 수정 완료!\n` +
+        `✅ **#${id}. ${name}** 역할복권 수정 완료!\n` +
         `└ **${price.toLocaleString()}P** · <@&${roleId}> · 당첨 ${chance}% · ${days}일 · 최대 ${maxStack}회 · 하루한정 ${daily === 0 ? '무제한' : daily + '장'} · ${active ? '활성 ✅' : '비활성 ❌'}`
       );
     }
