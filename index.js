@@ -1235,7 +1235,7 @@ async function handleAdminPanelModal(interaction, rawId) {
     const itemId = parseInt(get('itemId'));
     if (!Number.isFinite(itemId)) return interaction.editReply('❌ 올바른 복권 번호를 입력하세요.');
     const item = db.prepare('SELECT * FROM shop_items WHERE id = ?').get(itemId);
-    if (!item || item.item_type !== 'lottery') return interaction.editReply(`❌ **#${itemId}**는 복권이 아닙니다. 🎟️ 복권 현황에서 번호를 확인하세요.`);
+    if (!item || (item.item_type !== 'lottery' && item.item_type !== 'role_lottery')) return interaction.editReply(`❌ **#${itemId}**는 복권이 아닙니다. 🎟️ 복권 현황에서 번호를 확인하세요.`);
     const qtyRaw = get('qty');
     const qty = qtyRaw === '' ? null : parseInt(qtyRaw);
     if (qty !== null && (!Number.isFinite(qty) || qty < 1)) return interaction.editReply('❌ 리필 수량은 1 이상이거나 비워주세요(전량 리셋).');
