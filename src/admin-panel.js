@@ -161,6 +161,24 @@ class AdminPanel {
     this._save();
     return msg;
   }
+
+  // 저장된 패널 메시지의 버튼/임베드를 최신 코드로 갱신 (메시지 유지, 봇 재시작 시 동기화)
+  async resync() {
+    let count = 0;
+    for (const [cId, mId] of this.panels) {
+      const ch = await this.client.channels.fetch(cId).catch(() => null);
+      if (!ch) continue;
+      const msg = await ch.messages.fetch(mId).catch(() => null);
+      if (msg) { await msg.edit({ embeds: [AdminPanel.makeEmbed()],  components: AdminPanel.makeRows()  }).catch(() => {}); count++; }
+      const exId = this.extras.get(cId);
+      if (exId) {
+        const exMsg = await ch.messages.fetch(exId).catch(() => null);
+        if (exMsg) await exMsg.edit({ embeds: [AdminPanel.makeEmbed2()], components: AdminPanel.makeRows2() }).catch(() => {});
+      }
+    }
+    if (count) console.log(`[AdminPanel] 패널 ${count}개 동기화 완료`);
+    return count;
+  }
 }
 
 module.exports = { AdminPanel };

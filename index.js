@@ -106,6 +106,7 @@ client.once('ready', async () => {
   poller.start();
   rewardManager.startVoiceTimer();
   attendance.startScheduler(client);
+  adminPanel.resync().catch(() => {}); // 저장된 관리자 패널을 최신 버튼으로 자동 동기화
 
   // ─── 역할복권 만료 역할 자동 회수 (1분 주기, 봇 재시작 안전) ───
   setInterval(async () => {
@@ -1134,29 +1135,38 @@ async function handleAdminPanelButton(interaction, customId) {
     return;
   }
 
-  // 🎟️ ap_lotto_status: 복권 현황 (읽기 전용)
+  // 🎟️ ap_lotto_status: 복권 현황 (읽기 전용) — 일반 복권 + 역할 복권
   if (customId === 'ap_lotto_status') {
-    const lottos = queries.getLotteryItems.all();
-    if (!lottos.length) {
-      await interaction.reply({ content: '🎟️ 등록된 복권이 없습니다. `/상점수정 추가 복권`으로 추가하세요.', flags: 64 }).catch(() => {});
+    const lottos     = queries.getLotteryItems.all();
+    const roleLottos = queries.getRoleLotteryItems.all();
+    if (!lottos.length && !roleLottos.length) {
+      await interaction.reply({ content: '🎟️ 등록된 복권이 없습니다. `/상점수정 추가 복권` 또는 `추가 역할복권`으로 추가하세요.', flags: 64 }).catch(() => {});
       return;
     }
     const nameOf = (id) => { if (!id) return '미설정'; const r = queries.getShopItem.get(id); return r ? r.name : `#${id}(없음)`; };
-    const lines = lottos.map(it => {
-      const sold  = lottery.getSoldToday(it.id);
-      const limit = it.lotto_daily_limit || 0;
-      const limitText = limit === 0 ? `오늘 ${sold}장 (무제한)` : `오늘 ${sold}/${limit}장`;
-      return `${it.is_enabled ? '✅' : '❌'} **#${it.id} ${it.name}** — ${it.price.toLocaleString()}P\n` +
-        `  └ ⏱️ ${it.lotto_timeout_chance}% → ${nameOf(it.lotto_timeout_item)} · 🛡️ ${it.lotto_defense_chance}% → ${nameOf(it.lotto_defense_item)}\n` +
-        `  └ 📅 ${limitText}`;
-    });
+    const dailyText = (it) => { const sold = lottery.getSoldToday(it.id); const lim = it.lotto_daily_limit || 0; return lim === 0 ? `오늘 ${sold}장 (무제한)` : `오늘 ${sold}/${lim}장`; };
+
+    const lottoLines = lottos.map(it =>
+      `${it.is_enabled ? '✅' : '❌'} **#${it.id} ${it.name}** — ${it.price.toLocaleString()}P\n` +
+      `  └ ⏱️ ${it.lotto_timeout_chance}% → ${nameOf(it.lotto_timeout_item)} · 🛡️ ${it.lotto_defense_chance}% → ${nameOf(it.lotto_defense_item)}\n` +
+      `  └ 📅 ${dailyText(it)}`);
+    const roleLines = roleLottos.map(it =>
+      `${it.is_enabled ? '✅' : '❌'} **#${it.id} ${it.name}** — ${it.price.toLocaleString()}P\n` +
+      `  └ 🎭 <@&${it.role_id}> · 당첨 ${it.role_win_chance}% · ${it.role_days}일 · 최대 ${it.role_max_stack}회\n` +
+      `  └ 📅 ${dailyText(it)}`);
+
+    const desc = [
+      lottoLines.length ? `**[🎟️ 일반 복권]**\n${lottoLines.join('\n\n')}` : '',
+      roleLines.length  ? `**[🎭 역할 복권]**\n${roleLines.join('\n\n')}`  : '',
+    ].filter(Boolean).join('\n\n');
+
     const embed = new EmbedBuilder()
       .setColor(0xa855f7)
       .setTitle('🎟️ 복권 현황')
-      .setDescription(lines.join('\n\n'))
-      .setFooter({ text: '추가/수정: /상점수정 추가 복권 · /상점수정 복권수정' })
+      .setDescription(desc)
+      .setFooter({ text: '추가/수정: /상점수정 추가 복권·역할복권 / 복권수정·역할복권수정 · 리필: 🔄' })
       .setTimestamp();
-    await interaction.reply({ embeds: [embed], flags: 64 }).catch(() => {});
+    await interaction.reply({ embeds: [embed], flags: 64, allowedMentions: { parse: [] } }).catch(() => {});
     return;
   }
 
