@@ -187,6 +187,22 @@ db.exec(`
   );
 `);
 
+// ─── 복권(lottery) 메타 컬럼 + 일일 판매 추적 ───
+alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_timeout_chance REAL    DEFAULT 0');
+alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_defense_chance REAL    DEFAULT 0');
+alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_timeout_item   INTEGER DEFAULT 0');
+alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_defense_item   INTEGER DEFAULT 0');
+alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_daily_limit    INTEGER DEFAULT 0');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lottery_sales (
+    item_id   INTEGER NOT NULL,
+    date_key  TEXT    NOT NULL,
+    sold      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (item_id, date_key)
+  );
+`);
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS scratch_tickets (
     discord_id TEXT PRIMARY KEY,
@@ -344,6 +360,20 @@ const queries = {
   getBoost:             db.prepare("SELECT * FROM boosts WHERE discord_id = ?"),
   setBoost:             db.prepare("INSERT OR REPLACE INTO boosts (discord_id, expires_at, multiplier) VALUES (?, ?, ?)"),
   deleteBoost:          db.prepare("DELETE FROM boosts WHERE discord_id = ?"),
+
+  // Lottery (상점 복권)
+  getLotteryItems:      db.prepare("SELECT * FROM shop_items WHERE item_type = 'lottery' ORDER BY id"),
+  addLotteryItem:       db.prepare(`INSERT INTO shop_items
+                          (name, description, price, item_type, stock, is_enabled,
+                           lotto_timeout_chance, lotto_defense_chance, lotto_timeout_item, lotto_defense_item, lotto_daily_limit)
+                          VALUES (?, ?, ?, 'lottery', -1, 1, ?, ?, ?, ?, ?)`),
+  updateLotteryMeta:    db.prepare(`UPDATE shop_items SET
+                          lotto_timeout_chance = ?, lotto_defense_chance = ?,
+                          lotto_timeout_item = ?, lotto_defense_item = ?, lotto_daily_limit = ?
+                          WHERE id = ?`),
+  getLotterySold:       db.prepare("SELECT sold FROM lottery_sales WHERE item_id = ? AND date_key = ?"),
+  addLotterySold:       db.prepare(`INSERT INTO lottery_sales (item_id, date_key, sold) VALUES (?, ?, ?)
+                          ON CONFLICT(item_id, date_key) DO UPDATE SET sold = sold + excluded.sold`),
 
 };
 

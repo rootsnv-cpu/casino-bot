@@ -6,8 +6,9 @@ const {
   ModalBuilder, TextInputBuilder, TextInputStyle,
 } = require('discord.js');
 const { db, queries } = require('../database');
+const lottery = require('../lottery');
 
-const TYPE_LABEL = { general: '일반', timeout: '⏱️ 타임아웃', defense: '🛡️ 방어', admin: '🔒 관리자' };
+const TYPE_LABEL = { general: '일반', timeout: '⏱️ 타임아웃', defense: '🛡️ 방어', admin: '🔒 관리자', lottery: '🎟️ 복권' };
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -36,6 +37,11 @@ module.exports = {
 
     const lines = items.map(item => {
       const typeLabel = TYPE_LABEL[item.item_type] || item.item_type;
+      if (item.item_type === 'lottery') {
+        const rem = lottery.remainingToday(item);
+        const remText = rem === Infinity ? '무제한' : `오늘 ${rem}장 남음`;
+        return `**#${item.id}** ${item.name} — ${typeLabel} | **${item.price.toLocaleString()}P** | ${remText}`;
+      }
       const durText   = item.item_type === 'timeout' ? ` (${item.duration_minutes}분)` : '';
       const stockText = item.stock === -1 ? '무제한' : `${item.stock}개`;
       return `**#${item.id}** ${item.name}${durText} — ${typeLabel} | **${item.price.toLocaleString()}P** | 재고: ${stockText}`;
@@ -49,6 +55,14 @@ module.exports = {
       .setTimestamp();
 
     const options = items.slice(0, 25).map(item => {
+      if (item.item_type === 'lottery') {
+        const rem = lottery.remainingToday(item);
+        return {
+          label: item.name,
+          value: String(item.id),
+          description: `${item.price.toLocaleString()}P | ${rem === Infinity ? '무제한' : `오늘 ${rem}장`}`,
+        };
+      }
       const durText   = item.item_type === 'timeout' ? ` (${item.duration_minutes}분)` : '';
       const stockText = item.stock === -1 ? '무제한' : `${item.stock}개`;
       return {
@@ -114,6 +128,58 @@ module.exports = {
       await submit.reply({ content: '❌ 최대 99개까지 구매 가능합니다.', flags: 64 });
       return interaction.editReply({ components: [] });
     }
+
+    // ── 복권(lottery) 구매: 확률 판정 후 당첨물품 지급 ──
+    if (selectedItem.item_type === 'lottery') {
+      const buyer = queries.getUser.get(interaction.user.id);
+      if (!buyer) {
+        await submit.reply({ content: '❌ 미가입 계정입니다.', flags: 64 });
+        return interaction.editReply({ components: [] });
+      }
+      const res = lottery.draw(buyer, selectedItem, qty);
+      if (!res.ok) {
+        const msg = res.error === 'daily_limit'
+          ? `❌ 오늘 판매 수량이 거의 소진됐어요. 남은 수량: **${res.remain}장**`
+          : res.error === 'insufficient'
+            ? `❌ 포인트 부족!\n필요: **${res.total.toLocaleString()}P** | 보유: **${buyer.balance.toLocaleString()}P**`
+            : '❌ 구매 처리 중 오류가 발생했어요.';
+        await submit.reply({ content: msg, flags: 64 });
+        return interaction.editReply({ components: [] });
+      }
+
+      const won = res.timeoutWins + res.defenseWins;
+      const wonLines = [];
+      if (res.timeoutWins > 0) wonLines.push(`⏱️ **${res.tItemName}** ${res.timeoutWins}개`);
+      if (res.defenseWins > 0) wonLines.push(`🛡️ **${res.dItemName}** ${res.defenseWins}개`);
+
+      const selfEmbed = new EmbedBuilder()
+        .setColor(won > 0 ? 0x57f287 : 0x6b7280)
+        .setTitle(won > 0 ? '🎟️ 복권 당첨!' : '🎟️ 복권 결과')
+        .setDescription(
+          `**${selectedItem.name}** ${qty}장 구매!\n` +
+          (won > 0 ? `\n${wonLines.join('\n')}\n` : '\n아쉽게도 전부 꽝이에요... 😢\n') +
+          `\n🎫 꽝 ${res.blanks}장 · 💸 사용 ${res.spent.toLocaleString()}P · 잔액 ${res.balance.toLocaleString()}P`
+        )
+        .setTimestamp();
+      await submit.reply({ embeds: [selfEmbed], flags: 64 });
+      interaction.editReply({ content: '✅ 처리 완료!', embeds: [], components: [] }).catch(() => {});
+
+      // 당첨 시 전체 채팅 공개
+      if (won > 0) {
+        const announceEmbed = new EmbedBuilder()
+          .setColor(0xa855f7)
+          .setTitle('🎟️ 복권 당첨자 등장!')
+          .setDescription(`<@${interaction.user.id}> 님이 **${selectedItem.name}** ${qty}장에서 당첨됐어요! 🎉\n\n${wonLines.join('\n')}`)
+          .setTimestamp();
+        const chRow = queries.getSetting.get('lotto_announce_channel');
+        let targetCh = null;
+        if (chRow && chRow.value) targetCh = await interaction.client.channels.fetch(chRow.value).catch(() => null);
+        if (!targetCh) targetCh = interaction.channel;
+        targetCh?.send({ embeds: [announceEmbed], allowedMentions: { users: [interaction.user.id] } }).catch(() => {});
+      }
+      return;
+    }
+
     if (selectedItem.stock === 0) {
       await submit.reply({ content: '❌ 재고가 소진된 아이템입니다.', flags: 64 });
       return interaction.editReply({ components: [] });

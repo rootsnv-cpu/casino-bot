@@ -130,6 +130,7 @@ class AdminPanel {
       // ── 3행: 현황 ──
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('ap_newstatus').setLabel('📊 신규기능 현황').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('ap_lotto_status').setLabel('🎟️ 복권 현황').setStyle(ButtonStyle.Secondary),
       ),
     ];
   }

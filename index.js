@@ -18,6 +18,7 @@ const { AdminPanel }          = require('./src/admin-panel');
 const attendance              = require('./src/attendance');
 const { handleBumpMessage }   = require('./src/bump');
 const airdrop                 = require('./src/airdrop');
+const lottery                 = require('./src/lottery');
 const redistribute            = require('./src/redistribute');
 const help                    = require('./src/help');
 const { approveLoan, repayLoan, forceCollect, loanStatusText, calcInterest } = require('./src/loans');
@@ -1102,6 +1103,32 @@ async function handleAdminPanelButton(interaction, customId) {
     if (cur.trim()) chunks.push(cur);
     await interaction.reply({ content: chunks[0], flags: 64 }).catch(() => {});
     for (let i = 1; i < chunks.length; i++) await interaction.followUp({ content: chunks[i], flags: 64 }).catch(() => {});
+    return;
+  }
+
+  // 🎟️ ap_lotto_status: 복권 현황 (읽기 전용)
+  if (customId === 'ap_lotto_status') {
+    const lottos = queries.getLotteryItems.all();
+    if (!lottos.length) {
+      await interaction.reply({ content: '🎟️ 등록된 복권이 없습니다. `/상점수정 추가 복권`으로 추가하세요.', flags: 64 }).catch(() => {});
+      return;
+    }
+    const nameOf = (id) => { if (!id) return '미설정'; const r = queries.getShopItem.get(id); return r ? r.name : `#${id}(없음)`; };
+    const lines = lottos.map(it => {
+      const sold  = lottery.getSoldToday(it.id);
+      const limit = it.lotto_daily_limit || 0;
+      const limitText = limit === 0 ? `오늘 ${sold}장 (무제한)` : `오늘 ${sold}/${limit}장`;
+      return `${it.is_enabled ? '✅' : '❌'} **#${it.id} ${it.name}** — ${it.price.toLocaleString()}P\n` +
+        `  └ ⏱️ ${it.lotto_timeout_chance}% → ${nameOf(it.lotto_timeout_item)} · 🛡️ ${it.lotto_defense_chance}% → ${nameOf(it.lotto_defense_item)}\n` +
+        `  └ 📅 ${limitText}`;
+    });
+    const embed = new EmbedBuilder()
+      .setColor(0xa855f7)
+      .setTitle('🎟️ 복권 현황')
+      .setDescription(lines.join('\n\n'))
+      .setFooter({ text: '추가/수정: /상점수정 추가 복권 · /상점수정 복권수정' })
+      .setTimestamp();
+    await interaction.reply({ embeds: [embed], flags: 64 }).catch(() => {});
     return;
   }
 
