@@ -126,6 +126,7 @@ class AdminPanel {
         new ButtonBuilder().setCustomId('ap_bump_cfg').setLabel('🚀 범프 설정').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('ap_payback_cfg').setLabel('💸 페이백 설정').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('ap_jackpot_cfg').setLabel('🎰 잭팟 설정').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('ap_boost_cfg').setLabel('⚡ 부스트 설정').setStyle(ButtonStyle.Secondary),
       ),
       // ── 3행: 현황 / 복권 ──
       new ActionRowBuilder().addComponents(

@@ -1011,6 +1011,7 @@ async function handleAdminPanelButton(interaction, customId) {
     ap_payback_cfg:  () => makeModal('payback_cfg',  '💸 페이백 설정',    [{ id: 'cap', label: '페이백 최대 한도 (P)', placeholder: '5000000' }]),
     ap_jackpot_cfg:  () => makeModal('jackpot_cfg',  '🎰 채팅 잭팟 설정', [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'chance', label: '당첨 확률 % (예: 2)', placeholder: '2', required: false }, { id: 'min', label: '최소 당첨금 (P)', placeholder: '1', required: false }, { id: 'max', label: '최대 당첨금 (P)', placeholder: '1000', required: false }, { id: 'cooldown', label: '쿨다운 (초)', placeholder: '60', required: false }]),
     ap_lotto_refill: () => makeModal('lotto_refill', '🔄 복권 리필',      [{ id: 'itemId', label: '복권 번호 (🎟️ 복권 현황 참고)', placeholder: '예: 18' }, { id: 'qty', label: '리필 수량 (비우면 오늘 판매량 전량 리셋)', placeholder: '예: 50', required: false }]),
+    ap_boost_cfg:    () => makeModal('boost_cfg',    '⚡ 부스트 설정',     [{ id: 'cost', label: '사용 비용 (P)', placeholder: '10000', required: false }, { id: 'mult', label: '적립 배율 (예: 3)', placeholder: '3', required: false }, { id: 'hours', label: '지속 시간 (시간)', placeholder: '24', required: false }]),
   };
 
   // ── 신규 이벤트 기능: 봇 소유자 전용 게이트 ──
@@ -1277,6 +1278,15 @@ async function handleAdminPanelModal(interaction, rawId) {
     queries.setSetting.run(key, String(points));
     queries.setSetting.run(`${key}_enabled`, points > 0 ? '1' : '0');
     return interaction.editReply(`✅ ${rewardType === 'chat' ? '💬 채팅' : '🔊 보이스'} 보상: **${points.toLocaleString()}P**/분 ${points > 0 ? '활성화' : '비활성화'}`);
+  }
+
+  if (type === 'boost_cfg') {
+    const cost = parseInt(get('cost')), mult = parseFloat(get('mult')), hours = parseInt(get('hours'));
+    if (Number.isFinite(cost)  && cost  > 0) queries.setSetting.run('boost_cost', String(cost));
+    if (Number.isFinite(mult)  && mult  >= 1) queries.setSetting.run('boost_multiplier', String(mult));
+    if (Number.isFinite(hours) && hours > 0) queries.setSetting.run('boost_hours', String(hours));
+    const gv = (k, d) => { const r = queries.getSetting.get(k); return r && r.value ? r.value : d; };
+    return interaction.editReply(`⚡ 부스트 설정 저장!\n비용 **${parseInt(gv('boost_cost', '10000')).toLocaleString()}P** · 배율 **${gv('boost_multiplier', '3')}배** · 지속 **${gv('boost_hours', '24')}시간**`);
   }
 
   if (type === 'loanapprove') {

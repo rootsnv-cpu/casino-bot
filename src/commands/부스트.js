@@ -4,17 +4,22 @@ const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const { db, queries } = require('../database');
 const { fmt, boostBreakdown } = require('../boost-format');
 
-// ─── 부스트 상수 (추후 bot_settings 로 분리 가능) ───
-const BOOST_COST       = 10000; // 사용 비용 (P)
-const BOOST_MULTIPLIER = 3;     // 적립 배율 (서버태그 보유 시 태그배율과 곱해짐)
-const BOOST_HOURS      = 24;    // 지속 시간
+// ─── 부스트 기본값 (관리자 패널 '⚡ 부스트 설정'으로 bot_settings 조정 가능) ───
+const DEFAULT_COST  = 10000; // 기본 사용 비용 (P)
+const DEFAULT_MULT  = 3;     // 기본 적립 배율
+const DEFAULT_HOURS = 24;    // 기본 지속 시간
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('부스트')
-    .setDescription(`${BOOST_COST.toLocaleString()}P로 ${BOOST_HOURS}시간 동안 포인트 적립률 ${BOOST_MULTIPLIER}배 (서버태그 보유 시 더 높게!)`),
+    .setDescription('포인트로 24시간 적립률 부스트 (서버태그 보유 시 더 높게!)'),
 
   async execute(interaction) {
+    const cfgRaw = (k) => { const x = queries.getSetting.get(k); return x && x.value ? x.value : null; };
+    const BOOST_COST       = parseInt(cfgRaw('boost_cost'))         || DEFAULT_COST;
+    const BOOST_MULTIPLIER = parseFloat(cfgRaw('boost_multiplier')) || DEFAULT_MULT;
+    const BOOST_HOURS      = parseInt(cfgRaw('boost_hours'))        || DEFAULT_HOURS;
+
     const discordId = interaction.user.id;
     const username  = interaction.user.username;
     const nowSec    = Math.floor(Date.now() / 1000);
