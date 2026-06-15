@@ -110,21 +110,22 @@ class RewardManager {
       const max = Math.max(min, this.getJackpotMax());
       const baseAmount = min + Math.floor(Math.random() * (max - min + 1));
 
-      // 부스트 활성 시에만 잭팟 당첨금에 배율 적용 (태그배율 × 부스트배율)
+      // 서버태그 배율(기본 적용) × 부스트 배율 — 둘 다 잭팟 당첨금에 반영
+      const tagMult     = await this._getTagMultiplier(discordId, message.author);
       const boostMult   = this._getBoostMultiplier(discordId);
-      const tagMult     = boostMult > 1 ? await this._getTagMultiplier(discordId, message.author) : 1;
       const jackpotMult = tagMult * boostMult;
       const amount      = Math.floor(baseAmount * jackpotMult);
 
       this._givePoints(discordId, message.author.username, amount, 'chat_jackpot', '채팅 잭팟 당첨');
 
+      const hasBonus = jackpotMult > 1; // 서버태그 또는 부스트
       const embed = new EmbedBuilder()
-        .setColor(boostMult > 1 ? 0xa855f7 : 0xfbbf24)
+        .setColor(hasBonus ? 0xa855f7 : 0xfbbf24)
         .setTitle('🎉 채팅포인트 당첨!')
         .setDescription(
           `<@${discordId}> 님 **+${amount.toLocaleString()} P** 지급! 🎰` +
-          (boostMult > 1
-            ? `\n\n⚡ **적립 부스트 적용!**\n${boostBreakdown(tagMult, boostMult)}\n기본 ${baseAmount.toLocaleString()}P → **${amount.toLocaleString()}P**`
+          (hasBonus
+            ? `\n\n⚡ **적립 보너스 적용!**\n${boostBreakdown(tagMult, boostMult)}\n기본 ${baseAmount.toLocaleString()}P → **${amount.toLocaleString()}P**`
             : '')
         )
         .setTimestamp();
