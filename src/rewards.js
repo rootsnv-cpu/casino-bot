@@ -2,6 +2,7 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { db, queries } = require('./database');
+const { boostBreakdown } = require('./boost-format');
 
 // ─── 포인트 적립 제외 채널 (블랙리스트) ───
 const REWARD_BLACKLIST_CHANNELS = new Set(['1501216584830816387', '1513554971222872109']);
@@ -111,19 +112,19 @@ class RewardManager {
 
       // 부스트 활성 시에만 잭팟 당첨금에 배율 적용 (태그배율 × 부스트배율)
       const boostMult   = this._getBoostMultiplier(discordId);
-      const jackpotMult = boostMult > 1 ? (await this._getTagMultiplier(discordId, message.author)) * boostMult : 1;
+      const tagMult     = boostMult > 1 ? await this._getTagMultiplier(discordId, message.author) : 1;
+      const jackpotMult = tagMult * boostMult;
       const amount      = Math.floor(baseAmount * jackpotMult);
 
       this._givePoints(discordId, message.author.username, amount, 'chat_jackpot', '채팅 잭팟 당첨');
 
-      const multLabel = jackpotMult % 1 === 0 ? `${jackpotMult}` : jackpotMult.toFixed(1);
       const embed = new EmbedBuilder()
         .setColor(boostMult > 1 ? 0xa855f7 : 0xfbbf24)
         .setTitle('🎉 채팅포인트 당첨!')
         .setDescription(
           `<@${discordId}> 님 **+${amount.toLocaleString()} P** 지급! 🎰` +
           (boostMult > 1
-            ? `\n\n⚡ **적립률 부스트 ${multLabel}배 적용!**\n기본 ${baseAmount.toLocaleString()}P → **${amount.toLocaleString()}P**`
+            ? `\n\n⚡ **적립 부스트 적용!**\n${boostBreakdown(tagMult, boostMult)}\n기본 ${baseAmount.toLocaleString()}P → **${amount.toLocaleString()}P**`
             : '')
         )
         .setTimestamp();

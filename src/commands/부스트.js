@@ -2,6 +2,7 @@
 
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const { db, queries } = require('../database');
+const { fmt, boostBreakdown } = require('../boost-format');
 
 // ─── 부스트 상수 (추후 bot_settings 로 분리 가능) ───
 const BOOST_COST       = 10000; // 사용 비용 (P)
@@ -78,7 +79,6 @@ module.exports = {
     } catch (e) {
       console.error('[Boost] 태그 판정 실패:', e.message);
     }
-    const fmt       = (n) => (n % 1 === 0 ? `${n}` : n.toFixed(1));
     const effMult   = tagMult * BOOST_MULTIPLIER;
     const multLabel = fmt(effMult);
     const potLabel  = fmt(tagBonusMult * BOOST_MULTIPLIER); // 태그 달면 도달하는 배율
@@ -105,9 +105,10 @@ module.exports = {
       .setTitle('⚡ 적립률 부스트 발동!')
       .setDescription(
         `<@${discordId}> 님이 **${BOOST_COST.toLocaleString()}P**를 사용해 부스트를 켰어요! 🔥\n` +
-        `앞으로 **${BOOST_HOURS}시간** 동안 채팅·보이스·잭팟 포인트 적립이 **${multLabel}배**!` +
+        `앞으로 **${BOOST_HOURS}시간** 동안 채팅·보이스·잭팟 포인트가 빵빵하게 적립돼요!\n` +
+        `▸ ${boostBreakdown(tagMult, BOOST_MULTIPLIER)}` +
         (tagMult > 1
-          ? `\n\n🏷️ **서버태그 보유** → 일반 ${BOOST_MULTIPLIER}배가 아니라 **${multLabel}배** 적용! 개꿀 😎`
+          ? ` 적용! 개꿀 😎`
           : (tagBonusEnabled
               ? `\n\n🏷️ 부스트가 켜진 동안 **서버태그**를 달면 즉시 **${potLabel}배**로 올라가요! 배율은 적립할 때마다 실시간 계산돼서, 태그를 떼면 다시 ${BOOST_MULTIPLIER}배가 돼요.`
               : ''))
