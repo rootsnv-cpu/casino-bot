@@ -127,10 +127,11 @@ class AdminPanel {
         new ButtonBuilder().setCustomId('ap_payback_cfg').setLabel('💸 페이백 설정').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('ap_jackpot_cfg').setLabel('🎰 잭팟 설정').setStyle(ButtonStyle.Secondary),
       ),
-      // ── 3행: 현황 ──
+      // ── 3행: 현황 / 복권 ──
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('ap_newstatus').setLabel('📊 신규기능 현황').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('ap_lotto_status').setLabel('🎟️ 복권 현황').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('ap_lotto_refill').setLabel('🔄 복권 리필').setStyle(ButtonStyle.Success),
       ),
     ];
   }

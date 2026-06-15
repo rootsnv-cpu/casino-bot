@@ -82,4 +82,14 @@ function draw(user, item, qty) {
   };
 }
 
-module.exports = { draw, getSoldToday, remainingToday, getTodayKey };
+// 리필(충전): 오늘 판매량을 차감해서 더 팔 수 있게. qty=null이면 전량 리셋(sold=0)
+function refill(itemId, qty) {
+  const key  = getTodayKey();
+  const cur  = getSoldToday(itemId);
+  const next = (qty == null) ? 0 : Math.max(0, cur - qty);
+  db.prepare(`INSERT INTO lottery_sales (item_id, date_key, sold) VALUES (?, ?, ?)
+    ON CONFLICT(item_id, date_key) DO UPDATE SET sold = excluded.sold`).run(itemId, key, next);
+  return { before: cur, after: next };
+}
+
+module.exports = { draw, getSoldToday, remainingToday, getTodayKey, refill };

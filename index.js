@@ -1010,6 +1010,7 @@ async function handleAdminPanelButton(interaction, customId) {
     ap_bump_cfg:     () => makeModal('bump_cfg',     '🚀 범프 설정',      [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'reward', label: '범프 보상 (P)', placeholder: '5000', required: false }]),
     ap_payback_cfg:  () => makeModal('payback_cfg',  '💸 페이백 설정',    [{ id: 'cap', label: '페이백 최대 한도 (P)', placeholder: '5000000' }]),
     ap_jackpot_cfg:  () => makeModal('jackpot_cfg',  '🎰 채팅 잭팟 설정', [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'chance', label: '당첨 확률 % (예: 2)', placeholder: '2', required: false }, { id: 'min', label: '최소 당첨금 (P)', placeholder: '1', required: false }, { id: 'max', label: '최대 당첨금 (P)', placeholder: '1000', required: false }, { id: 'cooldown', label: '쿨다운 (초)', placeholder: '60', required: false }]),
+    ap_lotto_refill: () => makeModal('lotto_refill', '🔄 복권 리필',      [{ id: 'itemId', label: '복권 번호 (🎟️ 복권 현황 참고)', placeholder: '예: 18' }, { id: 'qty', label: '리필 수량 (비우면 오늘 판매량 전량 리셋)', placeholder: '예: 50', required: false }]),
   };
 
   // ── 신규 이벤트 기능: 봇 소유자 전용 게이트 ──
@@ -1191,6 +1192,24 @@ async function handleAdminPanelModal(interaction, rawId) {
     if (!user) return interaction.editReply('❌ 유저를 찾을 수 없습니다. (ID 또는 닉네임 확인)');
     db.prepare('UPDATE users SET balance = ? WHERE discord_id = ?').run(amount, user.discord_id);
     return interaction.editReply(`✅ **${user.username}** 잔액 → **${amount.toLocaleString()}P**`);
+  }
+
+  if (type === 'lotto_refill') {
+    const itemId = parseInt(get('itemId'));
+    if (!Number.isFinite(itemId)) return interaction.editReply('❌ 올바른 복권 번호를 입력하세요.');
+    const item = db.prepare('SELECT * FROM shop_items WHERE id = ?').get(itemId);
+    if (!item || item.item_type !== 'lottery') return interaction.editReply(`❌ **#${itemId}**는 복권이 아닙니다. 🎟️ 복권 현황에서 번호를 확인하세요.`);
+    const qtyRaw = get('qty');
+    const qty = qtyRaw === '' ? null : parseInt(qtyRaw);
+    if (qty !== null && (!Number.isFinite(qty) || qty < 1)) return interaction.editReply('❌ 리필 수량은 1 이상이거나 비워주세요(전량 리셋).');
+    const res   = lottery.refill(itemId, qty);
+    const limit = item.lotto_daily_limit || 0;
+    const remainText = limit === 0 ? '무제한' : `${Math.max(0, limit - res.after)}장`;
+    return interaction.editReply(
+      `🔄 **#${itemId} ${item.name}** 리필 완료!\n` +
+      `오늘 판매량 **${res.before} → ${res.after}장**` + (qty === null ? ' (전량 리셋)' : ` (${qty}장 충전)`) +
+      `\n현재 구매 가능: **${remainText}**`
+    );
   }
 
   if (type === 'userinfo') {
