@@ -105,7 +105,7 @@ class AdminPanel {
       .setDescription('출석·범프·페이백·잭팟·에어드랍·재분배 기능을 관리하세요.')
       .addFields(
         { name: '🎉 이벤트',    value: '추첨 수집 / 추첨 실행 / 포인트 재분배',     inline: true },
-        { name: '⚙️ 보상 설정', value: '출석 / 범프 / 페이백 / 잭팟',              inline: true },
+        { name: '⚙️ 보상 설정', value: '출석 / 범프 / 페이백 / 잭팟 / 콤프',         inline: true },
         { name: '📊 현황',      value: '신규 기능 설정값 한눈에 보기',             inline: true },
       )
       .setFooter({ text: '관리자 전용 — 이벤트 실행은 봇 소유자만 가능' })
@@ -131,8 +131,10 @@ class AdminPanel {
       // ── 3행: 현황 / 복권 ──
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('ap_newstatus').setLabel('📊 신규기능 현황').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('ap_comp_cfg').setLabel('💎 콤프 설정').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('ap_lotto_status').setLabel('🎟️ 복권 현황').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('ap_lotto_refill').setLabel('🔄 복권 리필').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('ap_prog').setLabel('🎰 프로그레시브').setStyle(ButtonStyle.Primary),
       ),
     ];
   }

@@ -149,6 +149,20 @@ db.exec(`
   );
 `);
 
+// ─── 프로그레시브 잭팟 라운드 이력 ───
+db.exec(`
+  CREATE TABLE IF NOT EXISTS prog_history (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    round_no    INTEGER NOT NULL,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER NOT NULL,
+    pool        INTEGER NOT NULL,
+    total_paid  INTEGER NOT NULL DEFAULT 0,
+    winners     TEXT    DEFAULT '[]',
+    created_at  INTEGER DEFAULT (unixepoch())
+  );
+`);
+
 // ALTER TABLE — 기존 테이블에 컬럼 추가 (없을 때만)
 const alterSafe = (sql) => { try { db.exec(sql); } catch (e) { /* 이미 있으면 무시 */ } };
 alterSafe('ALTER TABLE prag_games  ADD COLUMN commission   REAL    DEFAULT 0.05');
@@ -340,6 +354,10 @@ const queries = {
   logGameStat:     db.prepare('INSERT INTO game_stats (discord_id, game_type, result, amount, payout) VALUES (?, ?, ?, ?, ?)'),
   getStatsByGame:  db.prepare('SELECT game_type, result, COUNT(*) as cnt, SUM(amount) as total_bet, SUM(payout) as total_payout FROM game_stats WHERE discord_id = ? GROUP BY game_type, result'),
   getGameLeaderboard: db.prepare("SELECT discord_id, COUNT(*) as games, SUM(CASE WHEN result='win' THEN 1 ELSE 0 END) as wins FROM game_stats WHERE game_type = ? GROUP BY discord_id ORDER BY wins DESC LIMIT 10"),
+
+  // Progressive Jackpot
+  logProgHistory:  db.prepare('INSERT INTO prog_history (round_no, started_at, ended_at, pool, total_paid, winners) VALUES (?, ?, ?, ?, ?, ?)'),
+  getProgHistory:  db.prepare('SELECT * FROM prog_history ORDER BY id DESC LIMIT ?'),
 
   // Economy Reset
   createReset:     db.prepare('INSERT INTO economy_resets (reset_type, keep_amount, next_reset, created_by) VALUES (?, ?, ?, ?)'),

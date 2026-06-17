@@ -18,6 +18,9 @@ const { AdminPanel }          = require('./src/admin-panel');
 const attendance              = require('./src/attendance');
 const { handleBumpMessage }   = require('./src/bump');
 const airdrop                 = require('./src/airdrop');
+const payback                 = require('./src/payback');
+const comp                    = require('./src/comp');
+const progressive             = require('./src/progressive');
 const lottery                 = require('./src/lottery');
 const redistribute            = require('./src/redistribute');
 const help                    = require('./src/help');
@@ -106,6 +109,9 @@ client.once('ready', async () => {
   poller.start();
   rewardManager.startVoiceTimer();
   attendance.startScheduler(client);
+  payback.startScheduler(client); // 매일 KST 지정 시각 자동 페이백
+  comp.startScheduler(client);    // 매일 KST 지정 시각 롤링 콤프
+  progressive.startScheduler(client); // 프로그레시브 잭팟 라운드 자동 정산
   adminPanel.resync().catch(() => {}); // 저장된 관리자 패널을 최신 버튼으로 자동 동기화
 
   // ─── 역할복권 만료 역할 자동 회수 (1분 주기, 봇 재시작 안전) ───
@@ -904,6 +910,14 @@ client.on('interactionCreate', async interaction => {
 
 
       // ──────────────────────────────────────────────
+      // 프로그레시브 잭팟 관리 버튼
+      // ──────────────────────────────────────────────
+      if (customId.startsWith('prog_')) {
+        await handleProgButton(interaction, customId);
+        return;
+      }
+
+      // ──────────────────────────────────────────────
       // 관리자 패널 버튼
       // ──────────────────────────────────────────────
       if (customId.startsWith('ap_')) {
@@ -982,6 +996,12 @@ client.on('interactionCreate', async interaction => {
     }
 
 
+    // 프로그레시브 잭팟 모달
+    if (id.startsWith('progm_')) {
+      await handleProgModal(interaction, id);
+      return;
+    }
+
     // 관리자 패널 모달
     if (id.startsWith('apm_')) {
       await handleAdminPanelModal(interaction, id);
@@ -989,6 +1009,145 @@ client.on('interactionCreate', async interaction => {
     }
   }
 });
+
+// ──────────────────────────────────────────────────────────────────────────────
+// 프로그레시브 잭팟 버튼/모달 핸들러
+// ──────────────────────────────────────────────────────────────────────────────
+async function handleProgButton(interaction, customId) {
+  const isOwner = interaction.user.id === OWNER_ID;
+  const isAdmin = interaction.member?.permissions.has('Administrator');
+  if (!isOwner && !isAdmin) {
+    await interaction.reply({ content: '❌ 관리자 전용입니다.', flags: 64 }).catch(() => {});
+    return;
+  }
+
+  const gv = (k, d) => { const r = queries.getSetting.get(k); return r && r.value != null ? r.value : d; };
+  const mk = (id, title, fields) => {
+    const modal = new ModalBuilder().setCustomId(`progm_${id}`).setTitle(title);
+    for (const f of fields) {
+      modal.addComponents(new ActionRowBuilder().addComponents(
+        new TextInputBuilder().setCustomId(f.id).setLabel(f.label).setStyle(f.style || TextInputStyle.Short)
+          .setPlaceholder(f.placeholder || '').setRequired(false)
+      ));
+    }
+    return modal;
+  };
+
+  if (customId === 'prog_cfg_basic') {
+    return interaction.showModal(mk('basic', '⚙️ 프로그레시브 기본 설정', [
+      { id: 'days',   label: '기간 (일)',        placeholder: gv('prog_period_days', '7') },
+      { id: 'seed',   label: '시작 상금/시드 (P)', placeholder: gv('prog_seed', '100000') },
+      { id: 'minBet', label: '최소 베팅 (랭크 자격, P)', placeholder: gv('prog_min_bet', '0') },
+    ])).catch(() => {});
+  }
+
+  if (customId === 'prog_cfg_rates') {
+    return interaction.showModal(mk('rates', '📊 게임별 적립률 (%)', [
+      { id: 'blackjack', label: '블랙잭 적립률 %',   placeholder: gv('prog_rate_blackjack', '1') },
+      { id: 'rps',       label: '가위바위보 적립률 %', placeholder: gv('prog_rate_rps', '1') },
+      { id: 'baccarat',  label: '바카라 적립률 %',    placeholder: gv('prog_rate_baccarat', '1') },
+      { id: 'lotto',     label: '로또 적립률 %',      placeholder: gv('prog_rate_lotto', '1') },
+    ])).catch(() => {});
+  }
+
+  if (customId === 'prog_cfg_dist') {
+    return interaction.showModal(mk('dist', '🏆 등수 분배 비율', [
+      { id: 'dist', label: '분배식 (합 100)', style: TextInputStyle.Paragraph, placeholder: gv('prog_dist', '1-3:50,4-5:25,6-10:25') },
+    ])).catch(() => {});
+  }
+
+  if (customId === 'prog_adjust') {
+    return interaction.showModal(mk('adjust', '⚖️ 상금 풀 수동 조정', [
+      { id: 'amount', label: '가감액 (+추가 / -차감)', placeholder: '예: -500000' },
+      { id: 'reason', label: '사유 (선택)', placeholder: '인플레 조절' },
+    ])).catch(() => {});
+  }
+
+  if (customId === 'prog_start') {
+    if (progressive.isRunning()) {
+      await interaction.reply({ content: '⚠️ 이미 라운드가 진행 중이야. 종료/정산 후 다시 시작해줘.', flags: 64 }).catch(() => {});
+      return;
+    }
+    const no = progressive.startRound();
+    await interaction.reply({
+      content: `▶️ **프로그레시브 라운드 #${no} 시작!**\n기간 **${gv('prog_period_days', '7')}일** · 시드 **${parseInt(gv('prog_seed', '100000')).toLocaleString()}P**\n기간 종료 시 자동 정산돼.`,
+      flags: 64,
+    }).catch(() => {});
+    return;
+  }
+
+  if (customId === 'prog_end') {
+    if (!isOwner) {
+      await interaction.reply({ content: '🔒 즉시 종료/정산은 봇 소유자 전용입니다.', flags: 64 }).catch(() => {});
+      return;
+    }
+    if (!progressive.isRunning()) {
+      await interaction.reply({ content: '⚠️ 진행 중인 라운드가 없어.', flags: 64 }).catch(() => {});
+      return;
+    }
+    try { await interaction.deferReply({ flags: 64 }); } catch { return; }
+    const s = progressive.settleRound();
+    await progressive.announce(interaction.client, s);
+    await interaction.editReply(
+      `✅ 라운드 #${s.roundNo} 정산 완료 — **${s.count}명**에게 **${s.totalPaid.toLocaleString()}P** 지급 (풀 ${s.pool.toLocaleString()}P). 공지 전송됨.`
+    );
+    return;
+  }
+
+  if (customId === 'prog_refresh') {
+    return interaction.update({ embeds: [progressive.statusEmbed()] }).catch(() => {});
+  }
+}
+
+async function handleProgModal(interaction, rawId) {
+  try { await interaction.deferReply({ flags: 64 }); } catch { return; }
+  const type = rawId.replace('progm_', '');
+  const get  = key => { try { return interaction.fields.getTextInputValue(key).trim(); } catch { return ''; } };
+  const gv   = (k, d) => { const r = queries.getSetting.get(k); return r && r.value != null ? r.value : d; };
+  const sv   = (k, v) => queries.setSetting.run(k, String(v));
+  const num  = s => parseInt(String(s).replace(/,/g, ''));
+
+  if (type === 'basic') {
+    const days = num(get('days')), seed = num(get('seed')), minBet = num(get('minBet'));
+    if (get('days')   !== '' && Number.isFinite(days)   && days   > 0)  sv('prog_period_days', days);
+    if (get('seed')   !== '' && Number.isFinite(seed)   && seed   >= 0) sv('prog_seed', seed);
+    if (get('minBet') !== '' && Number.isFinite(minBet) && minBet >= 0) sv('prog_min_bet', minBet);
+    return interaction.editReply(
+      `✅ 기본 설정 저장됨.\n기간 **${gv('prog_period_days', '7')}일** · 시드 **${parseInt(gv('prog_seed', '100000')).toLocaleString()}P** · 최소베팅 **${parseInt(gv('prog_min_bet', '0')).toLocaleString()}P**`
+    );
+  }
+
+  if (type === 'rates') {
+    for (const g of ['blackjack', 'rps', 'baccarat', 'lotto']) {
+      const v = parseFloat(get(g));
+      if (get(g) !== '' && Number.isFinite(v) && v >= 0) sv('prog_rate_' + g, v);
+    }
+    return interaction.editReply(
+      `✅ 게임별 적립률 저장됨.\n블랙잭 **${gv('prog_rate_blackjack', '1')}%** · 가위바위보 **${gv('prog_rate_rps', '1')}%** · 바카라 **${gv('prog_rate_baccarat', '1')}%** · 로또 **${gv('prog_rate_lotto', '1')}%**`
+    );
+  }
+
+  if (type === 'dist') {
+    const d = get('dist');
+    if (d === '') return interaction.editReply('❌ 분배식을 입력해줘. 예: `1-3:50,4-5:25,6-10:25`');
+    const parsed = progressive.parseDist(d);
+    if (!parsed) return interaction.editReply('❌ 형식 오류. 예: `1-3:50,4-5:25,6-10:25` (등수범위:비율, 쉼표로 구분)');
+    const sum = progressive.distSum(parsed);
+    if (Math.round(sum) !== 100) return interaction.editReply(`❌ 비율 합이 100이 아니야 (현재 ${sum}%). 다시 입력해줘.`);
+    sv('prog_dist', d);
+    return interaction.editReply(`✅ 등수 분배 저장: \`${d}\` (합계 ${sum}%)`);
+  }
+
+  if (type === 'adjust') {
+    const amt = num(get('amount'));
+    if (get('amount') === '' || !Number.isFinite(amt)) return interaction.editReply('❌ 가감액 숫자를 입력해줘 (예: -500000).');
+    const cur = parseInt(gv('prog_adjust', '0')) || 0;
+    sv('prog_adjust', cur + amt);
+    return interaction.editReply(
+      `✅ 상금 **${amt >= 0 ? '+' : ''}${amt.toLocaleString()}P** 조정.\n현재 상금 풀: **${progressive.getPool().toLocaleString()}P** (누적 조정 ${(cur + amt).toLocaleString()}P)`
+    );
+  }
+}
 
 // ──────────────────────────────────────────────────────────────────────────────
 // 관리자 패널 버튼 핸들러
@@ -1029,7 +1188,8 @@ async function handleAdminPanelButton(interaction, customId) {
     ap_redist:       () => makeModal('redist',       '♻️ 포인트 재분배',  [{ id: 'count', label: '분배받을 당첨 인원수' }]),
     ap_attend_cfg:   () => makeModal('attend_cfg',   '📅 출석 설정',      [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'reward', label: '출석 보상 (P)', placeholder: '1000', required: false }]),
     ap_bump_cfg:     () => makeModal('bump_cfg',     '🚀 범프 설정',      [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'reward', label: '범프 보상 (P)', placeholder: '5000', required: false }]),
-    ap_payback_cfg:  () => makeModal('payback_cfg',  '💸 페이백 설정',    [{ id: 'cap', label: '페이백 최대 한도 (P)', placeholder: '5000000' }]),
+    ap_payback_cfg:  () => makeModal('payback_cfg',  '💸 페이백 설정',    [{ id: 'enabled', label: '자동지급 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'hour', label: '지급 시각 (KST 0~23시)', placeholder: '10', required: false }, { id: 'cap', label: '페이백 최대 한도 (P)', placeholder: '5000000', required: false }]),
+    ap_comp_cfg:     () => makeModal('comp_cfg',     '💎 롤링 콤프 설정',  [{ id: 'enabled', label: '자동지급 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'rate', label: '콤프율 % (예: 3)', placeholder: '3', required: false }, { id: 'hour', label: '지급 시각 시 (KST 0~23)', placeholder: '10', required: false }, { id: 'minute', label: '지급 시각 분 (0~59)', placeholder: '30', required: false }]),
     ap_jackpot_cfg:  () => makeModal('jackpot_cfg',  '🎰 채팅 잭팟 설정', [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'chance', label: '당첨 확률 % (예: 2)', placeholder: '2', required: false }, { id: 'min', label: '최소 당첨금 (P)', placeholder: '1', required: false }, { id: 'max', label: '최대 당첨금 (P)', placeholder: '1000', required: false }, { id: 'cooldown', label: '쿨다운 (초)', placeholder: '60', required: false }]),
     ap_lotto_refill: () => makeModal('lotto_refill', '🔄 복권 리필',      [{ id: 'itemId', label: '복권 번호 (🎟️ 복권 현황 참고)', placeholder: '예: 18' }, { id: 'qty', label: '리필 수량 (비우면 오늘 판매량 전량 리셋)', placeholder: '예: 50', required: false }]),
     ap_boost_cfg:    () => makeModal('boost_cfg',    '⚡ 부스트 설정',     [{ id: 'cost', label: '사용 비용 (P)', placeholder: '10000', required: false }, { id: 'mult', label: '적립 배율 (예: 3)', placeholder: '3', required: false }, { id: 'hours', label: '지속 시간 (시간)', placeholder: '24', required: false }]),
@@ -1041,6 +1201,17 @@ async function handleAdminPanelButton(interaction, customId) {
       await interaction.reply({ content: '🔒 추첨/재분배는 봇 소유자 전용입니다.', flags: 64 }).catch(() => {});
       return;
     }
+  }
+
+  // 🎰 ap_prog: 프로그레시브 잭팟 관리 GUI 띄우기
+  if (customId === 'ap_prog') {
+    const progCmd = interaction.client.commands.get('프로그레시브');
+    await interaction.reply({
+      embeds: [progressive.statusEmbed()],
+      components: progCmd ? progCmd.buildRows() : [],
+      flags: 64,
+    }).catch(() => {});
+    return;
   }
 
   // 🪂 ap_air_start: 에어드랍 추첨 대상 수집 시작 (모달 없이 즉시)
@@ -1063,7 +1234,8 @@ async function handleAdminPanelButton(interaction, customId) {
       .addFields(
         { name: '📅 출석체크', value: `${onoff(gv('attendance_enabled', '1'))} | 보상 **${parseInt(gv('attendance_reward', '1000')).toLocaleString()}P**`, inline: false },
         { name: '🚀 범프', value: `${onoff(gv('bump_enabled', '1'))} | 보상 **${parseInt(gv('bump_reward', '5000')).toLocaleString()}P**`, inline: false },
-        { name: '💸 페이백', value: `최대 한도 **${parseInt(gv('payback_max_cap', '5000000')).toLocaleString()}P** (손실 10%, 쿨타임 24h)`, inline: false },
+        { name: '💸 페이백', value: `${onoff(gv('payback_enabled', '1'))} | 매일 KST **${String(parseInt(gv('payback_hour', '10'))).padStart(2, '0')}:${String(parseInt(gv('payback_minute', '0'))).padStart(2, '0')}** 자동지급 | 손실 10% (최대 ${parseInt(gv('payback_max_cap', '5000000')).toLocaleString()}P)`, inline: false },
+        { name: '💎 롤링 콤프', value: `${onoff(gv('comp_enabled', '1'))} | 매일 KST **${String(parseInt(gv('comp_hour', '10'))).padStart(2, '0')}:${String(parseInt(gv('comp_minute', '30'))).padStart(2, '0')}** 자동지급 | 베팅 턴오버의 **${+(parseFloat(gv('comp_rate', '0.5'))).toFixed(2)}%**`, inline: false },
         { name: '🎰 채팅 잭팟', value: `${onoff(gv('chat_jackpot_enabled', '1'))} | 확률 **${(parseFloat(gv('chat_jackpot_chance', '0.02')) * 100).toFixed(2)}%** | ${parseInt(gv('chat_jackpot_min', '1')).toLocaleString()}~${parseInt(gv('chat_jackpot_max', '1000')).toLocaleString()}P | 쿨다운 ${Math.round(parseInt(gv('chat_jackpot_cooldown_ms', '60000')) / 1000)}초`, inline: false },
         { name: '♻️ 포인트 재분배', value: `몰수 기준 **${gv('redist_seize_days', '7')}일** 무활동 | 분배 대상 최근 **${gv('redist_active_days', '2')}일** 활동자`, inline: false },
         { name: '🪂 에어드랍 수집', value: air.active ? `🟢 수집중 (풀 ${air.size}명)` : '🔴 비활성', inline: false },
@@ -1515,12 +1687,38 @@ async function handleAdminPanelModal(interaction, rawId) {
     return interaction.editReply(`✅ 범프 설정 — ${(!enCur || enCur.value !== '0') ? '🟢 ON' : '🔴 OFF'} | 보상 **${parseInt(cur ? cur.value : '5000').toLocaleString()}P**`);
   }
 
-  // ── 💸 페이백 설정 ──
+  // ── 💸 페이백 설정 (자동 일괄 지급) ──
   if (type === 'payback_cfg') {
+    const en = get('enabled');
+    if (en !== '') queries.setSetting.run('payback_enabled', en === '0' ? '0' : '1');
+    const hourN = parseInt(get('hour'));
+    if (get('hour') !== '' && Number.isFinite(hourN) && hourN >= 0 && hourN <= 23) queries.setSetting.run('payback_hour', String(hourN));
     const capN = parseInt(get('cap'));
-    if (!Number.isFinite(capN) || capN < 0) return interaction.editReply('❌ 올바른 최대 한도(P)를 입력하세요.');
-    queries.setSetting.run('payback_max_cap', String(capN));
-    return interaction.editReply(`✅ 페이백 최대 한도 → **${capN.toLocaleString()}P** (게임 순손실의 10%, 쿨타임 24h)`);
+    if (get('cap') !== '' && Number.isFinite(capN) && capN >= 0) queries.setSetting.run('payback_max_cap', String(capN));
+    const g = k => { const r = queries.getSetting.get(k); return r ? r.value : null; };
+    const enOn = (g('payback_enabled') !== '0') ? '🟢 ON' : '🔴 OFF';
+    return interaction.editReply(
+      `✅ 페이백 설정 — ${enOn} | 매일 KST **${String(parseInt(g('payback_hour') || '10')).padStart(2, '0')}:${String(parseInt(g('payback_minute') || '0')).padStart(2, '0')}** 자동지급 | ` +
+      `손실 10% | 최대 **${parseInt(g('payback_max_cap') || '5000000').toLocaleString()}P**`
+    );
+  }
+
+  // ── 💎 롤링 콤프 설정 (자동 일괄 지급) ──
+  if (type === 'comp_cfg') {
+    const en = get('enabled');
+    if (en !== '') queries.setSetting.run('comp_enabled', en === '0' ? '0' : '1');
+    const rateN = parseFloat(get('rate'));
+    if (get('rate') !== '' && Number.isFinite(rateN) && rateN >= 0) queries.setSetting.run('comp_rate', String(rateN));
+    const hourN = parseInt(get('hour'));
+    if (get('hour') !== '' && Number.isFinite(hourN) && hourN >= 0 && hourN <= 23) queries.setSetting.run('comp_hour', String(hourN));
+    const minN = parseInt(get('minute'));
+    if (get('minute') !== '' && Number.isFinite(minN) && minN >= 0 && minN <= 59) queries.setSetting.run('comp_minute', String(minN));
+    const g = k => { const r = queries.getSetting.get(k); return r ? r.value : null; };
+    const enOn = (g('comp_enabled') !== '0') ? '🟢 ON' : '🔴 OFF';
+    return interaction.editReply(
+      `✅ 롤링 콤프 설정 — ${enOn} | 매일 KST **${String(parseInt(g('comp_hour') || '10')).padStart(2, '0')}:${String(parseInt(g('comp_minute') || '30')).padStart(2, '0')}** 자동지급 | ` +
+      `베팅 턴오버의 **${+(parseFloat(g('comp_rate') || '3')).toFixed(2)}%**`
+    );
   }
 
   // ── 🎰 채팅 잭팟 설정 ──
