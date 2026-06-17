@@ -17,6 +17,7 @@
 const { EmbedBuilder } = require('discord.js');
 const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 const { ANNOUNCE_CHANNEL_ID } = require('./attendance');
+const brand = require('./brand');
 
 // 길드별 공지 채널 결정 (설정 → 운영길드 기존채널 → systemChannel)
 async function resolveChannel(client, guildId, settingKey, legacyDefault) {
@@ -302,6 +303,7 @@ async function announce(client, s, guildId) {
       )
       .setFooter({ text: '다음 라운드는 관리자가 시작합니다' })
       .setTimestamp();
+    brand.applyBrand(embed);
     await ch.send({ embeds: [embed] }).catch(e => console.error('[Prog] 전송 실패:', e.message));
   } catch (e) {
     console.error('[Prog] 공지 실패:', e.message);

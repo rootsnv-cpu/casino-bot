@@ -10,6 +10,7 @@
 const { EmbedBuilder } = require('discord.js');
 const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 const { ANNOUNCE_CHANNEL_ID } = require('./attendance');
+const brand = require('./brand');
 
 // 길드별 공지 채널 결정: 설정값 → (운영길드면 기존 채널) → systemChannel fallback
 async function resolveChannel(client, guildId, settingKey, legacyDefault) {
@@ -123,6 +124,7 @@ async function announce(client, summary, guildId) {
       )
       .setFooter({ text: '매일 자동 지급 · 손실 없으면 대상 제외' })
       .setTimestamp();
+    brand.applyBrand(embed);
 
     await ch.send({ embeds: [embed] }).catch((e) => console.error('[Payback] 전송 실패:', e.message));
   } catch (e) {

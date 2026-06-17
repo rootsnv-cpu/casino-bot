@@ -2,6 +2,7 @@
 
 const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits } = require('discord.js');
 const license = require('../license');
+const brand = require('../brand');
 
 const OWNER_ID = '1476855845454217399';
 
@@ -53,6 +54,7 @@ module.exports = {
           { name: '만료일', value: `${fmtKST(r.expiresAt)}`, inline: true },
           { name: '남은 기간', value: `D-${daysLeft(r.expiresAt)}`, inline: true },
         );
+      brand.applyBrand(embed);
       return interaction.reply({ embeds: [embed], flags: 64 }).catch(() => {});
     }
 
@@ -66,6 +68,7 @@ module.exports = {
     else if (ev.reason === 'unbound') { title = '⚠️ 라이센스 미등록'; color = 0xf39c12; desc = '`/라이센스 등록 <코드>` 로 라이센스를 등록하세요.'; }
     else { title = '❓ 알 수 없음'; color = 0x95a5a6; desc = '`/라이센스 등록 <코드>` 로 등록하세요.'; }
     const embed = new EmbedBuilder().setTitle(title).setColor(color).setDescription(desc);
+    brand.applyBrand(embed);
     return interaction.reply({ embeds: [embed], flags: 64 }).catch(() => {});
   },
 };

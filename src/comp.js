@@ -14,6 +14,7 @@
 const { EmbedBuilder } = require('discord.js');
 const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 const { ANNOUNCE_CHANNEL_ID } = require('./attendance');
+const brand = require('./brand');
 
 const WINDOW_SEC = 86400; // 24h
 
@@ -129,6 +130,7 @@ async function announce(client, summary, guildId) {
       )
       .setFooter({ text: `매일 자동 지급 · 콤프율 ${ratePct}%` })
       .setTimestamp();
+    brand.applyBrand(embed);
 
     await ch.send({ embeds: [embed] }).catch((e) => console.error('[Comp] 전송 실패:', e.message));
   } catch (e) {
