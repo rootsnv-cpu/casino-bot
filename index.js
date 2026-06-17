@@ -21,6 +21,8 @@ const airdrop                 = require('./src/airdrop');
 const payback                 = require('./src/payback');
 const comp                    = require('./src/comp');
 const progressive             = require('./src/progressive');
+const licenseMiddleware       = require('./src/license-middleware');
+const licenseNotifier         = require('./src/license-notifier');
 const lottery                 = require('./src/lottery');
 const redistribute            = require('./src/redistribute');
 const help                    = require('./src/help');
@@ -112,6 +114,7 @@ client.once('ready', async () => {
   payback.startScheduler(client); // 매일 KST 지정 시각 자동 페이백
   comp.startScheduler(client);    // 매일 KST 지정 시각 롤링 콤프
   progressive.startScheduler(client); // 프로그레시브 잭팟 라운드 자동 정산
+  licenseNotifier.startScheduler(client); // 라이센스 만료 D-7/3/1/만료 알림 (KST 10:00)
   adminPanel.resync().catch(() => {}); // 저장된 관리자 패널을 최신 버튼으로 자동 동기화
 
   // ─── 역할복권 만료 역할 자동 회수 (1분 주기, 봇 재시작 안전) ───
@@ -266,6 +269,11 @@ client.on('interactionCreate', async interaction => {
   if (interaction.isChatInputCommand()) {
     const cmd = client.commands.get(interaction.commandName);
     if (!cmd) return;
+    // ── 라이센스 게이트 (만료/미등록 시 차단. exempt·owner·화이트리스트는 예외) ──
+    const gate = licenseMiddleware.check(interaction, cmd);
+    if (!gate.allowed) {
+      return interaction.reply({ embeds: [gate.embed], flags: 64 }).catch(() => {});
+    }
     try {
       await cmd.execute(interaction, poller, panel, rewardManager, adminPanel);
     } catch (e) {

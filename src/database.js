@@ -274,6 +274,63 @@ db.exec(`
   );
 `);
 
+// ─── 라이센스 시스템 (길드 단위 월간 라이센스) ───
+db.exec(`
+  CREATE TABLE IF NOT EXISTS licenses (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    key_hash        TEXT    UNIQUE NOT NULL,
+    key_prefix      TEXT,
+    plan            TEXT    DEFAULT 'monthly',
+    max_guilds      INTEGER DEFAULT 1,
+    status          TEXT    DEFAULT 'active',
+    duration_days   INTEGER DEFAULT 30,
+    expires_at      INTEGER,
+    created_at      INTEGER DEFAULT (unixepoch()),
+    activated_at    INTEGER,
+    last_checked_at INTEGER,
+    customer_memo   TEXT    DEFAULT '',
+    notes           TEXT    DEFAULT ''
+  );
+
+  CREATE TABLE IF NOT EXISTS license_bindings (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    license_id           INTEGER NOT NULL,
+    guild_id             TEXT    NOT NULL UNIQUE,
+    guild_name           TEXT    DEFAULT '',
+    activated_by_user_id TEXT,
+    bound_at             INTEGER DEFAULT (unixepoch())
+  );
+
+  CREATE TABLE IF NOT EXISTS license_whitelist (
+    guild_id   TEXT PRIMARY KEY,
+    reason     TEXT DEFAULT '',
+    created_at INTEGER DEFAULT (unixepoch())
+  );
+
+  CREATE TABLE IF NOT EXISTS license_notices (
+    license_id INTEGER NOT NULL,
+    guild_id   TEXT    NOT NULL,
+    milestone  TEXT    NOT NULL,
+    sent_at    INTEGER DEFAULT (unixepoch()),
+    PRIMARY KEY (license_id, guild_id, milestone)
+  );
+
+  CREATE TABLE IF NOT EXISTS license_audit (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    license_id INTEGER,
+    guild_id   TEXT,
+    action     TEXT,
+    actor_id   TEXT,
+    detail     TEXT,
+    created_at INTEGER DEFAULT (unixepoch())
+  );
+`);
+
+// 운영 길드 영구무료 화이트리스트 시드 (결정 2)
+db.prepare("INSERT OR IGNORE INTO license_whitelist (guild_id, reason) VALUES ('1513554970304319528', '운영 길드 영구무료')").run();
+// 게이트 kill switch (기본 OFF '0'). '1'일 때만 차단 동작 — 찐빠 시 즉시 무력화용 (결정 7)
+db.prepare("INSERT OR IGNORE INTO bot_settings (key, value) VALUES ('license_gate_enabled', '0')").run();
+
 const queries = {
   // Users
   getUser:         db.prepare('SELECT * FROM users WHERE discord_id = ?'),
@@ -428,6 +485,39 @@ const queries = {
   getActiveRoleGrants:  db.prepare("SELECT * FROM role_grants WHERE expires_at > ? ORDER BY expires_at"),
   getExpiredRoleGrants: db.prepare("SELECT * FROM role_grants WHERE expires_at <= ?"),
   deleteRoleGrantById:  db.prepare("DELETE FROM role_grants WHERE id = ?"),
+
+  // ─── 라이센스 시스템 ───
+  // licenses (마스터)
+  createLicense:        db.prepare(`INSERT INTO licenses (key_hash, key_prefix, plan, max_guilds, duration_days, status, customer_memo)
+                          VALUES (?, ?, ?, ?, ?, 'active', ?)`),
+  getLicenseByHash:     db.prepare("SELECT * FROM licenses WHERE key_hash = ?"),
+  getLicenseById:       db.prepare("SELECT * FROM licenses WHERE id = ?"),
+  setLicenseActivated:  db.prepare("UPDATE licenses SET activated_at = COALESCE(activated_at, ?), expires_at = ?, status = 'active' WHERE id = ?"),
+  extendLicenseExpiry:  db.prepare("UPDATE licenses SET expires_at = ?, status = 'active' WHERE id = ?"),
+  setLicenseStatus:     db.prepare("UPDATE licenses SET status = ? WHERE id = ?"),
+  touchLicenseChecked:  db.prepare("UPDATE licenses SET last_checked_at = ? WHERE id = ?"),
+  setLicenseMemo:       db.prepare("UPDATE licenses SET customer_memo = ? WHERE id = ?"),
+  getExpiringLicenses:  db.prepare("SELECT * FROM licenses WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at > ? AND expires_at <= ? ORDER BY expires_at"),
+  getActiveExpired:     db.prepare("SELECT * FROM licenses WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?"),
+  // bindings (길드 바인딩)
+  getBindingByGuild:    db.prepare("SELECT * FROM license_bindings WHERE guild_id = ?"),
+  countBindings:        db.prepare("SELECT COUNT(*) AS n FROM license_bindings WHERE license_id = ?"),
+  getBindingsByLicense: db.prepare("SELECT * FROM license_bindings WHERE license_id = ?"),
+  createBinding:        db.prepare(`INSERT INTO license_bindings (license_id, guild_id, guild_name, activated_by_user_id)
+                          VALUES (?, ?, ?, ?)`),
+  deleteBindingByGuild: db.prepare("DELETE FROM license_bindings WHERE guild_id = ?"),
+  deleteBindingsByLicense: db.prepare("DELETE FROM license_bindings WHERE license_id = ?"),
+  // whitelist (영구무료)
+  isWhitelisted:        db.prepare("SELECT 1 FROM license_whitelist WHERE guild_id = ?"),
+  addWhitelist:         db.prepare("INSERT OR IGNORE INTO license_whitelist (guild_id, reason) VALUES (?, ?)"),
+  removeWhitelist:      db.prepare("DELETE FROM license_whitelist WHERE guild_id = ?"),
+  listWhitelist:        db.prepare("SELECT * FROM license_whitelist ORDER BY created_at"),
+  // notices (알림 중복방지)
+  hasNotice:            db.prepare("SELECT 1 FROM license_notices WHERE license_id = ? AND guild_id = ? AND milestone = ?"),
+  markNotice:           db.prepare("INSERT OR IGNORE INTO license_notices (license_id, guild_id, milestone) VALUES (?, ?, ?)"),
+  clearNotices:         db.prepare("DELETE FROM license_notices WHERE license_id = ?"),
+  // audit
+  addLicenseAudit:      db.prepare("INSERT INTO license_audit (license_id, guild_id, action, actor_id, detail) VALUES (?, ?, ?, ?, ?)"),
 
 };
 
