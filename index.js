@@ -89,8 +89,9 @@ if (notifier) {
 client.once('ready', async () => {
   console.log(`[Bot] ${client.user.tag} 온라인!`);
 
-  // 기존 서버 멤버 전체 자동 가입
+  // 기존 서버 멤버 전체 자동 가입 — 각 서버 멤버는 각 서버 DB에만 (길드별 격리)
   for (const [, guild] of client.guilds.cache) {
+    await runWithGuild(guild.id, async () => {
     try {
       const members = await guild.members.fetch();
       let count = 0;
@@ -106,6 +107,7 @@ client.once('ready', async () => {
     } catch (e) {
       console.error(`[Bot] ${guild.name} 멤버 가져오기 실패:`, e.message);
     }
+    });
   }
 
   poller.start();
