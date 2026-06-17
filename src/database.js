@@ -511,6 +511,18 @@ function getGuildBundle(guildId) {
   return b;
 }
 
+// 활성 길드 목록 = 운영길드(LEGACY) + 한 번이라도 생성된 길드 DB들.
+// 스케줄러/배치가 전체 길드를 순회할 때 사용.
+function listGuildDbIds() {
+  const ids = [LEGACY_GUILD];
+  try {
+    for (const f of fs.readdirSync(guildsDir)) {
+      if (f.endsWith('.db')) ids.push(f.slice(0, -3));
+    }
+  } catch (_) { /* 디렉토리 없음 */ }
+  return ids;
+}
+
 // ─── 길드 컨텍스트 (AsyncLocalStorage) ───
 const guildContext = new AsyncLocalStorage();
 function runWithGuild(guildId, fn) { return guildContext.run(guildId || LEGACY_GUILD, fn); }
@@ -538,4 +550,4 @@ const queries = new Proxy({}, {
   },
 });
 
-module.exports = { db, queries, runWithGuild, enterGuild, currentGuild, LEGACY_GUILD, globalDb, getGuildBundle };
+module.exports = { db, queries, runWithGuild, enterGuild, currentGuild, LEGACY_GUILD, globalDb, getGuildBundle, listGuildDbIds };

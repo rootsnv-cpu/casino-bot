@@ -8,8 +8,24 @@
 // ─────────────────────────────────────────────────────────────
 
 const { EmbedBuilder } = require('discord.js');
-const { db, queries } = require('./database');
+const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 const { ANNOUNCE_CHANNEL_ID } = require('./attendance');
+
+// 길드별 공지 채널 결정: 설정값 → (운영길드면 기존 채널) → systemChannel fallback
+async function resolveChannel(client, guildId, settingKey, legacyDefault) {
+  const r = queries.getSetting.get(settingKey);
+  let chId = (r && r.value) ? r.value : (guildId === LEGACY_GUILD ? legacyDefault : '');
+  let ch = chId ? await client.channels.fetch(chId).catch(() => null) : null;
+  if (!ch && guildId) {
+    const g = await client.guilds.fetch(guildId).catch(() => null);
+    if (g) {
+      ch = g.systemChannel && g.systemChannel.permissionsFor(g.members.me)?.has('SendMessages')
+        ? g.systemChannel
+        : g.channels.cache.find((c) => c.type === 0 && c.permissionsFor(g.members.me)?.has('SendMessages'));
+    }
+  }
+  return ch || null;
+}
 
 const GAME_TYPES = [
   'blackjack_lose', 'blackjack_bust', 'blackjack_double_extra',
@@ -84,11 +100,10 @@ function runDailyPayback() {
 }
 
 // ── 결과 임베드 공지 ──
-async function announce(client, summary) {
-  const chId = gv('payback_channel', ANNOUNCE_CHANNEL_ID);
+async function announce(client, summary, guildId) {
   try {
-    const ch = await client.channels.fetch(chId).catch(() => null);
-    if (!ch) { console.error('[Payback] 공지 채널 없음:', chId); return; }
+    const ch = await resolveChannel(client, guildId, 'payback_channel', ANNOUNCE_CHANNEL_ID);
+    if (!ch) { console.error('[Payback] 공지 채널 없음:', guildId); return; }
 
     const ranked = [...summary.recipients].sort((a, b) => b.payback - a.payback);
     const lines  = ranked.map((r, i) =>
@@ -117,7 +132,7 @@ async function announce(client, summary) {
 
 // ── 스케줄러 (1분 주기 체크, 분 단위 시각 지원) ──
 function startScheduler(client) {
-  const tick = async () => {
+  const tickGuild = async (guildId) => {
     try {
       if (gv('payback_enabled', '1') === '0') return;
       const runMins = parseInt(gv('payback_hour', '10')) * 60 + parseInt(gv('payback_minute', '0'));
@@ -128,15 +143,20 @@ function startScheduler(client) {
 
       const summary = runDailyPayback();
       queries.setSetting.run('payback_last_batch', date);
-      console.log(`[Payback] 자동 지급 — ${summary.count}명 / ${summary.total.toLocaleString()}P (KST ${date})`);
-      await announce(client, summary);
+      console.log(`[Payback] ${guildId} 자동 지급 — ${summary.count}명 / ${summary.total.toLocaleString()}P (KST ${date})`);
+      if (summary.count > 0) await announce(client, summary, guildId);
     } catch (e) {
-      console.error('[Payback] 스케줄러 오류:', e.message);
+      console.error(`[Payback] ${guildId} 스케줄러 오류:`, e.message);
     }
   };
-  setInterval(tick, 60000);
-  tick(); // 시작 직후 1회 (놓친 시각 보정)
-  console.log('[Payback] 자동 페이백 스케줄러 시작');
+  const tickAll = async () => {
+    for (const gid of listGuildDbIds()) {
+      await runWithGuild(gid, () => tickGuild(gid));
+    }
+  };
+  setInterval(tickAll, 60000);
+  tickAll(); // 시작 직후 1회 (놓친 시각 보정)
+  console.log('[Payback] 자동 페이백 스케줄러 시작 (길드별 순회)');
 }
 
 module.exports = { GAME_TYPES, runDailyPayback, startScheduler };

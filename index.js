@@ -9,7 +9,7 @@ const {
 const fs   = require('fs');
 const path = require('path');
 
-const { db, queries, enterGuild } = require('./src/database');
+const { db, queries, enterGuild, runWithGuild, listGuildDbIds } = require('./src/database');
 const { RngPoller }           = require('./src/rng-poller');
 const { Panel, BET_TYPE_KO }  = require('./src/panel');
 const { RewardManager }       = require('./src/rewards');
@@ -119,21 +119,25 @@ client.once('ready', async () => {
 
   // ─── 역할복권 만료 역할 자동 회수 (1분 주기, 봇 재시작 안전) ───
   setInterval(async () => {
-    try {
-      const nowSec  = Math.floor(Date.now() / 1000);
-      const expired = queries.getExpiredRoleGrants.all(nowSec);
-      for (const g of expired) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const gid of listGuildDbIds()) {
+      await runWithGuild(gid, async () => {
         try {
-          const guild  = client.guilds.cache.get(g.guild_id);
-          const member = guild ? await guild.members.fetch(g.discord_id).catch(() => null) : null;
-          if (member && member.roles.cache.has(g.role_id)) {
-            await member.roles.remove(g.role_id, '역할복권 기간 만료').catch(() => {});
+          const expired = queries.getExpiredRoleGrants.all(nowSec);
+          for (const g of expired) {
+            try {
+              const guild  = client.guilds.cache.get(g.guild_id);
+              const member = guild ? await guild.members.fetch(g.discord_id).catch(() => null) : null;
+              if (member && member.roles.cache.has(g.role_id)) {
+                await member.roles.remove(g.role_id, '역할복권 기간 만료').catch(() => {});
+              }
+            } catch (e) { console.error('[RoleExpiry] 회수 실패:', e.message); }
+            queries.deleteRoleGrantById.run(g.id);
           }
-        } catch (e) { console.error('[RoleExpiry] 회수 실패:', e.message); }
-        queries.deleteRoleGrantById.run(g.id);
-      }
-      if (expired.length) console.log(`[RoleExpiry] 만료 역할 ${expired.length}개 회수`);
-    } catch (e) { console.error('[RoleExpiry] 타이머 오류:', e.message); }
+          if (expired.length) console.log(`[RoleExpiry] ${gid} 만료 역할 ${expired.length}개 회수`);
+        } catch (e) { console.error('[RoleExpiry] 타이머 오류:', e.message); }
+      });
+    }
   }, 60000);
   console.log('[RoleExpiry] 역할 만료 회수 타이머 시작');
 
@@ -144,7 +148,7 @@ client.once('ready', async () => {
       if (channel.type !== 2) continue; // GuildVoice
       for (const [, member] of channel.members) {
         if (member.user.bot) continue;
-        rewardManager.onVoiceJoin(member.user.id, member.user.username, channel.id);
+        rewardManager.onVoiceJoin(member.user.id, member.user.username, channel.id, null, guild.id);
         voiceRecoveryCount++;
       }
     }

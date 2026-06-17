@@ -12,10 +12,26 @@
 // ─────────────────────────────────────────────────────────────
 
 const { EmbedBuilder } = require('discord.js');
-const { db, queries } = require('./database');
+const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 const { ANNOUNCE_CHANNEL_ID } = require('./attendance');
 
 const WINDOW_SEC = 86400; // 24h
+
+// 길드별 공지 채널 결정 (설정 → 운영길드 기존채널 → systemChannel)
+async function resolveChannel(client, guildId, settingKey, legacyDefault) {
+  const r = queries.getSetting.get(settingKey);
+  const chId = (r && r.value) ? r.value : (guildId === LEGACY_GUILD ? legacyDefault : '');
+  let ch = chId ? await client.channels.fetch(chId).catch(() => null) : null;
+  if (!ch && guildId) {
+    const g = await client.guilds.fetch(guildId).catch(() => null);
+    if (g) {
+      ch = g.systemChannel && g.systemChannel.permissionsFor(g.members.me)?.has('SendMessages')
+        ? g.systemChannel
+        : g.channels.cache.find((c) => c.type === 0 && c.permissionsFor(g.members.me)?.has('SendMessages'));
+    }
+  }
+  return ch || null;
+}
 
 function gv(key, def) {
   const r = queries.getSetting.get(key);
@@ -88,11 +104,10 @@ function runDailyComp() {
 }
 
 // ── 결과 임베드 공지 ──
-async function announce(client, summary) {
-  const chId = gv('comp_channel', ANNOUNCE_CHANNEL_ID);
+async function announce(client, summary, guildId) {
   try {
-    const ch = await client.channels.fetch(chId).catch(() => null);
-    if (!ch) { console.error('[Comp] 공지 채널 없음:', chId); return; }
+    const ch = await resolveChannel(client, guildId, 'comp_channel', ANNOUNCE_CHANNEL_ID);
+    if (!ch) { console.error('[Comp] 공지 채널 없음:', guildId); return; }
 
     const ranked = [...summary.recipients].sort((a, b) => b.comp - a.comp);
     const lines  = ranked.map((r, i) =>
@@ -123,7 +138,7 @@ async function announce(client, summary) {
 
 // ── 스케줄러 (1분 주기, 분 단위 시각) ──
 function startScheduler(client) {
-  const tick = async () => {
+  const tickGuild = async (guildId) => {
     try {
       if (gv('comp_enabled', '1') === '0') return;
       const runMins = parseInt(gv('comp_hour', '10')) * 60 + parseInt(gv('comp_minute', '30'));
@@ -134,15 +149,20 @@ function startScheduler(client) {
 
       const summary = runDailyComp();
       queries.setSetting.run('comp_last_batch', date);
-      console.log(`[Comp] 자동 지급 — ${summary.count}명 / ${summary.total.toLocaleString()}P (롤링 ${summary.totalTurnover.toLocaleString()}P, KST ${date})`);
-      await announce(client, summary);
+      console.log(`[Comp] ${guildId} 자동 지급 — ${summary.count}명 / ${summary.total.toLocaleString()}P (롤링 ${summary.totalTurnover.toLocaleString()}P, KST ${date})`);
+      if (summary.count > 0) await announce(client, summary, guildId);
     } catch (e) {
-      console.error('[Comp] 스케줄러 오류:', e.message);
+      console.error(`[Comp] ${guildId} 스케줄러 오류:`, e.message);
     }
   };
-  setInterval(tick, 60000);
-  tick();
-  console.log('[Comp] 롤링 콤프 스케줄러 시작');
+  const tickAll = async () => {
+    for (const gid of listGuildDbIds()) {
+      await runWithGuild(gid, () => tickGuild(gid));
+    }
+  };
+  setInterval(tickAll, 60000);
+  tickAll();
+  console.log('[Comp] 롤링 콤프 스케줄러 시작 (길드별 순회)');
 }
 
 module.exports = { computeTurnover, runDailyComp, startScheduler };

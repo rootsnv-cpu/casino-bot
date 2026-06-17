@@ -15,8 +15,24 @@
 // ─────────────────────────────────────────────────────────────
 
 const { EmbedBuilder } = require('discord.js');
-const { db, queries } = require('./database');
+const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 const { ANNOUNCE_CHANNEL_ID } = require('./attendance');
+
+// 길드별 공지 채널 결정 (설정 → 운영길드 기존채널 → systemChannel)
+async function resolveChannel(client, guildId, settingKey, legacyDefault) {
+  const r = queries.getSetting.get(settingKey);
+  const chId = (r && r.value) ? r.value : (guildId === LEGACY_GUILD ? legacyDefault : '');
+  let ch = chId ? await client.channels.fetch(chId).catch(() => null) : null;
+  if (!ch && guildId) {
+    const g = await client.guilds.fetch(guildId).catch(() => null);
+    if (g) {
+      ch = g.systemChannel && g.systemChannel.permissionsFor(g.members.me)?.has('SendMessages')
+        ? g.systemChannel
+        : g.channels.cache.find((c) => c.type === 0 && c.permissionsFor(g.members.me)?.has('SendMessages'));
+    }
+  }
+  return ch || null;
+}
 
 // ── 설정 헬퍼 ──
 function gv(key, def) {
@@ -266,11 +282,10 @@ function userRankEmbed(discordId) {
 }
 
 // ── 정산 결과 공지 ──
-async function announce(client, s) {
-  const chId = gv('prog_channel', ANNOUNCE_CHANNEL_ID);
+async function announce(client, s, guildId) {
   try {
-    const ch = await client.channels.fetch(chId).catch(() => null);
-    if (!ch) { console.error('[Prog] 공지 채널 없음:', chId); return; }
+    const ch = await resolveChannel(client, guildId, 'prog_channel', ANNOUNCE_CHANNEL_ID);
+    if (!ch) { console.error('[Prog] 공지 채널 없음:', guildId); return; }
     const medal = pos => ['🥇', '🥈', '🥉'][pos - 1] || `\`${pos}등\``;
     const lines = s.payouts.map(p => `${medal(p.rankPos)} <@${p.did}> — 베팅 ${p.turnover.toLocaleString()}P → 🎁 **+${p.payout.toLocaleString()}P**`);
     const desc = s.count === 0
@@ -295,21 +310,26 @@ async function announce(client, s) {
 
 // ── 스케줄러 (1분 주기, 기간 종료 시 자동 정산) ──
 function startScheduler(client) {
-  const tick = async () => {
+  const tickGuild = async (guildId) => {
     try {
       if (!isRunning()) return;
       const end = roundEnd();
       if (!end || now() < end) return;
       const summary = settleRound();
-      console.log(`[Prog] 라운드 #${summary.roundNo} 자동 정산 — ${summary.count}명 / ${summary.totalPaid.toLocaleString()}P (풀 ${summary.pool.toLocaleString()}P)`);
-      await announce(client, summary);
+      console.log(`[Prog] ${guildId} 라운드 #${summary.roundNo} 자동 정산 — ${summary.count}명 / ${summary.totalPaid.toLocaleString()}P (풀 ${summary.pool.toLocaleString()}P)`);
+      await announce(client, summary, guildId);
     } catch (e) {
-      console.error('[Prog] 스케줄러 오류:', e.message);
+      console.error(`[Prog] ${guildId} 스케줄러 오류:`, e.message);
     }
   };
-  setInterval(tick, 60000);
-  tick();
-  console.log('[Prog] 프로그레시브 스케줄러 시작');
+  const tickAll = async () => {
+    for (const gid of listGuildDbIds()) {
+      await runWithGuild(gid, () => tickGuild(gid));
+    }
+  };
+  setInterval(tickAll, 60000);
+  tickAll();
+  console.log('[Prog] 프로그레시브 스케줄러 시작 (길드별 순회)');
 }
 
 module.exports = {

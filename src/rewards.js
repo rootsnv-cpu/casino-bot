@@ -1,13 +1,13 @@
 'use strict';
 
 const { EmbedBuilder } = require('discord.js');
-const { db, queries } = require('./database');
+const { db, queries, runWithGuild, currentGuild } = require('./database');
 const { boostBreakdown } = require('./boost-format');
 
 // ─── 포인트 적립 제외 채널 (블랙리스트) ───
 const REWARD_BLACKLIST_CHANNELS = new Set(['1501216584830816387', '1513554971222872109']);
-// DB(allowed_channels type='blacklist') 적립 제외 채널 캐시 (30초 TTL)
-let _blCache = null, _blCacheAt = 0;
+// DB(allowed_channels type='blacklist') 적립 제외 채널 캐시 — 길드별 (30초 TTL)
+const _blCache = new Map(); // guildId → { set, at }
 
 class RewardManager {
   constructor(client = null) {
@@ -148,9 +148,11 @@ class RewardManager {
   }
 
   // ─── 보이스 입장 ───
-  onVoiceJoin(discordId, username, channelId, member = null) {
+  onVoiceJoin(discordId, username, channelId, member = null, guildId = null) {
     if (!this.voiceSessions.has(discordId)) {
-      this.voiceSessions.set(discordId, { username, channelId, joinTime: Date.now(), member });
+      // guildId 미지정 시 현재 컨텍스트(voiceStateUpdate 핸들러)에서 캡처
+      const gid = guildId || currentGuild();
+      this.voiceSessions.set(discordId, { username, channelId, joinTime: Date.now(), member, guildId: gid });
       console.log(`[Reward] 보이스 입장: ${username}`);
     }
   }
@@ -167,22 +169,24 @@ class RewardManager {
   startVoiceTimer() {
     if (this._voiceTimer) return;
     this._voiceTimer = setInterval(async () => {
-      if (!this.isVoiceEnabled()) return;
-      const points = this.getVoicePoints();
-      if (points <= 0 || this.voiceSessions.size === 0) return;
-
-      const allowed = this._getAllowedVoiceChannels();
-
+      if (this.voiceSessions.size === 0) return;
+      let paid = 0;
+      // 세션마다 해당 길드 컨텍스트에서 설정/지급 (길드별 격리)
       for (const [discordId, session] of this.voiceSessions) {
-        // 블랙리스트 채널 차단
-        if (this._isBlacklisted(session.channelId)) continue;
-        // 채널 화이트리스트 체크
-        if (allowed !== null && session.channelId && !allowed.has(session.channelId)) continue;
-        const tagMult   = await this._getTagMultiplier(discordId, session.member?.user);
-        const boostMult = this._getBoostMultiplier(discordId);
-        this._givePoints(discordId, session.username, points, 'voice_reward', '보이스 활동 보상 (1분)', tagMult * boostMult);
+        await runWithGuild(session.guildId, async () => {
+          if (!this.isVoiceEnabled()) return;
+          const points = this.getVoicePoints();
+          if (points <= 0) return;
+          if (this._isBlacklisted(session.channelId)) return;
+          const allowed = this._getAllowedVoiceChannels();
+          if (allowed !== null && session.channelId && !allowed.has(session.channelId)) return;
+          const tagMult   = await this._getTagMultiplier(discordId, session.member?.user);
+          const boostMult = this._getBoostMultiplier(discordId);
+          this._givePoints(discordId, session.username, points, 'voice_reward', '보이스 활동 보상 (1분)', tagMult * boostMult);
+          paid++;
+        });
       }
-      console.log(`[Reward] 보이스 ${this.voiceSessions.size}명 → ${points}P 지급`);
+      if (paid > 0) console.log(`[Reward] 보이스 ${paid}명 지급`);
     }, 60000);
     console.log('[Reward] 보이스 타이머 시작');
   }
@@ -211,15 +215,17 @@ class RewardManager {
   _isBlacklisted(channelId) {
     if (!channelId) return false;
     if (REWARD_BLACKLIST_CHANNELS.has(channelId)) return true;
+    const gid = currentGuild();
     const now = Date.now();
-    if (!_blCache || now - _blCacheAt > 30000) {
+    let c = _blCache.get(gid);
+    if (!c || now - c.at > 30000) {
       try {
         const rows = queries.getAllowedChannels.all();
-        _blCache = new Set(rows.filter(r => r.channel_type === 'blacklist').map(r => r.channel_id));
-      } catch { _blCache = new Set(); }
-      _blCacheAt = now;
+        c = { set: new Set(rows.filter(r => r.channel_type === 'blacklist').map(r => r.channel_id)), at: now };
+      } catch { c = { set: new Set(), at: now }; }
+      _blCache.set(gid, c);
     }
-    return _blCache.has(channelId);
+    return c.set.has(channelId);
   }
 
   // ─── 적립률 부스트 배율 (24시간, /부스트) ───
