@@ -103,9 +103,8 @@ async function sendDailyAnnounce(client) {
       .setTimestamp();
 
     await channel.send({
-      content: `<@&${ATTEND_ROLE_ID}>`,
       embeds: [embed],
-      allowedMentions: { roles: [ATTEND_ROLE_ID] },
+      allowedMentions: { parse: [] },
     });
     console.log('[Attendance] 출석체크 초기화 공지 발송 완료');
   } catch (e) {
