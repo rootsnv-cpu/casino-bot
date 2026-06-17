@@ -11,8 +11,9 @@ const { EmbedBuilder } = require('discord.js');
 const { db, queries } = require('./database');
 const license = require('./license');
 
-const setSetting = db.prepare("INSERT INTO bot_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
-const getSetting = queries.getSetting;
+// 알림 진행상태는 글로벌 설정에 저장 (전 길드 공통 스케줄)
+const setSetting = { run: (k, v) => queries.setGlobalSetting.run(k, v) };
+const getSetting = { get: (k) => queries.getGlobalSetting.get(k) };
 
 const TARGET_MIN = 10 * 60; // KST 10:00
 

@@ -9,7 +9,7 @@ const {
 const fs   = require('fs');
 const path = require('path');
 
-const { db, queries }         = require('./src/database');
+const { db, queries, enterGuild } = require('./src/database');
 const { RngPoller }           = require('./src/rng-poller');
 const { Panel, BET_TYPE_KO }  = require('./src/panel');
 const { RewardManager }       = require('./src/rewards');
@@ -226,6 +226,7 @@ client.once('ready', async () => {
 
 // ─── 서버 신규 입장 → 자동 가입 ───
 client.on('guildMemberAdd', member => {
+  enterGuild(member.guild?.id);
   if (member.user.bot) return;
   const existing = queries.getUser.get(member.user.id);
   if (!existing) {
@@ -236,6 +237,7 @@ client.on('guildMemberAdd', member => {
 
 // ─── 채팅 보상 + 범프 보상 ───
 client.on('messageCreate', msg => {
+  enterGuild(msg.guild?.id);
   rewardManager.onMessage(msg);
   handleBumpMessage(client, msg);
   airdrop.addActivity(msg);
@@ -243,6 +245,7 @@ client.on('messageCreate', msg => {
 
 // ─── 보이스 보상 ───
 client.on('voiceStateUpdate', (oldState, newState) => {
+  enterGuild(newState.guild?.id || oldState.guild?.id);
   const userId    = newState.member?.user?.id;
   const username  = newState.member?.user?.username;
   const channelId = newState.channelId;
@@ -255,6 +258,7 @@ client.on('voiceStateUpdate', (oldState, newState) => {
 
 // ─── 인터랙션 처리 ───
 client.on('interactionCreate', async interaction => {
+  enterGuild(interaction.guildId);
 
   // ── 자동완성 ──
   if (interaction.isAutocomplete()) {

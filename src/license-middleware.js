@@ -19,7 +19,7 @@ const cache = new Map(); // guild_id → { ev, until }
 
 function getMode() {
   try {
-    const r = queries.getSetting.get('license_gate_enabled');
+    const r = queries.getGlobalSetting.get('license_gate_enabled');
     return (r && r.value != null) ? String(r.value) : '0';
   } catch (_) { return '0'; }
 }
