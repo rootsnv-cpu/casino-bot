@@ -25,6 +25,7 @@ const licenseMiddleware       = require('./src/license-middleware');
 const licenseNotifier         = require('./src/license-notifier');
 const lottery                 = require('./src/lottery');
 const redistribute            = require('./src/redistribute');
+const giveaway                = require('./src/giveaway');
 const help                    = require('./src/help');
 const { approveLoan, repayLoan, forceCollect, loanStatusText, calcInterest } = require('./src/loans');
 const {
@@ -116,6 +117,7 @@ client.once('ready', async () => {
   payback.startScheduler(client); // 매일 KST 지정 시각 자동 페이백
   comp.startScheduler(client);    // 매일 KST 지정 시각 롤링 콤프
   progressive.startScheduler(client); // 프로그레시브 잭팟 라운드 자동 정산
+  giveaway.startScheduler(client); // 경품(버튼 추첨) 마감 자동 추첨
   licenseNotifier.startScheduler(client); // 라이센스 만료 D-7/3/1/만료 알림 (KST 10:00)
   adminPanel.resync().catch(() => {}); // 저장된 관리자 패널을 최신 버튼으로 자동 동기화
 
@@ -311,6 +313,11 @@ client.on('interactionCreate', async interaction => {
       // ── 포인트 재분배 확인/취소 버튼 ──
       if (customId.startsWith('redist_')) {
         return redistribute.handleButton(interaction);
+      }
+
+      // ── 경품(버튼 추첨) 참가/리스트 버튼 ──
+      if (customId.startsWith('gaw_')) {
+        return giveaway.handleButton(interaction);
       }
 
       // ──────────────────────────────────────────────

@@ -216,6 +216,29 @@ function initGameSchema(db) {
       multiplier  REAL    NOT NULL DEFAULT 3,
       created_at  INTEGER DEFAULT (unixepoch())
     );
+    CREATE TABLE IF NOT EXISTS giveaways (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id      TEXT    NOT NULL,
+      message_id      TEXT,
+      host_id         TEXT    NOT NULL,
+      prize_text      TEXT    NOT NULL,
+      prize_points    INTEGER NOT NULL DEFAULT 0,   -- 0=텍스트상품, >0=당첨자별 자동 P지급
+      winners_count   INTEGER NOT NULL DEFAULT 1,
+      require_role_id TEXT    DEFAULT NULL,          -- NULL=조건없음
+      entry_fee       INTEGER NOT NULL DEFAULT 0,    -- 참여비 P (봇 운영기금 적립)
+      image_url       TEXT    DEFAULT NULL,
+      status          TEXT    NOT NULL DEFAULT 'active', -- active/ended/cancelled
+      winner_ids      TEXT    DEFAULT '[]',
+      created_at      INTEGER DEFAULT (unixepoch()),
+      end_at          INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS giveaway_entries (
+      giveaway_id INTEGER NOT NULL,
+      discord_id  TEXT    NOT NULL,
+      fee_paid    INTEGER NOT NULL DEFAULT 0,
+      joined_at   INTEGER DEFAULT (unixepoch()),
+      PRIMARY KEY (giveaway_id, discord_id)
+    );
   `);
 
   // ALTER (없을 때만)
@@ -446,6 +469,22 @@ function buildGameQueries(db) {
     getActiveRoleGrants:  db.prepare("SELECT * FROM role_grants WHERE expires_at > ? ORDER BY expires_at"),
     getExpiredRoleGrants: db.prepare("SELECT * FROM role_grants WHERE expires_at <= ?"),
     deleteRoleGrantById:  db.prepare("DELETE FROM role_grants WHERE id = ?"),
+    // Giveaway (버튼 참가형 추첨)
+    gawCreate:       db.prepare(`INSERT INTO giveaways
+                       (channel_id, host_id, prize_text, prize_points, winners_count, require_role_id, entry_fee, image_url, end_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    gawSetMessage:   db.prepare("UPDATE giveaways SET message_id = ? WHERE id = ?"),
+    gawGet:          db.prepare("SELECT * FROM giveaways WHERE id = ?"),
+    gawGetByMsg:     db.prepare("SELECT * FROM giveaways WHERE message_id = ?"),
+    gawGetActive:    db.prepare("SELECT * FROM giveaways WHERE status = 'active' ORDER BY id"),
+    gawGetDue:       db.prepare("SELECT * FROM giveaways WHERE status = 'active' AND end_at <= ?"),
+    gawSetStatus:    db.prepare("UPDATE giveaways SET status = ? WHERE id = ?"),
+    gawSetResult:    db.prepare("UPDATE giveaways SET status = 'ended', winner_ids = ? WHERE id = ?"),
+    gawAddEntry:     db.prepare("INSERT OR IGNORE INTO giveaway_entries (giveaway_id, discord_id, fee_paid) VALUES (?, ?, ?)"),
+    gawRemoveEntry:  db.prepare("DELETE FROM giveaway_entries WHERE giveaway_id = ? AND discord_id = ?"),
+    gawGetEntry:     db.prepare("SELECT * FROM giveaway_entries WHERE giveaway_id = ? AND discord_id = ?"),
+    gawListEntries:  db.prepare("SELECT discord_id, fee_paid FROM giveaway_entries WHERE giveaway_id = ? ORDER BY joined_at"),
+    gawCountEntries: db.prepare("SELECT COUNT(*) AS cnt FROM giveaway_entries WHERE giveaway_id = ?"),
   };
 }
 
