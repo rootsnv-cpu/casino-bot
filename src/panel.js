@@ -7,7 +7,7 @@ const {
   ButtonStyle,
   AttachmentBuilder,
 } = require('discord.js');
-const { db, queries } = require('./database');
+const { db, queries, runWithGuild, currentGuild, LEGACY_GUILD } = require('./database');
 const { drawBaccaratCanvas } = require('./baccarat-canvas');
 
 const BET_TYPE_KO = {
@@ -20,6 +20,9 @@ const BET_TYPE_KO = {
 
 const WINNER_KO    = { player: '🟦 PLAYER WIN', banker: '🟥 BANKER WIN', tie: '🟩 TIE' };
 const WINNER_COLOR = { player: 0x3b82f6, banker: 0xef4444, tie: 0x22c55e };
+
+// 패널 키: 길드별로 동일 gameId 패널을 구분 (멀티테넌트)
+const pkey = (guildId, gameId) => `${guildId || LEGACY_GUILD}|${gameId}`;
 
 // ─── 버튼 생성 ───
 function makeRows(gameId, disabled) {
@@ -59,20 +62,34 @@ function makeAttachment(opts) {
   return new AttachmentBuilder(buf, { name: 'baccarat.png' });
 }
 
+const EMPTY_TOTALS = { player: 0, banker: 0, tie: 0, player_pair: 0, banker_pair: 0 };
+
 class Panel {
   constructor(client) {
     this.client   = client;
-    this.panels   = new Map();
-    this._timers  = new Map();
+    this.panels   = new Map();   // key(`guild|game`) → { guildId, gameId, channelId, messageId, gameName, currentRound, beadPlate, timeMs, _msg }
+    this._timers  = new Map();   // key → { interval, startMs, totalMs }
     this._load();
   }
 
   _load() {
-    const row = queries.getSetting.get('panel_data');
+    let row = queries.getGlobalSetting.get('panel_data');
+    if (!row || !row.value) {
+      // 기존 bot_settings(운영 globalDb)에 있던 panel_data를 글로벌로 1회 마이그레이션
+      const old = queries.getSetting.get('panel_data');
+      if (old && old.value) { row = old; queries.setGlobalSetting.run('panel_data', old.value); }
+    }
     if (!row || !row.value) return;
     try {
-      for (const [gameId, info] of Object.entries(JSON.parse(row.value))) {
-        this.panels.set(gameId, info);
+      for (const [k, info] of Object.entries(JSON.parse(row.value))) {
+        // 하위호환: 기존 키가 gameId만이면 운영(LEGACY) 길드 패널로 마이그레이션
+        if (k.includes('|')) {
+          this.panels.set(k, info);
+        } else {
+          const guildId = info.guildId || LEGACY_GUILD;
+          const gameId  = info.gameId || k;
+          this.panels.set(pkey(guildId, gameId), { ...info, guildId, gameId });
+        }
       }
     } catch (e) {
       console.error('[Panel] panel_data JSON 파싱 실패:', e.message);
@@ -85,11 +102,16 @@ class Panel {
       const { _msg, ...rest } = v;
       data[k] = rest;
     }
-    queries.setSetting.run('panel_data', JSON.stringify(data));
+    queries.setGlobalSetting.run('panel_data', JSON.stringify(data));
   }
 
-  async _fetchMsg(gameId) {
-    const info = this.panels.get(gameId);
+  // 특정 gameId의 모든 (길드별) 패널 [key, info]
+  _targets(gameId) {
+    return [...this.panels].filter(([, info]) => info.gameId === gameId);
+  }
+
+  async _fetchMsg(key) {
+    const info = this.panels.get(key);
     if (!info) return null;
     if (info._msg) return info._msg;
     try {
@@ -101,88 +123,80 @@ class Panel {
       info._msg = msg;
       return msg;
     } catch (e) {
-      console.error(`[Panel] _fetchMsg 실패 gameId=${gameId} channelId=${info.channelId} messageId=${info.messageId}: ${e.message}`);
+      console.error(`[Panel] _fetchMsg 실패 key=${key} channelId=${info.channelId} messageId=${info.messageId}: ${e.message}`);
       info._msg = null;
       return null;
     }
   }
 
-  async create(channelId, gameId, gameName) {
+  // 패널 생성 — guildId 미지정 시 현재 컨텍스트(명령 실행 길드)
+  async create(channelId, gameId, gameName, guildId = null) {
+    const gid = guildId || currentGuild();
+    const key = pkey(gid, gameId);
     const ch = await this.client.channels.fetch(channelId).catch(() => null);
     if (!ch) return null;
 
-    const existing = await this._fetchMsg(gameId);
+    const existing = await this._fetchMsg(key);
     if (existing) await existing.delete().catch(() => {});
 
     const attachment = makeAttachment({ phase: 'idle', beadPlate: [] });
     const msg = await ch.send({ files: [attachment], components: makeRows(gameId, true) });
-    this.panels.set(gameId, { channelId, messageId: msg.id, gameName, _msg: msg });
+    this.panels.set(key, { guildId: gid, gameId, channelId, messageId: msg.id, gameName, _msg: msg });
     this._save();
     return msg;
   }
 
-  async remove(gameId) {
-    const msg = await this._fetchMsg(gameId);
+  async remove(gameId, guildId = null) {
+    const gid = guildId || currentGuild();
+    const key = pkey(gid, gameId);
+    const msg = await this._fetchMsg(key);
     if (msg) await msg.delete().catch(() => {});
-    this.panels.delete(gameId);
-    this._clearTimer(gameId);
+    this.panels.delete(key);
+    this._clearTimer(key);
     this._save();
   }
 
-  _startTimer(gameId, totalMs, startedAt) {
-    this._clearTimer(gameId);
+  _startTimer(key, totalMs, startedAt) {
+    this._clearTimer(key);
     const startMs = startedAt || Date.now();
-    console.log(`[Panel:TIMER] START totalMs=${totalMs} startMs=${startMs} now=${Date.now()}`);
+    const info = this.panels.get(key);
+    const guildId = info ? info.guildId : LEGACY_GUILD;
     const interval = setInterval(() => {
       const elapsed = Date.now() - startMs;
       const remain  = totalMs - elapsed;
-      console.log(`[Panel:TIMER] TICK remain=${remain}ms`);
-      if (remain <= 0) { this._clearTimer(gameId); return; }
-      this._updateTimerEmbed(gameId, remain, totalMs).catch(e => {
-        console.log(`[Panel:TIMER] EDIT FAIL: ${e.message}`);
-      });
+      if (remain <= 0) { this._clearTimer(key); return; }
+      runWithGuild(guildId, () => this._updateTimerEmbed(key, remain, totalMs))
+        .catch(e => console.log(`[Panel:TIMER] EDIT FAIL: ${e.message}`));
     }, 5000);
-    this._timers.set(gameId, { interval, startMs, totalMs });
+    this._timers.set(key, { interval, startMs, totalMs });
   }
 
-  _clearTimer(gameId) {
-    const timer = this._timers.get(gameId);
-    if (timer) {
-      console.log(`[Panel:TIMER] CLEAR at=${Date.now()}`);
-      clearInterval(timer.interval);
-      this._timers.delete(gameId);
-    }
+  _clearTimer(key) {
+    const timer = this._timers.get(key);
+    if (timer) { clearInterval(timer.interval); this._timers.delete(key); }
   }
 
-  async _updateTimerEmbed(gameId, remainMs, totalMs) {
-    const msg = await this._fetchMsg(gameId);
+  async _updateTimerEmbed(key, remainMs, totalMs) {
+    const msg = await this._fetchMsg(key);
     if (!msg) return;
-
-    const info = this.panels.get(gameId);
+    const info = this.panels.get(key);
     const roundId   = info ? info.currentRound : null;
     const beadPlate = info ? info.beadPlate : [];
-    let totals = { player: 0, banker: 0, tie: 0, player_pair: 0, banker_pair: 0 };
+    let totals = { ...EMPTY_TOTALS };
     let grandTotal = 0;
     if (roundId) {
-      const summary = this._buildBetSummary(gameId, roundId);
+      const summary = this._buildBetSummary(info.gameId, roundId);
       totals = summary.totals;
       grandTotal = summary.grandTotal;
     }
-
-    const attachment = makeAttachment({
-      phase: 'betting',
-      beadPlate,
-      timerRemain: remainMs,
-      timerTotal: totalMs,
-      totals,
-      grandTotal,
-    });
-    await msg.edit({ files: [attachment], embeds: [], components: makeRows(gameId, false) }).catch(() => {});
+    const attachment = makeAttachment({ phase: 'betting', beadPlate, timerRemain: remainMs, timerTotal: totalMs, totals, grandTotal });
+    await msg.edit({ files: [attachment], embeds: [], components: makeRows(info.gameId, false) }).catch(() => {});
   }
 
+  // 현재 컨텍스트(길드) DB에서 베팅 집계
   _buildBetSummary(gameId, roundId) {
     const bets = queries.getUnsettledBets.all(gameId, roundId);
-    const totals = { player: 0, banker: 0, tie: 0, player_pair: 0, banker_pair: 0 };
+    const totals = { ...EMPTY_TOTALS };
     let grandTotal = 0;
     for (const bet of bets) {
       if (totals[bet.bet_type] !== undefined) totals[bet.bet_type] += bet.amount;
@@ -191,114 +205,95 @@ class Panel {
     return { totals, grandTotal, bets };
   }
 
+  // ─── 배팅 오픈 (전체 길드 패널 broadcast) ───
   async onBettingOpen(data) {
-    const _now = Date.now();
-    console.log(`[Panel:OPEN ] ${data.roundId} at=${_now}`);
     const onReady = data._onReady || (() => {});
-
-    const info = this.panels.get(data.gameId);
-    if (info) {
-      info.currentRound = data.roundId;
-      info.beadPlate    = data.beadPlate;
-      info.timeMs       = data.timeMs;
+    const targets = this._targets(data.gameId);
+    for (const [key, info] of targets) {
+      await runWithGuild(info.guildId, () => this._openOne(key, data)).catch((e) => console.error('[Panel] open err:', e.message));
     }
-
-    let msg = await this._fetchMsg(data.gameId);
-    if (!msg) {
-      const savedInfo = this.panels.get(data.gameId);
-      if (savedInfo && savedInfo.channelId) {
-        console.warn(`[Panel] onBettingOpen: 메시지 없음 — 자동 재생성 시도 gameId=${data.gameId} channelId=${savedInfo.channelId}`);
-        try {
-          msg = await this.create(savedInfo.channelId, data.gameId, savedInfo.gameName || data.gameName || 'RNG 바카라');
-        } catch (e) {
-          console.error('[Panel] 자동 재생성 실패:', e.message);
-        }
-      }
-      if (!msg) { onReady(); return; }
-    }
-
-    const attachment = makeAttachment({
-      phase: 'betting',
-      beadPlate: data.beadPlate,
-      timerRemain: data.timeMs,
-      timerTotal: data.timeMs,
-      totals: { player: 0, banker: 0, tie: 0, player_pair: 0, banker_pair: 0 },
-      grandTotal: 0,
-    });
-
-    await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, false) })
-      .then(() => console.log(`[Panel:OPEN ] msg.edit OK at=${Date.now()}`))
-      .catch(e => console.log(`[Panel:OPEN ] msg.edit FAIL: ${e.message}`));
-
     onReady();
-    this._startTimer(data.gameId, data.timeMs, Date.now());
+  }
+
+  async _openOne(key, data) {
+    const info = this.panels.get(key);
+    if (info) { info.currentRound = data.roundId; info.beadPlate = data.beadPlate; info.timeMs = data.timeMs; }
+
+    let msg = await this._fetchMsg(key);
+    if (!msg) {
+      const savedInfo = this.panels.get(key);
+      if (savedInfo && savedInfo.channelId) {
+        try { msg = await this.create(savedInfo.channelId, savedInfo.gameId, savedInfo.gameName || data.gameName || 'RNG 바카라', savedInfo.guildId); }
+        catch (e) { console.error('[Panel] 자동 재생성 실패:', e.message); }
+      }
+      if (!msg) return;
+    }
+    const attachment = makeAttachment({
+      phase: 'betting', beadPlate: data.beadPlate,
+      timerRemain: data.timeMs, timerTotal: data.timeMs, totals: { ...EMPTY_TOTALS }, grandTotal: 0,
+    });
+    await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, false) }).catch(e => console.log(`[Panel:OPEN] edit FAIL: ${e.message}`));
+    this._startTimer(key, data.timeMs, Date.now());
   }
 
   async onBettingClosed(data) {
-    const _now = Date.now();
-    console.log(`[Panel:CLOSE] ${data.roundId} at=${_now}`);
-    const info = this.panels.get(data.gameId);
-    if (info && info.currentRound && info.currentRound !== data.roundId) {
-      console.log(`[Panel:CLOSE] SKIP stale=${data.roundId} current=${info.currentRound}`);
-      return;
+    for (const [key, info] of this._targets(data.gameId)) {
+      await runWithGuild(info.guildId, () => this._closeOne(key, data)).catch(() => {});
     }
-    console.log(`[Panel:CLOSE] EXEC roundId=${data.roundId} currentRound=${info ? info.currentRound : 'N/A'}`);
+  }
 
-    const msg = await this._fetchMsg(data.gameId);
+  async _closeOne(key, data) {
+    const info = this.panels.get(key);
+    if (info && info.currentRound && info.currentRound !== data.roundId) return;
+    const msg = await this._fetchMsg(key);
     if (!msg) return;
-    this._clearTimer(data.gameId);
-
+    this._clearTimer(key);
     const beadPlate = info ? info.beadPlate : [];
     const roundId   = info ? info.currentRound : data.roundId;
-    const { totals, grandTotal } = roundId ? this._buildBetSummary(data.gameId, roundId) : { totals: { player: 0, banker: 0, tie: 0, player_pair: 0, banker_pair: 0 }, grandTotal: 0 };
-
+    const { totals, grandTotal } = roundId ? this._buildBetSummary(info.gameId, roundId) : { totals: { ...EMPTY_TOTALS }, grandTotal: 0 };
     const attachment = makeAttachment({ phase: 'closed', beadPlate, totals, grandTotal });
     await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, true) }).catch(() => {});
   }
 
   async onCardReveal(data) {
-    const msg = await this._fetchMsg(data.gameId);
+    for (const [key, info] of this._targets(data.gameId)) {
+      await runWithGuild(info.guildId, () => this._revealOne(key, data)).catch(() => {});
+    }
+  }
+
+  async _revealOne(key, data) {
+    const msg = await this._fetchMsg(key);
     if (!msg) return;
-
-    const info      = this.panels.get(data.gameId);
+    const info = this.panels.get(key);
     const beadPlate = info ? info.beadPlate : [];
-
     const attachment = makeAttachment({
-      phase: 'reveal',
-      beadPlate,
-      playerCards: data.cards.player,
-      bankerCards:  data.cards.banker,
-      playerScore:  data.scores.player,
-      bankerScore:  data.scores.banker,
-      allCards: data.allCards,
-      title: data.title,
+      phase: 'reveal', beadPlate,
+      playerCards: data.cards.player, bankerCards: data.cards.banker,
+      playerScore: data.scores.player, bankerScore: data.scores.banker,
+      allCards: data.allCards, title: data.title,
     });
     await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, true) }).catch(() => {});
   }
 
   async onGameResult(data) {
-    const msg = await this._fetchMsg(data.gameId);
-    if (!msg) { console.warn('[Panel] onGameResult: 패널 메시지를 찾을 수 없음 — gameId:', data.gameId); return; }
+    for (const [key, info] of this._targets(data.gameId)) {
+      await runWithGuild(info.guildId, () => this._resultOne(key, data)).catch(() => {});
+    }
+  }
 
+  async _resultOne(key, data) {
+    const msg = await this._fetchMsg(key);
+    if (!msg) return;
     const settledBets = queries.getSettledBets.all(data.gameId, data.roundId);
     const wins = settledBets.filter(b => b.result === 'win');
     const winnerList = wins.length > 0
-      ? wins.map(b => {
-          const net = b.payout - b.amount;
-          return `@${b.discord_id} +${net.toLocaleString()}P`;
-        }).join(', ')
+      ? wins.map(b => `@${b.discord_id} +${(b.payout - b.amount).toLocaleString()}P`).join(', ')
       : 'None';
-
     const attachment = makeAttachment({
-      phase: 'result',
-      beadPlate: data.beadPlate,
-      playerCards: data.cards ? data.cards.player : [],
-      bankerCards:  data.cards ? data.cards.banker : [],
-      playerScore:  data.scores ? data.scores.player : 0,
-      bankerScore:  data.scores ? data.scores.banker : 0,
-      winner: data.winner,
-      playerPair: data.playerPair,
-      bankerPair: data.bankerPair,
+      phase: 'result', beadPlate: data.beadPlate,
+      playerCards: data.cards ? data.cards.player : [], bankerCards: data.cards ? data.cards.banker : [],
+      playerScore: data.scores ? data.scores.player : 0, bankerScore: data.scores ? data.scores.banker : 0,
+      winner: data.winner, playerPair: data.playerPair, bankerPair: data.bankerPair,
       winnerList,
       allCards: data.cards ? { player: data.cards.player, banker: data.cards.banker } : { player: [], banker: [] },
     });
@@ -307,34 +302,21 @@ class Panel {
 
   onBetResult(_data) { /* no-op */ }
 
+  // 베팅 시점 — 베팅한 길드(현재 컨텍스트) 패널만 갱신
   async onBetPlaced(data) {
-    const msg = await this._fetchMsg(data.gameId);
+    const key = pkey(currentGuild(), data.gameId);
+    const info = this.panels.get(key);
+    if (!info) return;
+    const msg = await this._fetchMsg(key);
     if (!msg) return;
-
-    const info    = this.panels.get(data.gameId);
-    const roundId = info ? info.currentRound : data.roundId;
+    const roundId = info.currentRound || data.roundId;
     if (!roundId) return;
-
     const { totals, grandTotal } = this._buildBetSummary(data.gameId, roundId);
-
-    const timer = this._timers.get(data.gameId);
-    let timerRemain = 0;
-    let timerTotal  = 30000;
-    if (timer) {
-      const elapsed = Date.now() - timer.startMs;
-      timerRemain = Math.max(0, timer.totalMs - elapsed);
-      timerTotal  = timer.totalMs;
-    }
-
-    const beadPlate = info ? info.beadPlate : [];
-    const attachment = makeAttachment({
-      phase: 'betting',
-      beadPlate,
-      timerRemain,
-      timerTotal,
-      totals,
-      grandTotal,
-    });
+    const timer = this._timers.get(key);
+    let timerRemain = 0, timerTotal = 30000;
+    if (timer) { timerRemain = Math.max(0, timer.totalMs - (Date.now() - timer.startMs)); timerTotal = timer.totalMs; }
+    const beadPlate = info.beadPlate || [];
+    const attachment = makeAttachment({ phase: 'betting', beadPlate, timerRemain, timerTotal, totals, grandTotal });
     await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, false) }).catch(() => {});
   }
 }

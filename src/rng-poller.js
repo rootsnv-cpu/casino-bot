@@ -1,7 +1,7 @@
 'use strict';
 
 const EventEmitter = require('events');
-const { db, queries } = require('./database');
+const { db, queries, runWithGuild, listGuildDbIds } = require('./database');
 // ─── 배당률 (pragmatic parser 대체) ───
 function getPayoutRate(betType, winner) {
   if (betType === winner) {
@@ -96,8 +96,10 @@ class RngPoller extends EventEmitter {
     this._currentRound = roundId;
     this._bettingOpen  = true;
 
-    // DB: 라운드 생성
-    queries.createRound.run(RNG_GAME_ID, roundId);
+    // DB: 라운드 생성 (전체 길드 DB에 동일 라운드 — RNG 결과는 글로벌 공유)
+    for (const gid of listGuildDbIds()) {
+      runWithGuild(gid, () => queries.createRound.run(RNG_GAME_ID, roundId));
+    }
 
     // ── 배팅 오픈 — 패널 편집 완료 후 카운트다운 시작 ──
     const panelReady = new Promise(resolve => {
@@ -131,13 +133,15 @@ class RngPoller extends EventEmitter {
     // 카드 배분
     const result = dealGame(this._shoe);
 
-    // DB: 라운드 결과 저장
-    queries.updateRoundResult.run(
-      result.winner,
-      JSON.stringify({ player: result.playerCards, banker: result.bankerCards }),
-      RNG_GAME_ID,
-      roundId,
-    );
+    // DB: 라운드 결과 저장 (전체 길드 DB)
+    for (const gid of listGuildDbIds()) {
+      runWithGuild(gid, () => queries.updateRoundResult.run(
+        result.winner,
+        JSON.stringify({ player: result.playerCards, banker: result.bankerCards }),
+        RNG_GAME_ID,
+        roundId,
+      ));
+    }
 
     // ── 카드 한 장씩 오픈 연출 ──
     const pCards = result.playerCards;
@@ -212,8 +216,14 @@ class RngPoller extends EventEmitter {
     await this._sleep(RESULT_DELAY);
   }
 
-  // ─── 배팅 정산 ───
+  // ─── 배팅 정산 (전체 길드 순회 — 각 길드 베팅은 자기 DB에서 정산) ───
   _settleBets(roundId, result) {
+    for (const gid of listGuildDbIds()) {
+      runWithGuild(gid, () => this._settleBetsForGuild(roundId, result));
+    }
+  }
+
+  _settleBetsForGuild(roundId, result) {
     const bets = queries.getUnsettledBets.all(RNG_GAME_ID, roundId);
     if (!bets.length) return;
 
