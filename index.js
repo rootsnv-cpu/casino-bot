@@ -34,6 +34,7 @@ const {
 const { CHOICES: RPS_CHOICES, getWinner: rpsWinner } = require('./src/commands/가위바위보');
 const { drawBlackjackCanvas } = require('./src/blackjack-canvas');
 const { drawRpsCanvas } = require('./src/rps-canvas');
+const { startBridge } = require('./src/bridge');
 
 // ─── 봇 소유자 ID (서버 관리자 권한 없어도 항상 접근 가능) ───
 const OWNER_ID = '1476855845454217399';
@@ -120,6 +121,7 @@ client.once('ready', async () => {
   giveaway.startScheduler(client); // 경품(버튼 추첨) 마감 자동 추첨
   licenseNotifier.startScheduler(client); // 라이센스 만료 D-7/3/1/만료 알림 (KST 10:00)
   adminPanel.resync().catch(() => {}); // 저장된 관리자 패널을 최신 버튼으로 자동 동기화
+  startBridge(); // 마인팜 브릿지 HTTP API 기동 (마크 플러그인 ↔ 카지노 경제 연동)
 
   // ─── 역할복권 만료 역할 자동 회수 (1분 주기, 봇 재시작 안전) ───
   setInterval(async () => {
@@ -1031,6 +1033,41 @@ client.on('interactionCreate', async interaction => {
     if (id.startsWith('apm_')) {
       await handleAdminPanelModal(interaction, id);
       return;
+    }
+
+    // 📢 /공지 슬래시 커맨드 모달 (소유자 전용)
+    if (id === 'announce_modal') {
+      if (interaction.user.id !== OWNER_ID) {
+        return interaction.reply({ content: '🔒 봇 소유자 전용입니다.', flags: 64 });
+      }
+      try { await interaction.deferReply({ flags: 64 }); } catch { return; }
+
+      const title   = interaction.fields.getTextInputValue('announce_title');
+      const content = interaction.fields.getTextInputValue('announce_content');
+      const chRaw   = (interaction.fields.getTextInputValue('announce_channel') || '').trim();
+
+      // 채널 ID 비우면 현재 채널, 입력하면 해당 채널로 발송
+      let target = interaction.channel;
+      if (chRaw) {
+        target = await interaction.client.channels.fetch(chRaw).catch(() => null);
+        if (!target || typeof target.send !== 'function') {
+          return interaction.editReply(`❌ 채널 ID \`${chRaw}\` 를 찾을 수 없거나 메시지를 보낼 수 없는 채널입니다.`);
+        }
+      }
+
+      const annEmbed = new EmbedBuilder()
+        .setColor(0xf59e0b)
+        .setTitle(`📢 ${title}`)
+        .setDescription(content)
+        .setFooter({ text: `공지 by ${interaction.user.username}` })
+        .setTimestamp();
+
+      try {
+        await target.send({ embeds: [annEmbed], allowedMentions: { parse: [] } });
+      } catch (e) {
+        return interaction.editReply(`❌ 발송 실패: ${e.message}`);
+      }
+      return interaction.editReply(`✅ 공지 발송 완료 → <#${target.id}>`);
     }
   }
 });
