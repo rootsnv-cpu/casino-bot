@@ -24,6 +24,11 @@ function buildStickyEmbed() {
         inline: false,
       },
       {
+        name: '🏦 대출은?',
+        value: '<#1523149889515552769> — 버튼 한 번으로 즉시 셀프 대출! (신용등급별 한도·이자)',
+        inline: false,
+      },
+      {
         name: '🏦 관리자 대출 문의',
         value: '유저 대출이 후달린다면 관리자에게 문의!\n운영기금으로 직접 대출해드립니다.',
         inline: false,
