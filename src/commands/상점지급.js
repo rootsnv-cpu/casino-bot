@@ -2,8 +2,18 @@
 
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const { db, queries } = require('../database');
+const lottery = require('../lottery');
 
 const OWNER_ID = '1476855845454217399';
+
+// 당첨 공지: lotto_announce_channel 설정돼 있고 지급 채널과 다를 때만 (지급 결과는 이미 공개 임베드라 같은 채널 중복 방지)
+async function announceWin(interaction, targetId, embed) {
+  const chRow = queries.getSetting.get('lotto_announce_channel');
+  if (!chRow || !chRow.value) return;
+  const ch = await interaction.client.channels.fetch(chRow.value).catch(() => null);
+  if (!ch || ch.id === interaction.channelId) return;
+  ch.send({ embeds: [embed], allowedMentions: { users: [targetId] } }).catch(() => {});
+}
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -61,6 +71,93 @@ module.exports = {
 
     const user = queries.getUser.get(target.id);
     if (!user) return interaction.editReply(`❌ **${target.username}** 은(는) 미가입 유저입니다.`);
+
+    // ── 복권: 인벤 지급 대신 즉시 자동 추첨 (포인트 차감 없음, 하루한정 수량은 소모) ──
+    if (item.item_type === 'lottery') {
+      const res = lottery.draw(user, item, qty, { free: true });
+      if (!res.ok) {
+        return interaction.editReply(res.error === 'daily_limit'
+          ? `❌ 오늘 판매 한정 수량 초과! 남은 수량: **${res.remain}장** (관리자패널 🔄 복권 리필로 충전 가능)`
+          : '❌ 처리 중 오류가 발생했어요.');
+      }
+      const won = res.timeoutWins + res.defenseWins;
+      const wonLines = [];
+      if (res.timeoutWins > 0) wonLines.push(`⏱️ **${res.tItemName}** ${res.timeoutWins}개`);
+      if (res.defenseWins > 0) wonLines.push(`🛡️ **${res.dItemName}** ${res.defenseWins}개`);
+
+      const embed = new EmbedBuilder()
+        .setColor(won > 0 ? 0x57f287 : 0x6b7280)
+        .setTitle(won > 0 ? '🎟️ 복권 지급 · 당첨!' : '🎟️ 복권 지급 · 자동 추첨 완료')
+        .setDescription(
+          `<@${target.id}> 님에게 **${item.name}** ${qty}장 지급 → 즉시 추첨!\n` +
+          (won > 0 ? `\n${wonLines.join('\n')}\n` : '\n아쉽게도 전부 꽝이에요... 😢\n') +
+          `\n🎫 꽝 ${res.blanks}장`
+        )
+        .setFooter({ text: `지급자: ${interaction.user.tag} · 🔒 봇 소유자 전용` })
+        .setTimestamp();
+      await interaction.editReply({ embeds: [embed] });
+
+      if (won > 0) {
+        const announceEmbed = new EmbedBuilder()
+          .setColor(0xa855f7)
+          .setTitle('🎟️ 복권 당첨자 등장!')
+          .setDescription(`<@${target.id}> 님이 **${item.name}** ${qty}장에서 당첨됐어요! 🎉\n\n${wonLines.join('\n')}`)
+          .setTimestamp();
+        await announceWin(interaction, target.id, announceEmbed);
+      }
+      return;
+    }
+
+    // ── 역할복권: 지급 즉시 자동 추첨 + 당첨 시 역할 부여 ──
+    if (item.item_type === 'role_lottery') {
+      if (!interaction.guild) return interaction.editReply('❌ 역할복권은 서버 안에서만 지급 가능합니다.');
+      const res = lottery.drawRole(user, item, qty, interaction.guildId, { free: true });
+      if (!res.ok) {
+        const msg = res.error === 'daily_limit'
+          ? `❌ 오늘 판매 한정 수량 초과! 남은 수량: **${res.remain}장** (관리자패널 🔄 복권 리필로 충전 가능)`
+          : res.error === 'role_full'
+            ? `❌ 역할 정원 마감! 현재 보유자 **${res.holders}/${res.max}명** — 만료자가 나오거나 \`/상점수정 역할복권수정\`으로 최대인원을 늘려야 지급 가능해요.`
+            : res.error === 'already_holder'
+              ? `❌ 대상이 이미 이 역할을 보유 중이에요! (독점 방지) 만료 <t:${res.expiresAt}:R> 이후에 지급 가능해요.`
+              : res.error === 'no_role'
+                ? '❌ 이 복권에 역할이 설정되지 않았어요. `/상점수정 역할복권수정`으로 설정하세요.'
+                : '❌ 처리 중 오류가 발생했어요.';
+        return interaction.editReply(msg);
+      }
+
+      if (res.won) {
+        try {
+          const member = await interaction.guild.members.fetch(target.id);
+          await member.roles.add(res.roleId, '역할복권 지급 자동사용 당첨');
+        } catch (e) {
+          console.error('[RoleLottery] 역할 부여 실패(상점지급):', e.message);
+        }
+      }
+
+      const embed = new EmbedBuilder()
+        .setColor(res.won ? 0x57f287 : 0x6b7280)
+        .setTitle(res.won ? '🎭 역할복권 지급 · 당첨!' : '🎭 역할복권 지급 · 자동 추첨 완료')
+        .setDescription(
+          `<@${target.id}> 님에게 **${item.name}** ${qty}장 지급 → 즉시 추첨!\n` +
+          (res.won
+            ? `\n🎭 <@&${res.roleId}> 역할 획득! (만료 <t:${res.expiresAt}:R>)\n`
+            : '\n아쉽게도 전부 꽝이에요... 😢\n') +
+          `\n🎫 꽝 ${res.blanks}장`
+        )
+        .setFooter({ text: `지급자: ${interaction.user.tag} · 🔒 봇 소유자 전용` })
+        .setTimestamp();
+      await interaction.editReply({ embeds: [embed] });
+
+      if (res.won) {
+        const announceEmbed = new EmbedBuilder()
+          .setColor(0xa855f7)
+          .setTitle('🎭 역할 당첨자 등장!')
+          .setDescription(`<@${target.id}> 님이 **${item.name}**에서 <@&${res.roleId}> 역할을 획득했어요! 🎉\n만료 <t:${res.expiresAt}:R>`)
+          .setTimestamp();
+        await announceWin(interaction, target.id, announceEmbed);
+      }
+      return;
+    }
 
     const existing = queries.getInventoryItem.get(target.id, item.id);
     if (existing) {

@@ -2,8 +2,10 @@
 
 const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { queries } = require('../database');
+const { BANK_BOT_ID } = require('../bank');
 
 const OWNER_ID = '1476855845454217399';
+const FRONT_FEE_RATE = 0.10;
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -39,8 +41,10 @@ module.exports = {
     const borrower = queries.getUser.get(targetUser.id);
     if (!borrower) return interaction.editReply(`❌ **${targetUser.username}**님은 계정이 없습니다.`);
 
-    // lender_id = null → 시스템(관리자) 명의 대출, 잔액 차감 없음
-    const info   = queries.createLoan.run(targetUser.id, null, amount, amount, rate, 1, dueDate, 'pending', note);
+    const frontFee = Math.floor(amount * FRONT_FEE_RATE);
+    const payout   = amount - frontFee;
+
+    const info   = queries.createLoan.run(targetUser.id, BANK_BOT_ID, amount, amount, rate, 1, dueDate, 'pending', note, frontFee);
     const loanId = info.lastInsertRowid;
 
     let repayField;
@@ -61,12 +65,12 @@ module.exports = {
         `수락하면 즉시 지급됩니다.`
       )
       .addFields(
-        { name: '대출 ID',  value: `#${loanId}`,                                    inline: true },
-        { name: '금액',     value: `${amount.toLocaleString()}P`,                   inline: true },
-        { name: '이자율',   value: `${(rate * 100).toFixed(1)}%${days ? ' (기간 총 이자율)' : '/일'}`, inline: true },
-        { name: '기간',     value: days ? `${days}일` : '무기한',                   inline: true },
-        { name: '대출자',   value: `👮 관리자 (시스템)`,                             inline: true },
-        { name: '상태',     value: '⏳ 수락 대기',                                   inline: true },
+        { name: '대출 ID',   value: `#${loanId}`,                                                      inline: true },
+        { name: '대출 원금', value: `${amount.toLocaleString()}P`,                                     inline: true },
+        { name: '선이자',    value: `${frontFee.toLocaleString()}P (10%)`,                             inline: true },
+        { name: '실수령액',  value: `**${payout.toLocaleString()}P**`,                                 inline: true },
+        { name: '이자율',    value: `${(rate * 100).toFixed(1)}%${days ? ' (기간 총 이자율)' : '/일'}`, inline: true },
+        { name: '기간',      value: days ? `${days}일` : '무기한',                                     inline: true },
         repayField,
         ...(note ? [{ name: '메모', value: note, inline: false }] : []),
       )

@@ -1,6 +1,7 @@
 'use strict';
 
 const { db, queries } = require('./database');
+const { BANK_BOT_ID, ensureBankAccount } = require('./bank');
 
 /**
  * 대출 이자 계산
@@ -31,19 +32,37 @@ function loanStatusText(loan) {
 
 /**
  * 대출 승인 처리 (status pending → active, 차용인에게 포인트 지급)
+ * front_fee > 0이면 선이자: 운영기금에서 (principal - front_fee)만 차감하고, front_fee는 운영기금에 잔류
  */
 function approveLoan(loanId) {
   const loan = queries.getLoan.get(loanId);
   if (!loan || loan.status !== 'pending') return { ok: false, msg: '승인할 수 없는 대출입니다.' };
 
+  const frontFee = loan.front_fee || 0;
+  const payout   = loan.principal - frontFee;
+
+  // 은행봇 대출이면 잔액 확인 (payout만큼 빠짐)
+  if (loan.lender_id === BANK_BOT_ID) {
+    ensureBankAccount(db, queries);
+    const bank = queries.getUser.get(BANK_BOT_ID);
+    if (!bank || bank.balance < payout) {
+      return { ok: false, msg: `운영기금 잔액 부족. 현재: ${bank ? bank.balance.toLocaleString() : 0}P` };
+    }
+  }
+
   db.transaction(() => {
     queries.updateLoanStatus.run('active', loanId);
-    db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(loan.principal, loan.borrower_id);
+    if (loan.lender_id === BANK_BOT_ID) {
+      db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(payout, BANK_BOT_ID);
+      const bank = queries.getUser.get(BANK_BOT_ID);
+      if (bank) queries.logTransaction.run(bank.id, 'bank_loan_out', -payout, bank.balance, `대출 지급 (ID:${loanId} → ${loan.borrower_id})` + (frontFee > 0 ? ` 선이자 ${frontFee.toLocaleString()}P 선적립` : ''), `loan_${loanId}`);
+    }
+    db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(payout, loan.borrower_id);
     const u = queries.getUser.get(loan.borrower_id);
-    if (u) queries.logTransaction.run(u.id, 'loan_receive', loan.principal, u.balance, `대출 지급 (ID:${loanId})`, `loan_${loanId}`);
+    if (u) queries.logTransaction.run(u.id, 'loan_receive', payout, u.balance, `대출 지급 (ID:${loanId})` + (frontFee > 0 ? ` (선이자 ${frontFee.toLocaleString()}P 차감)` : ''), `loan_${loanId}`);
   })();
 
-  return { ok: true };
+  return { ok: true, payout, frontFee };
 }
 
 /**

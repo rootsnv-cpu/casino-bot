@@ -97,7 +97,11 @@ function runDailyPayback() {
   });
   pay(rows);
 
-  return { count: recipients.length, total, recipients, rate, cap };
+  // 셀프 대출 자동 상환 (페이백 수령액의 설정 비율)
+  const loanRepays = require('./bank-loan').autoRepayMany(
+    recipients.map(r => ({ id: r.did, amount: r.payback })), '페이백');
+
+  return { count: recipients.length, total, recipients, rate, cap, loanRepays };
 }
 
 // ── 결과 임베드 공지 ──
@@ -124,6 +128,8 @@ async function announce(client, summary, guildId) {
       )
       .setFooter({ text: '매일 자동 지급 · 손실 없으면 대상 제외' })
       .setTimestamp();
+    const repayField = require('./bank-loan').autoRepaySummaryField(summary.loanRepays);
+    if (repayField) embed.addFields(repayField);
     brand.applyBrand(embed);
 
     await ch.send({ embeds: [embed] }).catch((e) => console.error('[Payback] 전송 실패:', e.message));

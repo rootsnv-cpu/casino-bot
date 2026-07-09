@@ -31,11 +31,13 @@ function _giveItem(discordId, itemId, qty) {
 }
 
 // 복권 N장 구매 + 장별 판정 + 당첨분 지급 (원자적)
+// opts.free = true → 관리자 지급용: 포인트 차감/잔액검사 없이 판정 (하루한정은 동일하게 체크·소모)
 // 반환: { ok, error?, remain?, total?, timeoutWins, defenseWins, blanks, spent, balance, tItemName, dItemName }
-function draw(user, item, qty) {
-  const total = item.price * qty;
+function draw(user, item, qty, opts = {}) {
+  const free  = !!opts.free;
+  const total = free ? 0 : item.price * qty;
 
-  // 하루 한정(서버 전체) 체크
+  // 하루 한정(서버 전체) 체크 — 지급(free)도 판매수량 소모
   const limit = item.lotto_daily_limit || 0;
   if (limit > 0) {
     const sold = getSoldToday(item.id);
@@ -43,7 +45,7 @@ function draw(user, item, qty) {
       return { ok: false, error: 'daily_limit', remain: Math.max(0, limit - sold) };
     }
   }
-  if (user.balance < total) {
+  if (!free && user.balance < total) {
     return { ok: false, error: 'insufficient', total };
   }
 
@@ -65,9 +67,13 @@ function draw(user, item, qty) {
   }
 
   const give = db.transaction(() => {
-    db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(total, user.discord_id);
-    const updated = queries.getUser.get(user.discord_id);
-    queries.logTransaction.run(user.id, 'lottery_buy', -total, updated.balance, `복권 구매: ${item.name} x${qty}`, String(item.id));
+    if (free) {
+      queries.logTransaction.run(user.id, 'lottery_grant', 0, user.balance, `복권 지급 자동사용: ${item.name} x${qty}`, String(item.id));
+    } else {
+      db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(total, user.discord_id);
+      const updated = queries.getUser.get(user.discord_id);
+      queries.logTransaction.run(user.id, 'lottery_buy', -total, updated.balance, `복권 구매: ${item.name} x${qty}`, String(item.id));
+    }
     queries.addLotterySold.run(item.id, getTodayKey(), qty);
     if (timeoutWins > 0) _giveItem(user.discord_id, tItem, timeoutWins);
     if (defenseWins > 0) _giveItem(user.discord_id, dItem, defenseWins);
@@ -84,16 +90,31 @@ function draw(user, item, qty) {
 
 // 역할 뽑기 복권: 차감 + 장별 판정 + 당첨 시 role_grant 누적(최대 max_stack 배수까지 캡)
 // 실제 디스코드 역할 부여는 호출측(상점.js)에서 member.roles.add 로 처리
+// opts.free = true → 관리자 지급용: 포인트 차감/잔액검사 없이 판정 (하루한정은 동일하게 체크·소모)
 // 반환: { ok, error?, won, wins, blanks, spent, balance, roleId, expiresAt, days, remain? }
-function drawRole(user, item, qty, guildId) {
-  const total = item.price * qty;
+function drawRole(user, item, qty, guildId, opts = {}) {
+  const free  = !!opts.free;
+  const total = free ? 0 : item.price * qty;
   const limit = item.lotto_daily_limit || 0;
   if (limit > 0) {
     const sold = getSoldToday(item.id);
     if (sold + qty > limit) return { ok: false, error: 'daily_limit', remain: Math.max(0, limit - sold) };
   }
-  if (user.balance < total) return { ok: false, error: 'insufficient', total };
+  if (!free && user.balance < total) return { ok: false, error: 'insufficient', total };
   if (!item.role_id) return { ok: false, error: 'no_role' };
+
+  // ── 보유 중 재구매 차단 (독점 방지): 만료 후에만 다시 구매/지급 가능 ──
+  const nowSec = Math.floor(Date.now() / 1000);
+  const mine = queries.getRoleGrant.get(user.discord_id, item.role_id);
+  if (mine && mine.expires_at > nowSec) {
+    return { ok: false, error: 'already_holder', expiresAt: mine.expires_at };
+  }
+  // ── 역할 보유 정원 체크 (0=무제한) ──
+  const maxHolders = parseInt(item.role_max_holders) || 0;
+  if (maxHolders > 0) {
+    const holders = queries.countActiveRoleHolders.get(item.role_id, nowSec).cnt;
+    if (holders >= maxHolders) return { ok: false, error: 'role_full', holders, max: maxHolders };
+  }
 
   const chance   = parseFloat(item.role_win_chance) || 0;
   const days     = parseInt(item.role_days) || 7;
@@ -106,9 +127,13 @@ function drawRole(user, item, qty, guildId) {
   const now = Math.floor(Date.now() / 1000);
   let expiresAt = null;
   const give = db.transaction(() => {
-    db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(total, user.discord_id);
-    const updated = queries.getUser.get(user.discord_id);
-    queries.logTransaction.run(user.id, 'role_lottery_buy', -total, updated.balance, `역할복권 구매: ${item.name} x${qty}`, String(item.id));
+    if (free) {
+      queries.logTransaction.run(user.id, 'role_lottery_grant', 0, user.balance, `역할복권 지급 자동사용: ${item.name} x${qty}`, String(item.id));
+    } else {
+      db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(total, user.discord_id);
+      const updated = queries.getUser.get(user.discord_id);
+      queries.logTransaction.run(user.id, 'role_lottery_buy', -total, updated.balance, `역할복권 구매: ${item.name} x${qty}`, String(item.id));
+    }
     queries.addLotterySold.run(item.id, getTodayKey(), qty);
     if (wins > 0) {
       const existing = queries.getRoleGrant.get(user.discord_id, item.role_id);
@@ -134,4 +159,9 @@ function refill(itemId, qty) {
   return { before: cur, after: next };
 }
 
-module.exports = { draw, drawRole, getSoldToday, remainingToday, getTodayKey, refill };
+// 현재 역할 보유자 수 (만료 안 된 grant 기준)
+function countRoleHolders(roleId) {
+  return queries.countActiveRoleHolders.get(roleId, Math.floor(Date.now() / 1000)).cnt;
+}
+
+module.exports = { draw, drawRole, getSoldToday, remainingToday, getTodayKey, refill, countRoleHolders };

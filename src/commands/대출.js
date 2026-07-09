@@ -13,7 +13,7 @@ module.exports = {
       .setName('신청')
       .setDescription('대출 신청 (관리자 또는 상대방 승인 필요)')
       .addIntegerOption(o => o.setName('금액').setDescription('대출 금액 (P)').setRequired(true).setMinValue(100))
-      .addUserOption(o => o.setName('대출자').setDescription('돈을 빌려줄 유저 (없으면 관리자에게 신청)').setRequired(false))
+      .addUserOption(o => o.setName('대출자').setDescription('돈을 빌려줄 유저 (필수)').setRequired(false))
       .addIntegerOption(o => o.setName('기간').setDescription('상환 기간 (일, 미입력 시 무기한)').setRequired(false).setMinValue(1))
       .addNumberOption(o => o.setName('이자율').setDescription('이자율 % (기간 대출: 총 이자율 / 무기한: 일 이자율, 기본 5%)').setRequired(false).setMinValue(0).setMaxValue(1000))
       .addStringOption(o => o.setName('메모').setDescription('대출 사유 메모').setRequired(false))
@@ -42,6 +42,7 @@ module.exports = {
     const sub       = interaction.options.getSubcommand();
     try { await interaction.deferReply(); } catch { return; }
     const discordId = interaction.user.id;
+    if (require('../freeze').isFrozen(discordId)) return interaction.editReply({ content: '🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.', flags: 64 });
 
     // ─── 신청 ───
     if (sub === '신청') {
@@ -57,6 +58,7 @@ module.exports = {
       const dueDate    = days ? Math.floor(Date.now() / 1000) + days * 86400 : null;
       const lenderId   = lenderUser ? lenderUser.id : null;
 
+      if (!lenderId) return interaction.editReply('❌ 관리자 대출 신청은 운영하지 않습니다. `대출자` 항목에 유저를 지정해서 P2P 대출을 이용하세요.');
       if (lenderId === discordId) return interaction.editReply('❌ 자기 자신에게 대출 신청할 수 없습니다.');
       if (lenderId) {
         const lender = queries.getUser.get(lenderId);
@@ -64,7 +66,7 @@ module.exports = {
         if (lender.balance < amount) return interaction.editReply(`❌ ${lenderUser.username}님의 잔액이 부족합니다.`);
       }
 
-      const info = queries.createLoan.run(discordId, lenderId, amount, amount, rate, 1, dueDate, 'pending', note);
+      const info = queries.createLoan.run(discordId, lenderId, amount, amount, rate, 1, dueDate, 'pending', note, 0);
       const loanId = info.lastInsertRowid;
 
       let repayField;
@@ -128,7 +130,7 @@ module.exports = {
       db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(amount, discordId, amount);
       queries.logTransaction.run(lender.id, 'loan_offer_escrow', -amount, lender.balance - amount, `대출 제의 예치 → ${targetUser.username}`, null);
 
-      const info   = queries.createLoan.run(targetUser.id, discordId, amount, amount, rate, 1, dueDate, 'pending', note);
+      const info   = queries.createLoan.run(targetUser.id, discordId, amount, amount, rate, 1, dueDate, 'pending', note, 0);
       const loanId = info.lastInsertRowid;
 
       let repayField;

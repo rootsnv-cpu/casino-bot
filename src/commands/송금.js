@@ -2,6 +2,7 @@
 
 const { SlashCommandBuilder } = require('discord.js');
 const { db, queries } = require('../database');
+const { BANK_BOT_ID, ensureBankAccount } = require('../bank');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -16,6 +17,7 @@ module.exports = {
     const target   = interaction.options.getUser('유저');
     const amount   = interaction.options.getInteger('금액');
     const senderId = interaction.user.id;
+    if (require('../freeze').isFrozen(senderId)) return interaction.editReply({ content: '🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.', flags: 64 });
 
     if (target.id === senderId) return interaction.editReply('❌ 본인에게 송금할 수 없습니다.');
     if (target.bot)             return interaction.editReply('❌ 봇에게 송금할 수 없습니다.');
@@ -43,12 +45,20 @@ module.exports = {
         db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?')
           .run(received, target.id);
 
+        // 수수료 → 은행봇 적립 (세금 처리)
+        ensureBankAccount(db, queries);
+        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(fee, BANK_BOT_ID);
+
         const senderAfter   = queries.getUser.get(senderId);
         const receiverAfter = queries.getUser.get(target.id);
+        const bankAfter     = queries.getUser.get(BANK_BOT_ID);
 
-        queries.logTransaction.run(sender.id,   'transfer_out', -amount,   senderAfter.balance,   `송금 → ${target.username} (수수료 ${fee.toLocaleString()}P)`, null);
-        queries.logTransaction.run(receiver.id,  'transfer_in',  received,  receiverAfter.balance,  `송금 ← ${interaction.user.username}`, null);
+        queries.logTransaction.run(sender.id,  'transfer_out', -amount,  senderAfter.balance,  `송금 → ${target.username} (수수료 ${fee.toLocaleString()}P)`, null);
+        queries.logTransaction.run(receiver.id, 'transfer_in',  received, receiverAfter.balance, `송금 ← ${interaction.user.username}`, null);
+        if (bankAfter) queries.logTransaction.run(bankAfter.id, 'bank_transfer_tax', fee, bankAfter.balance, `송금세 수취 (${senderId}→${target.id})`, null);
       })();
+
+      try { require('../bank-panel').refresh(); } catch (_) {}
 
       const senderAfter = queries.getUser.get(senderId);
       return interaction.editReply(

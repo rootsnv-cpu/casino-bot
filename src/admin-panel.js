@@ -107,6 +107,9 @@ class AdminPanel {
         { name: '🎉 이벤트',    value: '추첨 수집 / 추첨 실행 / 포인트 재분배',     inline: true },
         { name: '⚙️ 보상 설정', value: '출석 / 범프 / 페이백 / 잭팟 / 콤프',         inline: true },
         { name: '📊 현황',      value: '신규 기능 설정값 한눈에 보기',             inline: true },
+        { name: '🏇 경마',      value: '경마 시작 / 경마 설정',                     inline: true },
+        { name: '🏆 출석·범프 보너스', value: '등수보상 / 연속출석 / 연속범프(범프 설정에 통합)', inline: true },
+        { name: '🏦 셀프대출', value: '대출 설정 / 신용도 조정', inline: true },
       )
       .setFooter({ text: '관리자 전용 — 이벤트 실행은 봇 소유자만 가능' })
       .setTimestamp();
@@ -135,6 +138,19 @@ class AdminPanel {
         new ButtonBuilder().setCustomId('ap_lotto_status').setLabel('🎟️ 복권 현황').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('ap_lotto_refill').setLabel('🔄 복권 리필').setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId('ap_prog').setLabel('🎰 프로그레시브').setStyle(ButtonStyle.Primary),
+      ),
+      // ── 4행: 경마 ──
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('ap_horse_start').setLabel('🏇 경마 시작').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('ap_horse_stop').setLabel('🛑 경마 정지').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId('ap_horse_cfg').setLabel('🏇 경마 설정').setStyle(ButtonStyle.Secondary),
+      ),
+      // ── 5행: 출석 보너스 / 셀프대출 ──
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('ap_attend_rank_cfg').setLabel('🏆 출석 등수보상').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('ap_attend_streak_cfg').setLabel('🔥 연속출석 보너스').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('ap_bankloan_cfg').setLabel('🏦 셀프대출 설정').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('ap_credit_adjust').setLabel('📊 신용도 조정').setStyle(ButtonStyle.Primary),
       ),
     ];
   }

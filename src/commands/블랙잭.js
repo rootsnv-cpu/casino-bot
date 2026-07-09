@@ -26,6 +26,7 @@ module.exports = {
     try { await interaction.deferReply(); } catch { return; }
 
     const discordId = interaction.user.id;
+    if (require('../freeze').isFrozen(discordId)) return interaction.editReply({ content: '🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.', flags: 64 });
     const bet       = interaction.options.getInteger('\uAE08\uC561');
 
     const user = queries.getUser.get(discordId);

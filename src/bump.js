@@ -17,6 +17,17 @@ function getReward() {
   const r = queries.getSetting.get('bump_reward');
   return r ? (parseInt(r.value) || DEFAULT_REWARD) : DEFAULT_REWARD;
 }
+// 연속 범프 보너스: 누적 N회마다 지급 (0 = 끄기)
+function getStreakEvery() {
+  const r = queries.getSetting.get('bump_streak_every');
+  const n = r ? parseInt(r.value) : 5;
+  return Number.isFinite(n) && n >= 0 ? n : 5;
+}
+function getStreakBonus() {
+  const r = queries.getSetting.get('bump_streak_bonus');
+  const n = r ? parseInt(r.value) : 10000;
+  return Number.isFinite(n) && n >= 0 ? n : 10000;
+}
 
 // ─── Disboard 성공 bump 여부 판정 ───
 function isBumpSuccess(message) {
@@ -39,10 +50,23 @@ function giveBumpReward(discordId, username, messageId, reward) {
       user = queries.getUser.get(discordId);
     }
     db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(reward, discordId);
-    const updated = queries.getUser.get(discordId);
+    let updated = queries.getUser.get(discordId);
     queries.logTransaction.run(updated.id, 'bump_reward', reward, updated.balance, '범프 보상', messageId);
     queries.addBump.run(discordId, messageId, 'disboard', reward);
-    return updated.balance;
+
+    // ── 연속 범프 보너스 (누적 N회마다) ──
+    const count = db.prepare('SELECT COUNT(*) AS cnt FROM bump_log WHERE discord_id = ?').get(discordId).cnt;
+    const every = getStreakEvery();
+    let bonus = 0;
+    if (every > 0 && count > 0 && count % every === 0) {
+      bonus = getStreakBonus();
+      if (bonus > 0) {
+        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(bonus, discordId);
+        updated = queries.getUser.get(discordId);
+        queries.logTransaction.run(updated.id, 'bump_streak_bonus', bonus, updated.balance, `범프 누적 ${count}회 보너스`, messageId);
+      }
+    }
+    return { balance: updated.balance, count, bonus };
   })();
 }
 
@@ -63,16 +87,26 @@ async function handleBumpMessage(client, message) {
       return;
     }
 
-    const reward  = getReward();
-    const balance = giveBumpReward(bumper.id, bumper.username, message.id, reward);
+    const reward = getReward();
+    const { balance, count, bonus } = giveBumpReward(bumper.id, bumper.username, message.id, reward);
 
+    // 셀프 대출 자동 상환 (보상+보너스의 설정 비율)
+    const bankLoanMod = require('./bank-loan');
+    const loanRepay = bankLoanMod.autoRepay(bumper.id, reward + bonus, '범프 보상');
+    const finalBalance = loanRepay ? queries.getUser.get(bumper.id).balance : balance;
+
+    const bonusLine = bonus > 0
+      ? `\n🔥 누적 범프 **${count}회** 달성! 보너스 **+${bonus.toLocaleString()}P** 추가 지급!\n`
+      : '';
     const embed = new EmbedBuilder()
       .setColor(0x8b5cf6)
       .setTitle('🚀 범프 감사합니다!')
       .setDescription(
         `<@${bumper.id}>님 덕분에 서버가 끌어올려졌어요!\n` +
-        `범프 보상 **${reward.toLocaleString()}P**가 지급되었습니다! 🎉\n\n` +
-        `💰 현재 잔액: **${balance.toLocaleString()} P**`
+        `범프 보상 **${reward.toLocaleString()}P**가 지급되었습니다! 🎉\n` +
+        bonusLine +
+        bankLoanMod.autoRepayLine(loanRepay) +
+        `\n💰 현재 잔액: **${finalBalance.toLocaleString()} P**`
       )
       .setTimestamp();
 
@@ -82,7 +116,7 @@ async function handleBumpMessage(client, message) {
       allowedMentions: { users: [bumper.id] },
     }).catch(() => {});
 
-    console.log(`[Bump] 범프 보상 지급: ${bumper.username} (${bumper.id}) +${reward}P`);
+    console.log(`[Bump] 범프 보상 지급: ${bumper.username} (${bumper.id}) +${reward}P (누적 ${count}회${bonus > 0 ? `, 보너스 +${bonus}P` : ''})`);
   } catch (e) {
     console.error('[Bump] 처리 실패:', e.message);
   }

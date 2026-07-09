@@ -2,6 +2,7 @@
 
 const EventEmitter = require('events');
 const { db, queries, runWithGuild, listGuildDbIds } = require('./database');
+const { chargeGameTax, bankDeposit } = require('./bank');
 // ─── 배당률 (pragmatic parser 대체) ───
 function getPayoutRate(betType, winner) {
   if (betType === winner) {
@@ -250,6 +251,11 @@ class RngPoller extends EventEmitter {
         if (payout > 0) {
           db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?')
             .run(payout, bet.discord_id);
+          const netWin = payout - bet.amount;
+          if (netWin > 0) chargeGameTax(db, queries, bet.discord_id, netWin);
+        } else if (betResult === 'lose') {
+          // 패배 베팅분의 50%는 운영기금 적립, 50%는 소멸 (블랙잭과 동일)
+          bankDeposit(db, queries, Math.floor(bet.amount * 0.5), '바카라 패배 50%');
         }
 
         const user = queries.getUser.get(bet.discord_id);

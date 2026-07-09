@@ -50,12 +50,15 @@ function ensureSchema() {
 const now = () => Math.floor(Date.now() / 1000);
 
 // ─── 인증 (타이밍 안전 비교) ───
-function authOk(req) {
+// 헤더(Authorization: Bearer / x-bridge-secret) 또는 쿼리(?secret=) 둘 다 허용.
+// 쿼리 허용 이유: 1.12.2 Skript의 download(=GET)는 헤더를 못 붙임.
+function authOk(req, url) {
   if (!SECRET) return false; // 시크릿 미설정이면 전부 거부(안전)
   let token = '';
   const h = req.headers['authorization'];
   if (h && h.startsWith('Bearer ')) token = h.slice(7).trim();
   else if (req.headers['x-bridge-secret']) token = String(req.headers['x-bridge-secret']).trim();
+  else if (url && url.searchParams.get('secret')) token = String(url.searchParams.get('secret')).trim();
   if (!token) return false;
   const a = Buffer.from(token);
   const b = Buffer.from(SECRET);
@@ -67,6 +70,16 @@ function send(res, code, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(body);
+}
+
+// fmt=plain 이면 파이프 구분 텍스트, 아니면 JSON (Skript 파싱 간소화용)
+function reply(res, url, jsonObj, plainStr) {
+  if (url.searchParams.get('fmt') === 'plain') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(plainStr);
+  } else {
+    send(res, 200, jsonObj);
+  }
 }
 
 function readBody(req) {
@@ -159,30 +172,75 @@ async function handle(req, res) {
   // health (인증 불필요)
   if (p === '/api/ping') return send(res, 200, { ok: true, service: 'minefarm-bridge', ts: now() });
 
-  if (!authOk(req)) return send(res, 401, { ok: false, error: 'unauthorized' });
+  // ─── 경로 기반 엔드포인트 (Skript 전용: 쿼리 '&'가 색상코드로 변환되는 문제 회피) ───
+  // 형식: /mf/<secret>/<action>/<...>  — 항상 plain 텍스트(파이프 구분) 응답
+  if (p.startsWith('/mf/')) {
+    const seg = p.split('/').filter(Boolean).map(s => { try { return decodeURIComponent(s); } catch { return s; } });
+    const sendPlain = (t) => { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(t); };
+    if (!SECRET || seg[1] !== SECRET) return sendPlain('unauthorized|0');
+    const action = seg[2];
+    try {
+      if (action === 'balance') {
+        const info = getBalanceInfo(seg[3]);
+        return sendPlain((info.linked ? 'linked' : 'unlinked') + '|' + (info.balance || 0));
+      }
+      if (action === 'debit' || action === 'credit') {
+        const uuid = seg[3];
+        const amount = parseInt(seg[4], 10);
+        if (!uuid || !Number.isFinite(amount) || amount <= 0) return sendPlain('bad_params|0');
+        if (amount > 1_000_000_000) return sendPlain('amount_too_large|0');
+        const out = action === 'debit' ? debit(uuid, amount, 'minefarm shop') : credit(uuid, amount, 'minefarm reward');
+        return sendPlain((out.ok ? 'ok' : out.error) + '|' + (out.balance || 0));
+      }
+      if (action === 'link') {
+        const ls = startLink(seg[3], seg[4] || null);
+        return sendPlain(String(ls.code || 'error'));
+      }
+      return sendPlain('unknown_action|0');
+    } catch (e) {
+      console.error('[Bridge] /mf 오류:', e.message);
+      return sendPlain('error|0');
+    }
+  }
+
+  if (!authOk(req, url)) return send(res, 401, { ok: false, error: 'unauthorized' });
 
   try {
-    if (req.method === 'GET' && p === '/api/balance') {
+    // 잔액조회 (GET)
+    if (p === '/api/balance') {
       const uuid = url.searchParams.get('mc_uuid');
       if (!uuid) return send(res, 400, { ok: false, error: 'missing_uuid' });
-      return send(res, 200, getBalanceInfo(uuid));
+      const info = getBalanceInfo(uuid);
+      return reply(res, url, info, (info.linked ? 'linked' : 'unlinked') + '|' + (info.balance || 0));
     }
 
-    if (req.method === 'POST' && (p === '/api/debit' || p === '/api/credit')) {
-      const body = await readBody(req);
-      if (!body) return send(res, 400, { ok: false, error: 'bad_json' });
-      const uuid = body.mc_uuid;
-      const amount = parseInt(body.amount, 10);
+    // 차감/적립 — GET(쿼리) 또는 POST(바디) 둘 다 허용 (Skript는 GET만 가능)
+    if (p === '/api/debit' || p === '/api/credit') {
+      let uuid, amountRaw, reason;
+      if (req.method === 'GET') {
+        uuid = url.searchParams.get('mc_uuid');
+        amountRaw = url.searchParams.get('amount');
+        reason = url.searchParams.get('reason');
+      } else {
+        const body = await readBody(req);
+        if (!body) return send(res, 400, { ok: false, error: 'bad_json' });
+        uuid = body.mc_uuid; amountRaw = body.amount; reason = body.reason;
+      }
+      const amount = parseInt(amountRaw, 10);
       if (!uuid || !Number.isFinite(amount) || amount <= 0) return send(res, 400, { ok: false, error: 'bad_params' });
       if (amount > 1_000_000_000) return send(res, 400, { ok: false, error: 'amount_too_large' });
-      const out = p === '/api/debit' ? debit(uuid, amount, body.reason) : credit(uuid, amount, body.reason);
-      return send(res, out.ok ? 200 : 200, out);
+      const out = p === '/api/debit' ? debit(uuid, amount, reason) : credit(uuid, amount, reason);
+      return reply(res, url, out, (out.ok ? 'ok' : out.error) + '|' + (out.balance || 0));
     }
 
-    if (req.method === 'POST' && p === '/api/link/start') {
-      const body = await readBody(req);
-      if (!body || !body.mc_uuid) return send(res, 400, { ok: false, error: 'missing_uuid' });
-      return send(res, 200, startLink(body.mc_uuid, body.mc_name));
+    // 연동코드 발급 — GET 또는 POST
+    if (p === '/api/link/start') {
+      let uuid, name;
+      if (req.method === 'GET') { uuid = url.searchParams.get('mc_uuid'); name = url.searchParams.get('mc_name'); }
+      else { const body = await readBody(req); if (!body) return send(res, 400, { ok: false, error: 'bad_json' }); uuid = body.mc_uuid; name = body.mc_name; }
+      if (!uuid) return send(res, 400, { ok: false, error: 'missing_uuid' });
+      const ls = startLink(uuid, name);
+      return reply(res, url, ls, String(ls.code || 'error'));
     }
 
     if (req.method === 'GET' && p === '/api/link/status') {

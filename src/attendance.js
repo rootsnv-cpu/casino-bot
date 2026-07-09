@@ -17,10 +17,33 @@ function getReward() {
   const r = queries.getSetting.get('attendance_reward');
   return r ? (parseInt(r.value) || DEFAULT_REWARD) : DEFAULT_REWARD;
 }
-// 등수제 (현재 비활성 — 코드만 준비)
+// 등수제 ON/OFF (관리자 패널에서 제어)
 function isRankEnabled() {
   const r = queries.getSetting.get('attendance_rank_enabled');
   return r && r.value === '1';
+}
+// 등수별 보상 (1~3등, 그외는 기본 보상)
+function getRankReward(rank) {
+  const defs = { 1: 5000, 2: 3000, 3: 2000 };
+  const r = queries.getSetting.get(`attend_rank${rank}_reward`);
+  const n = r ? parseInt(r.value) : defs[rank];
+  return Number.isFinite(n) && n >= 0 ? n : defs[rank];
+}
+// 연속 출석 보너스: N일 연속마다 지급 (0 = 끄기)
+function getStreakDays() {
+  const r = queries.getSetting.get('attend_streak_days');
+  const n = r ? parseInt(r.value) : 7;
+  return Number.isFinite(n) && n >= 0 ? n : 7;
+}
+function getStreakBonus() {
+  const r = queries.getSetting.get('attend_streak_bonus');
+  const n = r ? parseInt(r.value) : 5000;
+  return Number.isFinite(n) && n >= 0 ? n : 5000;
+}
+// 연속 계산 기준일: 이 날짜 이전 출석은 연속으로 세지 않음 ('' = 제한 없음)
+function getStreakFloor() {
+  const r = queries.getSetting.get('attend_streak_floor_date');
+  return r && /^\d{4}-\d{2}-\d{2}$/.test(r.value) ? r.value : '';
 }
 
 // ─── KST 기준 오늘 날짜 키 (YYYY-MM-DD) ───
@@ -41,24 +64,45 @@ function msUntilNextKstMidnight() {
   return nextRealUtc - now;
 }
 
-// ─── 등수별 보상 (등수제 활성 시 사용, 현재 미사용) ───
+// ─── 등수별 보상 (등수제 활성 시 1~3등 차등, 그외 기본) ───
 function rewardForRank(rank) {
   if (!isRankEnabled()) return getReward();
-  if (rank === 1) return 5000;
-  if (rank === 2) return 3000;
-  if (rank === 3) return 2000;
+  if (rank >= 1 && rank <= 3) return getRankReward(rank);
   return getReward();
 }
 
+// ─── 오늘 포함 연속 출석일수 계산 (오늘 출석 기록 이후 호출) ───
+function calcStreak(discordId, todayKey) {
+  const rows = db.prepare(
+    'SELECT date_key FROM attendance WHERE discord_id = ? ORDER BY date_key DESC LIMIT 400'
+  ).all(discordId);
+  const days = new Set(rows.map(r => r.date_key));
+  const floor = getStreakFloor();
+  let streak = 0;
+  let d = new Date(`${todayKey}T00:00:00Z`);
+  for (;;) {
+    const key = d.toISOString().slice(0, 10);
+    if (floor && key < floor) break;
+    if (!days.has(key)) break;
+    streak++;
+    d = new Date(d.getTime() - 86400000);
+  }
+  return streak;
+}
+
 // ─── 출석체크 처리 ───
-// 반환: { already, reward, rank, balance }
+// 반환: { already, reward, rank, balance, streak, streakBonus }
 function doCheckIn(discordId, username) {
   const dateKey = getKstDateKey();
 
   const existing = queries.getAttendanceToday.get(discordId, dateKey);
   if (existing) {
     const user = queries.getUser.get(discordId);
-    return { already: true, reward: existing.reward, rank: existing.rank, balance: user ? user.balance : 0 };
+    return {
+      already: true, reward: existing.reward, rank: existing.rank,
+      balance: user ? user.balance : 0,
+      streak: calcStreak(discordId, dateKey), streakBonus: 0,
+    };
   }
 
   const result = db.transaction(() => {
@@ -72,10 +116,36 @@ function doCheckIn(discordId, username) {
 
     queries.addAttendance.run(discordId, dateKey, rank, reward);
     db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(reward, discordId);
-    const updated = queries.getUser.get(discordId);
+    let updated = queries.getUser.get(discordId);
     queries.logTransaction.run(updated.id, 'attendance', reward, updated.balance, '출석체크 보상', dateKey);
-    return { already: false, reward, rank, balance: updated.balance };
+
+    // ── 연속 출석 보너스 (N일 연속마다) ──
+    const streak = calcStreak(discordId, dateKey);
+    const streakDays = getStreakDays();
+    let streakBonus = 0;
+    if (streakDays > 0 && streak > 0 && streak % streakDays === 0) {
+      streakBonus = getStreakBonus();
+      if (streakBonus > 0) {
+        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(streakBonus, discordId);
+        updated = queries.getUser.get(discordId);
+        queries.logTransaction.run(updated.id, 'attendance_streak', streakBonus, updated.balance, `연속 출석 ${streak}일 보너스`, dateKey);
+      }
+    }
+    return { already: false, reward, rank, balance: updated.balance, streak, streakBonus };
   })();
+
+  // ── 신용점수 +2 (출석 = 신용 회복 루트) ──
+  try {
+    result.credit = require('./credit').addScore(discordId, 2, '출석체크');
+  } catch (e) { console.error('[Attendance] 신용점수 반영 실패:', e.message); }
+
+  // ── 셀프 대출 자동 상환 (보상+보너스의 설정 비율) ──
+  const bankLoanMod = require('./bank-loan');
+  result.loanRepay = bankLoanMod.autoRepay(discordId, result.reward + result.streakBonus, '출석 보상');
+  if (result.loanRepay) {
+    const u = queries.getUser.get(discordId);
+    if (u) result.balance = u.balance;
+  }
 
   return result;
 }

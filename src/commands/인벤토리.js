@@ -24,8 +24,10 @@ module.exports = {
 
     const target    = interaction.options.getUser('유저') || interaction.user;
     const items     = queries.getInventory.all(target.id);
+    const now       = Math.floor(Date.now() / 1000);
+    const roles     = queries.getUserActiveRoleGrants.all(target.id, now);
 
-    if (!items.length) {
+    if (!items.length && !roles.length) {
       return interaction.editReply(`📦 **${target.username}** 의 인벤토리가 비어있습니다.`);
     }
 
@@ -34,6 +36,10 @@ module.exports = {
       const durText   = item.item_type === 'timeout' ? ` (${item.duration_minutes}분)` : '';
       return `• **${item.name}**${durText} — ${typeLabel} | **${item.quantity}개**`;
     });
+
+    for (const g of roles) {
+      lines.push(`• <@&${g.role_id}> — 🎭 역할 | 만료 <t:${g.expires_at}:R>`);
+    }
 
     const embed = new EmbedBuilder()
       .setColor(0xf59e0b)

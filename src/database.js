@@ -239,6 +239,32 @@ function initGameSchema(db) {
       joined_at   INTEGER DEFAULT (unixepoch()),
       PRIMARY KEY (giveaway_id, discord_id)
     );
+    CREATE TABLE IF NOT EXISTS horse_races (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id    TEXT,
+      channel_id  TEXT    NOT NULL,
+      message_id  TEXT,
+      status      TEXT    DEFAULT 'betting',
+      horses      TEXT    NOT NULL,
+      winner_num  INTEGER,
+      pot         INTEGER DEFAULT 0,
+      close_at    INTEGER,
+      created_at  INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS horse_bets (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      race_id     INTEGER NOT NULL,
+      discord_id  TEXT    NOT NULL,
+      horse_num   INTEGER NOT NULL,
+      amount      INTEGER NOT NULL,
+      payout      INTEGER DEFAULT 0,
+      result      TEXT    DEFAULT 'pending',
+      created_at  INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS new_member_chat (
+      discord_id  TEXT PRIMARY KEY,
+      count       INTEGER DEFAULT 0
+    );
   `);
 
   // ALTER (없을 때만)
@@ -258,8 +284,27 @@ function initGameSchema(db) {
   alterSafe('ALTER TABLE shop_items ADD COLUMN role_win_chance REAL    DEFAULT 0');
   alterSafe('ALTER TABLE shop_items ADD COLUMN role_days       INTEGER DEFAULT 7');
   alterSafe('ALTER TABLE shop_items ADD COLUMN role_max_stack  INTEGER DEFAULT 2');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN role_max_holders INTEGER DEFAULT 0');
   // payback/comp 등이 사용하는 추가 컬럼 (운영 DB엔 이미 존재할 수 있음)
   alterSafe('ALTER TABLE users ADD COLUMN payback_last_at INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE loans       ADD COLUMN front_fee     INTEGER DEFAULT 0');
+  db.exec(`CREATE TABLE IF NOT EXISTS user_freezes (
+    discord_id TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at INTEGER DEFAULT (unixepoch())
+  )`);
+
+  // 신용도 시스템 (셀프대출)
+  alterSafe('ALTER TABLE users ADD COLUMN credit_score INTEGER DEFAULT 500');
+  db.exec(`CREATE TABLE IF NOT EXISTS credit_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    discord_id  TEXT    NOT NULL,
+    delta       INTEGER NOT NULL,
+    score_after INTEGER NOT NULL,
+    reason      TEXT,
+    created_at  INTEGER DEFAULT (unixepoch())
+  )`);
 
   // RNG 바카라 게임 row 초기 삽입
   db.prepare(`
@@ -387,7 +432,7 @@ function buildGameQueries(db) {
     getRPSByMsg:     db.prepare('SELECT * FROM rps_games WHERE message_id = ?'),
     updateRPSGame:   db.prepare('UPDATE rps_games SET challenger_choice = ?, opponent_choice = ?, status = ?, winner_id = ?, message_id = ? WHERE id = ?'),
     // Loans
-    createLoan:      db.prepare('INSERT INTO loans (borrower_id, lender_id, principal, remaining, interest_rate, interest_period, due_date, status, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    createLoan:      db.prepare('INSERT INTO loans (borrower_id, lender_id, principal, remaining, interest_rate, interest_period, due_date, status, note, front_fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     getLoan:         db.prepare('SELECT * FROM loans WHERE id = ?'),
     getLoansBy:      db.prepare("SELECT * FROM loans WHERE borrower_id = ? AND status IN ('pending','active','overdue') ORDER BY created_at DESC"),
     getLoansByLender:db.prepare("SELECT * FROM loans WHERE lender_id = ? AND status IN ('pending','active','overdue') ORDER BY created_at DESC"),
@@ -457,16 +502,18 @@ function buildGameQueries(db) {
     getRoleLotteryItems:  db.prepare("SELECT * FROM shop_items WHERE item_type = 'role_lottery' ORDER BY id"),
     addRoleLotteryItem:   db.prepare(`INSERT INTO shop_items
                             (name, description, price, item_type, stock, is_enabled,
-                             role_id, role_win_chance, role_days, role_max_stack, lotto_daily_limit)
-                            VALUES (?, ?, ?, 'role_lottery', -1, 1, ?, ?, ?, ?, ?)`),
+                             role_id, role_win_chance, role_days, role_max_stack, lotto_daily_limit, role_max_holders)
+                            VALUES (?, ?, ?, 'role_lottery', -1, 1, ?, ?, ?, ?, ?, ?)`),
     updateRoleLotteryMeta: db.prepare(`UPDATE shop_items SET
-                            role_id = ?, role_win_chance = ?, role_days = ?, role_max_stack = ?, lotto_daily_limit = ?
+                            role_id = ?, role_win_chance = ?, role_days = ?, role_max_stack = ?, lotto_daily_limit = ?, role_max_holders = ?
                             WHERE id = ?`),
+    countActiveRoleHolders: db.prepare("SELECT COUNT(*) AS cnt FROM role_grants WHERE role_id = ? AND expires_at > ?"),
     // Role Grants
     getRoleGrant:         db.prepare("SELECT * FROM role_grants WHERE discord_id = ? AND role_id = ?"),
     upsertRoleGrant:      db.prepare(`INSERT INTO role_grants (discord_id, role_id, guild_id, expires_at) VALUES (?, ?, ?, ?)
                             ON CONFLICT(discord_id, role_id) DO UPDATE SET expires_at = excluded.expires_at, guild_id = excluded.guild_id`),
     getActiveRoleGrants:  db.prepare("SELECT * FROM role_grants WHERE expires_at > ? ORDER BY expires_at"),
+    getUserActiveRoleGrants: db.prepare("SELECT * FROM role_grants WHERE discord_id = ? AND expires_at > ? ORDER BY expires_at"),
     getExpiredRoleGrants: db.prepare("SELECT * FROM role_grants WHERE expires_at <= ?"),
     deleteRoleGrantById:  db.prepare("DELETE FROM role_grants WHERE id = ?"),
     // Giveaway (버튼 참가형 추첨)
@@ -485,6 +532,24 @@ function buildGameQueries(db) {
     gawGetEntry:     db.prepare("SELECT * FROM giveaway_entries WHERE giveaway_id = ? AND discord_id = ?"),
     gawListEntries:  db.prepare("SELECT discord_id, fee_paid FROM giveaway_entries WHERE giveaway_id = ? ORDER BY joined_at"),
     gawCountEntries: db.prepare("SELECT COUNT(*) AS cnt FROM giveaway_entries WHERE giveaway_id = ?"),
+    // Horse Racing (경마)
+    hrCreate:       db.prepare("INSERT INTO horse_races (guild_id, channel_id, status, horses, pot, close_at) VALUES (?, ?, ?, ?, ?, ?)"),
+    hrSetMessage:   db.prepare("UPDATE horse_races SET message_id = ? WHERE id = ?"),
+    hrGet:          db.prepare("SELECT * FROM horse_races WHERE id = ?"),
+    hrGetActive:    db.prepare("SELECT * FROM horse_races WHERE channel_id = ? AND status IN ('betting','racing') ORDER BY id DESC LIMIT 1"),
+    hrGetAllActive: db.prepare("SELECT * FROM horse_races WHERE status IN ('betting','racing') ORDER BY id"),
+    hrClaimRacing:  db.prepare("UPDATE horse_races SET status = 'racing' WHERE id = ? AND status = 'betting'"),
+    hrSetStatus:    db.prepare("UPDATE horse_races SET status = ? WHERE id = ?"),
+    hrSetPot:       db.prepare("UPDATE horse_races SET pot = ? WHERE id = ?"),
+    hrFinish:       db.prepare("UPDATE horse_races SET status = 'done', winner_num = ? WHERE id = ?"),
+    hbCreate:       db.prepare("INSERT INTO horse_bets (race_id, discord_id, horse_num, amount) VALUES (?, ?, ?, ?)"),
+    hbGetUserHorse: db.prepare("SELECT * FROM horse_bets WHERE race_id = ? AND discord_id = ? AND horse_num = ?"),
+    hbByRace:       db.prepare("SELECT * FROM horse_bets WHERE race_id = ?"),
+    hbSettle:       db.prepare("UPDATE horse_bets SET result = ?, payout = ? WHERE id = ?"),
+    hbPotSum:       db.prepare("SELECT COALESCE(SUM(amount),0) AS pot FROM horse_bets WHERE race_id = ?"),
+    // 신규 멤버 채팅 카운트
+    incrNewMemberChat: db.prepare("INSERT INTO new_member_chat (discord_id, count) VALUES (?, 1) ON CONFLICT(discord_id) DO UPDATE SET count = count + 1"),
+    getNewMemberChat:  db.prepare("SELECT count FROM new_member_chat WHERE discord_id = ?"),
   };
 }
 

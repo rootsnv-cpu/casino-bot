@@ -81,6 +81,7 @@ module.exports = {
         .addIntegerOption(o => o.setName('지속일').setDescription('역할 지속 일수 (기본 7)').setRequired(false).setMinValue(1))
         .addIntegerOption(o => o.setName('최대중복').setDescription('최대 누적 배수 (기본 2 → 최대 2주)').setRequired(false).setMinValue(1))
         .addIntegerOption(o => o.setName('하루한정').setDescription('서버 전체 하루 판매 한도 (0=무제한)').setRequired(false).setMinValue(0))
+        .addIntegerOption(o => o.setName('최대인원').setDescription('역할 동시 보유 정원 (0=무제한)').setRequired(false).setMinValue(0))
         .addStringOption(o => o.setName('설명').setDescription('복권 설명').setRequired(false))
       )
     )
@@ -153,6 +154,7 @@ module.exports = {
       .addIntegerOption(o => o.setName('지속일').setDescription('역할 지속 일수').setRequired(false).setMinValue(1))
       .addIntegerOption(o => o.setName('최대중복').setDescription('최대 누적 배수').setRequired(false).setMinValue(1))
       .addIntegerOption(o => o.setName('하루한정').setDescription('하루 판매 한도 (0=무제한)').setRequired(false).setMinValue(0))
+      .addIntegerOption(o => o.setName('최대인원').setDescription('역할 동시 보유 정원 (0=무제한)').setRequired(false).setMinValue(0))
       .addBooleanOption(o => o.setName('활성화').setDescription('활성(true)/비활성(false)').setRequired(false))
     ),
 
@@ -196,15 +198,16 @@ module.exports = {
       const price    = interaction.options.getInteger('가격');
       const role     = interaction.options.getRole('역할');
       const chance   = interaction.options.getNumber('당첨확률');
-      const days     = interaction.options.getInteger('지속일') ?? 7;
-      const maxStack = interaction.options.getInteger('최대중복') ?? 2;
-      const daily    = interaction.options.getInteger('하루한정') ?? 0;
-      const desc     = interaction.options.getString('설명') || '';
+      const days       = interaction.options.getInteger('지속일') ?? 7;
+      const maxStack   = interaction.options.getInteger('최대중복') ?? 2;
+      const daily      = interaction.options.getInteger('하루한정') ?? 0;
+      const maxHolders = interaction.options.getInteger('최대인원') ?? 0;
+      const desc       = interaction.options.getString('설명') || '';
 
-      const result = queries.addRoleLotteryItem.run(name, desc, price, role.id, chance, days, maxStack, daily);
+      const result = queries.addRoleLotteryItem.run(name, desc, price, role.id, chance, days, maxStack, daily, maxHolders);
       return interaction.editReply(
         `✅ 역할복권 추가 완료!\n**#${result.lastInsertRowid}. ${name}** — 🎭 역할복권 | **${price.toLocaleString()}P**\n` +
-        `└ 역할 <@&${role.id}> · 당첨 ${chance}% · ${days}일 · 최대 ${maxStack}회 누적 · 하루한정 ${daily === 0 ? '무제한' : daily + '장'}`
+        `└ 역할 <@&${role.id}> · 당첨 ${chance}% · ${days}일 · 최대 ${maxStack}회 누적 · 하루한정 ${daily === 0 ? '무제한' : daily + '장'} · 정원 ${maxHolders === 0 ? '무제한' : maxHolders + '명'}`
       );
     }
 
@@ -352,20 +355,21 @@ module.exports = {
       const name     = interaction.options.getString('이름')     ?? item.name;
       const role     = interaction.options.getRole('역할');
       const roleId   = role ? role.id : item.role_id;
-      const chance   = interaction.options.getNumber('당첨확률')  ?? item.role_win_chance;
-      const days     = interaction.options.getInteger('지속일')   ?? item.role_days;
-      const maxStack = interaction.options.getInteger('최대중복') ?? item.role_max_stack;
-      const daily    = interaction.options.getInteger('하루한정') ?? item.lotto_daily_limit;
-      const price    = interaction.options.getInteger('가격')     ?? item.price;
-      const active   = interaction.options.getBoolean('활성화')   ?? (item.is_enabled === 1);
+      const chance     = interaction.options.getNumber('당첨확률')  ?? item.role_win_chance;
+      const days       = interaction.options.getInteger('지속일')   ?? item.role_days;
+      const maxStack   = interaction.options.getInteger('최대중복') ?? item.role_max_stack;
+      const daily      = interaction.options.getInteger('하루한정') ?? item.lotto_daily_limit;
+      const maxHolders = interaction.options.getInteger('최대인원') ?? (item.role_max_holders || 0);
+      const price      = interaction.options.getInteger('가격')     ?? item.price;
+      const active     = interaction.options.getBoolean('활성화')   ?? (item.is_enabled === 1);
 
       db.transaction(() => {
-        queries.updateRoleLotteryMeta.run(roleId, chance, days, maxStack, daily, id);
+        queries.updateRoleLotteryMeta.run(roleId, chance, days, maxStack, daily, maxHolders, id);
         db.prepare('UPDATE shop_items SET name = ?, price = ?, is_enabled = ? WHERE id = ?').run(name, price, active ? 1 : 0, id);
       })();
       return interaction.editReply(
         `✅ **#${id}. ${name}** 역할복권 수정 완료!\n` +
-        `└ **${price.toLocaleString()}P** · <@&${roleId}> · 당첨 ${chance}% · ${days}일 · 최대 ${maxStack}회 · 하루한정 ${daily === 0 ? '무제한' : daily + '장'} · ${active ? '활성 ✅' : '비활성 ❌'}`
+        `└ **${price.toLocaleString()}P** · <@&${roleId}> · 당첨 ${chance}% · ${days}일 · 최대 ${maxStack}회 · 하루한정 ${daily === 0 ? '무제한' : daily + '장'} · 정원 ${maxHolders === 0 ? '무제한' : maxHolders + '명'} · ${active ? '활성 ✅' : '비활성 ❌'}`
       );
     }
 

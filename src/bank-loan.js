@@ -1,0 +1,213 @@
+'use strict';
+
+const { db, queries } = require('./database');
+const { BANK_BOT_ID, ensureBankAccount } = require('./bank');
+const { calcInterest } = require('./loans');
+const credit = require('./credit');
+
+// ─── 설정 (bot_settings, 관리자패널 🏦 셀프대출 설정) ───
+function getConfig() {
+  const gv = (k, d) => {
+    const r = queries.getSetting.get(k);
+    return r && r.value != null && r.value !== '' ? r.value : d;
+  };
+  return {
+    enabled:        gv('bank_loan_enabled', '1') !== '0',
+    baseAmount:     parseInt(gv('bank_loan_amount', '100000')) || 100000,
+    baseRate:       (parseFloat(gv('bank_loan_rate', '1')) || 1) / 100,       // %/일 → 소수
+    autoRepayRatio: Math.min(100, Math.max(0, parseFloat(gv('bank_loan_autorepay', '50')) || 50)) / 100,
+    dueDays:        parseInt(gv('bank_loan_due_days', '14')) || 14,
+  };
+}
+
+// 유저 신용등급 기준 대출 조건
+function getTerms(discordId) {
+  const cfg   = getConfig();
+  const score = credit.getScore(discordId);
+  const tier  = credit.getTier(score);
+  return {
+    cfg, score, tier,
+    amount:     Math.floor(cfg.baseAmount * tier.limitMult),
+    ratePerDay: cfg.baseRate * tier.rateMult,
+  };
+}
+
+function getActiveBankLoan(discordId) {
+  return db.prepare(
+    "SELECT * FROM loans WHERE borrower_id = ? AND lender_id = ? AND status IN ('active','overdue') ORDER BY id DESC LIMIT 1"
+  ).get(discordId, BANK_BOT_ID);
+}
+
+// 총 상환액 = 잔여 원금 + 누적 이자 (무기한 일단리)
+function owedOf(loan) {
+  return loan.remaining + calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date);
+}
+
+// 연체 여부 (뽀찌 제한 등에 사용) — status 플립 전이라도 기한 초과면 연체 취급
+function isOverdue(discordId) {
+  const loan = getActiveBankLoan(discordId);
+  if (!loan) return false;
+  if (loan.status === 'overdue') return true;
+  const { dueDays } = getConfig();
+  return (Date.now() / 1000 - loan.created_at) > dueDays * 86400;
+}
+
+// ─── 대출 실행 (버튼 → 즉시 지급, 승인 단계 없음) ───
+function takeLoan(discordId, username) {
+  const { cfg, score, tier, amount, ratePerDay } = getTerms(discordId);
+
+  if (!cfg.enabled) return { ok: false, msg: '❌ 셀프 대출이 현재 비활성화되어 있습니다.' };
+  if (tier.limitMult === 0 || amount <= 0) {
+    return {
+      ok: false,
+      msg: `❌ 신용등급 **${tier.emoji} ${tier.name}** (${score}점)은 대출이 불가합니다.\n` +
+           `📅 출석체크(+2/일)와 성실 상환으로 신용점수를 올려보세요!`,
+    };
+  }
+
+  const existing = getActiveBankLoan(discordId);
+  if (existing) {
+    const owed = owedOf(existing);
+    return {
+      ok: false,
+      msg: `❌ 이미 진행 중인 셀프 대출이 있습니다. (1인 1대출)\n` +
+           `💳 현재 총 상환액: **${owed.toLocaleString()}P** — **상환하기** 버튼으로 갚은 뒤 다시 이용하세요.`,
+    };
+  }
+
+  ensureBankAccount(db, queries);
+  const bank = queries.getUser.get(BANK_BOT_ID);
+  if (!bank || bank.balance < amount) {
+    return { ok: false, msg: '😱 운영기금이 부족해서 대출을 내드릴 수 없어요! 기금이 채워지면 다시 시도해주세요 🙏' };
+  }
+
+  let user = queries.getUser.get(discordId);
+  if (!user) {
+    queries.createUser.run(discordId, username);
+    user = queries.getUser.get(discordId);
+  }
+
+  let loanId;
+  db.transaction(() => {
+    const info = queries.createLoan.run(
+      discordId, BANK_BOT_ID, amount, amount, ratePerDay, 1, null, 'active', `셀프대출 (${tier.name})`, 0
+    );
+    loanId = info.lastInsertRowid;
+
+    db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(amount, BANK_BOT_ID);
+    const b2 = queries.getUser.get(BANK_BOT_ID);
+    queries.logTransaction.run(b2.id, 'bank_loan_out', -amount, b2.balance, `셀프대출 지급 (ID:${loanId} → ${discordId})`, `loan_${loanId}`);
+
+    db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(amount, discordId);
+    const u2 = queries.getUser.get(discordId);
+    queries.logTransaction.run(u2.id, 'loan_receive', amount, u2.balance, `셀프대출 지급 (ID:${loanId})`, `loan_${loanId}`);
+  })();
+
+  const creditRes = credit.addScore(discordId, -10, `대출 실행 (#${loanId})`);
+  try { require('./bank-panel').refresh(); } catch (_) {}
+
+  return {
+    ok: true, loanId, amount, ratePerDay,
+    dueDays: cfg.dueDays,
+    autoRepayRatio: cfg.autoRepayRatio,
+    tier,
+    score: creditRes ? creditRes.after : score,
+  };
+}
+
+// ─── 상환 (수동/자동 공용) — loans.repayLoan 재사용, 완납 시 신용 보너스 ───
+function repay(discordId, amount, sourceLabel) {
+  const loan = getActiveBankLoan(discordId);
+  if (!loan) return { ok: false, msg: '진행 중인 셀프 대출이 없습니다.' };
+
+  const owedBefore = owedOf(loan);
+  const pay = Math.min(amount, owedBefore);
+  if (pay <= 0) return { ok: false, msg: '상환할 금액이 없습니다.' };
+
+  const res = require('./loans').repayLoan(loan.id, discordId, pay);
+  if (!res.ok) return res;
+
+  const after = queries.getLoan.get(loan.id);
+  const done  = after.status === 'repaid';
+  let creditRes = null;
+  let noBonusReason = null;
+  if (done) {
+    const daysHeld = Math.floor((Date.now() / 1000 - loan.created_at) / 86400);
+    const bonus = credit.grantRepayBonus(discordId, loan.id, daysHeld);
+    if (bonus.granted) creditRes = bonus;
+    else noBonusReason = bonus.reason;
+  }
+
+  try { require('./bank-panel').refresh(); } catch (_) {}
+  return { ok: true, loanId: loan.id, paid: res.paid, done, owedAfter: done ? 0 : owedOf(after), credit: creditRes, noBonusReason };
+}
+
+// ─── 자동 상환 (잭팟/범프/출석 적립 훅) ───
+// reward: 방금 지급된 적립액. 대출 없거나 차감 불가면 null 반환.
+function autoRepay(discordId, reward, sourceLabel) {
+  try {
+    if (!reward || reward <= 0) return null;
+    const loan = getActiveBankLoan(discordId);
+    if (!loan) return null;
+
+    const cfg = getConfig();
+    const cut = Math.floor(reward * cfg.autoRepayRatio);
+    if (cut <= 0) return null;
+
+    const user  = queries.getUser.get(discordId);
+    const avail = Math.min(cut, user ? user.balance : 0);
+    if (avail <= 0) return null;
+
+    const r = repay(discordId, avail, sourceLabel);
+    if (!r.ok) return null;
+    if (!r.done) {
+      r.credit = credit.addScore(discordId, 2, `자동상환 성실 (${sourceLabel})`);
+    }
+    return r;
+  } catch (e) {
+    console.error('[BankLoan] autoRepay 실패:', e.message);
+    return null;
+  }
+}
+
+// ─── 다건 지급 이벤트용 (재분배/에어드랍/프로그레시브/경품/페이백/콤프) ───
+// list: [{ id, amount }] — 대출자만 결과에 포함됨
+function autoRepayMany(list, sourceLabel) {
+  const results = [];
+  for (const item of list) {
+    if (!item || !item.id || !item.amount || item.amount <= 0) continue;
+    const r = autoRepay(item.id, item.amount, sourceLabel);
+    if (r) results.push({ id: item.id, ...r });
+  }
+  return results;
+}
+
+// 공지 임베드용 자동상환 요약 필드 (대출자 없으면 null)
+function autoRepaySummaryField(results) {
+  if (!results || results.length === 0) return null;
+  const ratio = Math.round(getConfig().autoRepayRatio * 100);
+  const lines = results.map(r =>
+    `<@${r.id}> **-${r.paid.toLocaleString()}P**` + (r.done ? ' → 🎉 완납!' : ` (잔여 ${r.owedAfter.toLocaleString()}P)`));
+  const out = [];
+  let len = 0;
+  for (const l of lines) {
+    if (len + l.length + 1 > 950) { out.push(`…외 ${lines.length - out.length}명`); break; }
+    out.push(l); len += l.length + 1;
+  }
+  return { name: `💳 대출 자동상환 (적립의 ${ratio}%)`, value: out.join('\n'), inline: false };
+}
+
+// 적립 임베드에 붙이는 자동상환 안내 라인
+function autoRepayLine(r) {
+  if (!r) return '';
+  if (r.done) {
+    const creditPart = r.credit ? ` (📊 신용 +${r.credit.delta} → **${r.credit.after}점**)` : '';
+    return `\n💳 대출 자동상환 **-${r.paid.toLocaleString()}P** → 🎉 **전액 상환 완료!**${creditPart}`;
+  }
+  return `\n💳 대출 자동상환 **-${r.paid.toLocaleString()}P** (잔여 상환액 **${r.owedAfter.toLocaleString()}P**)`;
+}
+
+module.exports = {
+  getConfig, getTerms, getActiveBankLoan, owedOf, isOverdue,
+  takeLoan, repay, autoRepay, autoRepayLine, autoRepayMany, autoRepaySummaryField,
+};

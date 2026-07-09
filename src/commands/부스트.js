@@ -21,6 +21,7 @@ module.exports = {
     const BOOST_HOURS      = parseInt(cfgRaw('boost_hours'))        || DEFAULT_HOURS;
 
     const discordId = interaction.user.id;
+    if (require('../freeze').isFrozen(discordId)) return interaction.editReply({ content: '🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.', flags: 64 });
     const username  = interaction.user.username;
     const nowSec    = Math.floor(Date.now() / 1000);
 

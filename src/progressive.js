@@ -16,6 +16,7 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
+const { chargeGameTax } = require('./bank');
 const { ANNOUNCE_CHANNEL_ID } = require('./attendance');
 const brand = require('./brand');
 
@@ -180,6 +181,14 @@ function settleRound() {
   });
   pay();
 
+  for (const p of payouts) {
+    if (p.payout > 0) chargeGameTax(db, queries, p.did, p.payout);
+  }
+
+  // 셀프 대출 자동 상환 (당첨금의 설정 비율)
+  const loanRepays = require('./bank-loan').autoRepayMany(
+    payouts.map(p => ({ id: p.did, amount: p.payout })), '프로그레시브 잭팟');
+
   try {
     queries.logProgHistory.run(
       roundNo, since, now(), pool, totalPaid,
@@ -191,7 +200,7 @@ function settleRound() {
   sv('prog_running', '0');
   sv('prog_round_no', roundNo + 1);
 
-  return { roundNo, pool, totalPaid, payouts, rank, count: payouts.length };
+  return { roundNo, pool, totalPaid, payouts, rank, count: payouts.length, loanRepays };
 }
 
 // ── 글자수 컷 (comp.js와 동일) ──
@@ -292,6 +301,7 @@ async function announce(client, s, guildId) {
     const desc = s.count === 0
       ? '이번 라운드는 베팅 참여자가 없어 당첨자가 없어요. 😢'
       : `이번 라운드 상금 풀 **${s.pool.toLocaleString()}P**를 베팅 랭킹에 따라 분배했어요! 💸\n\n${buildList(lines)}`;
+    const progTax = Math.floor(s.totalPaid * 0.05);
     const embed = new EmbedBuilder()
       .setColor(0xf59e0b)
       .setTitle(`🎰 프로그레시브 잭팟 #${s.roundNo} 정산!`)
@@ -301,8 +311,10 @@ async function announce(client, s, guildId) {
         { name: '🎁 총 지급',   value: `${s.totalPaid.toLocaleString()}P`, inline: true },
         { name: '🏆 당첨 인원', value: `${s.count}명`, inline: true },
       )
-      .setFooter({ text: '다음 라운드는 관리자가 시작합니다' })
+      .setFooter({ text: `다음 라운드는 관리자가 시작합니다 | 💼 5% (${progTax.toLocaleString()}P)는 서버 운영기금에 적립됩니다` })
       .setTimestamp();
+    const progRepayField = require('./bank-loan').autoRepaySummaryField(s.loanRepays);
+    if (progRepayField) embed.addFields(progRepayField);
     brand.applyBrand(embed);
     await ch.send({ embeds: [embed] }).catch(e => console.error('[Prog] 전송 실패:', e.message));
   } catch (e) {

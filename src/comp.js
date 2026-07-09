@@ -101,7 +101,11 @@ function runDailyComp() {
   });
   pay(rows);
 
-  return { count: recipients.length, total, totalTurnover, recipients, rate };
+  // 셀프 대출 자동 상환 (콤프 수령액의 설정 비율)
+  const loanRepays = require('./bank-loan').autoRepayMany(
+    recipients.map(r => ({ id: r.did, amount: r.comp })), '롤링 콤프');
+
+  return { count: recipients.length, total, totalTurnover, recipients, rate, loanRepays };
 }
 
 // ── 결과 임베드 공지 ──
@@ -130,6 +134,8 @@ async function announce(client, summary, guildId) {
       )
       .setFooter({ text: `매일 자동 지급 · 콤프율 ${ratePct}%` })
       .setTimestamp();
+    const repayField = require('./bank-loan').autoRepaySummaryField(summary.loanRepays);
+    if (repayField) embed.addFields(repayField);
     brand.applyBrand(embed);
 
     await ch.send({ embeds: [embed] }).catch((e) => console.error('[Comp] 전송 실패:', e.message));

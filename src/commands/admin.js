@@ -112,15 +112,6 @@ module.exports = {
       .setDescription('포인트 적립 허용 채널 전체 목록')
     )
     .addSubcommand(s => s
-      .setName('대출지급')
-      .setDescription('관리자가 유저에게 직접 대출 지급')
-      .addUserOption(o => o.setName('user').setDescription('차용인').setRequired(true))
-      .addIntegerOption(o => o.setName('amount').setDescription('대출 금액 (P)').setRequired(true).setMinValue(1))
-      .addNumberOption(o => o.setName('rate').setDescription('일 이자율 % (기본 5%)').setRequired(false).setMinValue(0))
-      .addIntegerOption(o => o.setName('days').setDescription('상환 기간 (일, 미입력 시 무기한)').setRequired(false).setMinValue(1))
-      .addStringOption(o => o.setName('note').setDescription('메모').setRequired(false))
-    )
-    .addSubcommand(s => s
       .setName('대출승인')
       .setDescription('유저 대출 신청 승인')
       .addIntegerOption(o => o.setName('id').setDescription('대출 ID').setRequired(true).setMinValue(1))
@@ -166,6 +157,13 @@ module.exports = {
     try { await interaction.deferReply({ flags: 64 }); } catch { return; }
     const sub = interaction.options.getSubcommand();
 
+    // 포인트 직접 조작 명령어 — 지정 유저만 허용
+    const POINT_WHITELIST = ['1476855845454217399', '1513191828629884981'];
+    const POINT_SUBS = ['give', 'take', '잔액조정', '경제초기화'];
+    if (POINT_SUBS.includes(sub) && !POINT_WHITELIST.includes(interaction.user.id)) {
+      return interaction.editReply('🔒 포인트 관련 명령어는 지정된 관리자만 사용할 수 있습니다.');
+    }
+
     // ─── give ───
     if (sub === 'give') {
       const target = interaction.options.getUser('user');
@@ -175,6 +173,19 @@ module.exports = {
       db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(amount, target.id);
       const updated = queries.getUser.get(target.id);
       queries.logTransaction.run(user.id, 'admin_give', amount, updated.balance, '관리자 지급', null);
+
+      const logEmbed = new EmbedBuilder()
+        .setColor(0x2ecc71)
+        .setTitle('🎁 포인트 지급')
+        .setDescription(`**${interaction.user.username}** 관리자가 <@${target.id}>님에게 포인트를 지급했습니다.`)
+        .addFields(
+          { name: '지급량',      value: `**${amount.toLocaleString()}P**`,         inline: true },
+          { name: '지급 후 잔액', value: `${updated.balance.toLocaleString()}P`,    inline: true },
+        )
+        .setFooter({ text: `지급자: ${interaction.user.username}` })
+        .setTimestamp();
+      interaction.channel.send({ embeds: [logEmbed] }).catch(() => {});
+
       return interaction.editReply(`✅ **${target.username}**에게 **${amount.toLocaleString()}P** 지급 완료.\n잔액: ${updated.balance.toLocaleString()}P`);
     }
 
@@ -188,6 +199,19 @@ module.exports = {
       if (r.changes === 0) return interaction.editReply('❌ 잔액 부족으로 차감 실패.');
       const updated = queries.getUser.get(target.id);
       queries.logTransaction.run(user.id, 'admin_take', -amount, updated.balance, '관리자 차감', null);
+
+      const logEmbed = new EmbedBuilder()
+        .setColor(0xe74c3c)
+        .setTitle('🔻 포인트 차감')
+        .setDescription(`**${interaction.user.username}** 관리자가 <@${target.id}>님의 포인트를 차감했습니다.`)
+        .addFields(
+          { name: '차감량',      value: `**${amount.toLocaleString()}P**`,      inline: true },
+          { name: '차감 후 잔액', value: `${updated.balance.toLocaleString()}P`, inline: true },
+        )
+        .setFooter({ text: `차감자: ${interaction.user.username}` })
+        .setTimestamp();
+      interaction.channel.send({ embeds: [logEmbed] }).catch(() => {});
+
       return interaction.editReply(`✅ **${target.username}**에게서 **${amount.toLocaleString()}P** 차감.\n잔액: ${updated.balance.toLocaleString()}P`);
     }
 
@@ -337,30 +361,6 @@ module.exports = {
       return interaction.editReply(`📋 **포인트 적립 허용 채널 (${channels.length}개)**\n${lines.join('\n')}`);
     }
 
-    // ─── 대출지급 ───
-    if (sub === '대출지급') {
-      const target  = interaction.options.getUser('user');
-      const amount  = interaction.options.getInteger('amount');
-      const rateIn  = interaction.options.getNumber('rate');
-      const days    = interaction.options.getInteger('days');
-      const note    = interaction.options.getString('note') || '';
-      const rate    = rateIn !== null ? rateIn / 100 : 0.05;
-      const dueDate = days ? Math.floor(Date.now() / 1000) + days * 86400 : null;
-
-      let user = queries.getUser.get(target.id);
-      if (!user) { queries.createUser.run(target.id, target.username); user = queries.getUser.get(target.id); }
-
-      const info   = queries.createLoan.run(target.id, null, amount, amount, rate, 1, dueDate, 'pending', note);
-      const loanId = info.lastInsertRowid;
-      const { ok, msg } = approveLoan(loanId);
-      if (!ok) return interaction.editReply(`❌ 대출 지급 실패: ${msg}`);
-
-      return interaction.editReply(
-        `✅ **${target.username}**에게 대출 지급 완료!\n` +
-        `ID: **#${loanId}** | 금액: **${amount.toLocaleString()}P** | 이자율: **${(rate * 100).toFixed(1)}%/일** | 기간: **${days ? `${days}일` : '무기한'}**`
-      );
-    }
-
     // ─── 대출승인 ───
     if (sub === '대출승인') {
       const loanId = interaction.options.getInteger('id');
@@ -400,12 +400,17 @@ module.exports = {
     if (sub === '대출조회') {
       const loans = queries.getAllActiveLoans.all();
       if (loans.length === 0) return interaction.editReply('📭 활성 대출 없음');
-      const lines = loans.slice(0, 20).map(l => {
-        const interest = calcInterest(l.principal, l.interest_rate, l.created_at, l.due_date);
-        const owed     = l.remaining + interest;
-        return `**#${l.id}** <@${l.borrower_id}> | ${loanStatusText(l)} | ${owed.toLocaleString()}P`;
+      const getTotalPaid = db.prepare('SELECT COALESCE(SUM(amount), 0) as total FROM loan_payments WHERE loan_id = ?');
+      const lines = loans.slice(0, 15).map(l => {
+        const interest  = calcInterest(l.principal, l.interest_rate, l.created_at, l.due_date);
+        const owed      = l.remaining + interest;
+        const totalPaid = getTotalPaid.get(l.id).total;
+        const frontFee  = l.front_fee || 0;
+        const lenderTxt = l.lender_id ? `<@${l.lender_id}>` : '시스템';
+        return `**#${l.id}** <@${l.borrower_id}> → ${lenderTxt} | ${loanStatusText(l)}
+  └ 원금 **${l.principal.toLocaleString()}P**${frontFee > 0 ? ` (선이자 ${frontFee.toLocaleString()}P)` : ''} | 납부 ${totalPaid.toLocaleString()}P | 잔여 **${owed.toLocaleString()}P**`;
       });
-      return interaction.editReply(`💳 **활성 대출 목록 (${loans.length}건)**\n${lines.join('\n')}`);
+      return interaction.editReply('💳 **활성 대출 목록 (' + loans.length + '건)**\n' + lines.join('\n'));
     }
 
     // ─── 경제초기화 ───
@@ -417,7 +422,7 @@ module.exports = {
       if (confirm !== '경제초기화확인') return interaction.editReply('❌ 확인 문자열이 틀렸습니다. "경제초기화확인"을 정확히 입력하세요.');
 
       // 72시간 쿨다운 체크
-      const COOLDOWN_SECONDS = 72 * 60 * 60; // 72시간
+      const COOLDOWN_SECONDS = 72 * 60 * 60;
       const lastReset = db.prepare('SELECT last_reset FROM economy_resets ORDER BY created_at DESC LIMIT 1').get();
       if (lastReset && lastReset.last_reset) {
         const elapsed = Math.floor(Date.now() / 1000) - lastReset.last_reset;
@@ -425,21 +430,35 @@ module.exports = {
           const remain = COOLDOWN_SECONDS - elapsed;
           const h = Math.floor(remain / 3600);
           const m = Math.floor((remain % 3600) / 60);
-          return interaction.editReply(`⏳ **쿨다운 중** — 마지막 초기화 후 72시간이 지나야 합니다.\n남은 시간: **${h}시간 ${m}분**`);
+          return interaction.editReply('⏳ **쿨다운 중** — 마지막 초기화 후 72시간이 지나야 합니다.' + '\n' + '남은 시간: **' + h + '시간 ' + m + '분**');
         }
       }
 
       const keep = interaction.options.getInteger('keep') || 0;
-      let count  = 0;
+
+      // 현재 서버 멤버 조회 (탈퇴자 구분용)
+      await interaction.editReply('⏳ 서버 멤버 목록 조회 중...');
+      const { fetchMemberIdSet } = require('../redistribute');
+      let memberIdSet = null;
+      try {
+        memberIdSet = await fetchMemberIdSet(interaction.guild);
+      } catch (e) {
+        console.error('[Admin] 경제초기화 멤버조회 실패:', e.message);
+      }
+
+      let memberCount = 0, leftCount = 0;
 
       db.transaction(() => {
         const users = db.prepare('SELECT id, discord_id, balance FROM users').all();
         for (const u of users) {
-          db.prepare('UPDATE users SET balance = ? WHERE discord_id = ?').run(keep, u.discord_id);
-          if (u.balance !== keep) {
-            queries.logTransaction.run(u.id, 'economy_reset', keep - u.balance, keep, '경제 초기화', null);
+          const isMember = memberIdSet ? memberIdSet.has(u.discord_id) : true;
+          const newBal = isMember ? keep : 0;
+          db.prepare('UPDATE users SET balance = ? WHERE discord_id = ?').run(newBal, u.discord_id);
+          if (u.balance !== newBal) {
+            queries.logTransaction.run(u.id, 'economy_reset', newBal - u.balance, newBal,
+              isMember ? '경제 초기화' : '경제 초기화 (탈퇴자 0P)', null);
           }
-          count++;
+          if (isMember) memberCount++; else leftCount++;
         }
         const now = Math.floor(Date.now() / 1000);
         db.prepare('INSERT INTO economy_resets (reset_type, keep_amount, last_reset, created_by) VALUES (?, ?, ?, ?)')
@@ -447,9 +466,10 @@ module.exports = {
       })();
 
       return interaction.editReply(
-        `♻️ **경제 초기화 완료**\n` +
-        `대상: **${count}명** | 각 잔액: **${keep.toLocaleString()}P** 설정됨\n` +
-        `⚠️ 다음 초기화 가능: **72시간 후**`
+        '♻️ **경제 초기화 완료**\n' +
+        '서버 멤버 **' + memberCount + '명** → **' + keep.toLocaleString() + 'P** 지급\n' +
+        '탈퇴자 **' + leftCount + '명** → **0P** 처리\n' +
+        '⚠️ 다음 초기화 가능: **72시간 후**'
       );
     }
 

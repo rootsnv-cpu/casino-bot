@@ -3,6 +3,7 @@
 const { EmbedBuilder } = require('discord.js');
 const { db, queries, runWithGuild, currentGuild } = require('./database');
 const { boostBreakdown } = require('./boost-format');
+const { chargeGameTax, BANK_BOT_ID } = require('./bank');
 
 // ─── 포인트 적립 제외 채널 (블랙리스트) ───
 const REWARD_BLACKLIST_CHANNELS = new Set(['1501216584830816387', '1513554971222872109']);
@@ -55,6 +56,7 @@ class RewardManager {
   // ─── 채팅 보상 (1분 쿨다운) ───
   async onMessage(message) {
     if (message.author.bot || !message.guild) return;
+    if (require('./freeze').isFrozen(message.author.id)) return;
 
     // ─── 채팅 잭팟 (채팅보상과 독립적으로 판정) ───
     this._tryJackpot(message);
@@ -124,7 +126,12 @@ class RewardManager {
 
       this._givePoints(discordId, message.author.username, amount, 'chat_jackpot', '채팅 잭팟 당첨');
 
+      // 셀프 대출 자동 상환 (당첨금의 설정 비율)
+      const bankLoanMod = require('./bank-loan');
+      const loanRepay = bankLoanMod.autoRepay(discordId, amount, '채팅 잭팟');
+
       const hasBonus = jackpotMult > 1; // 서버태그 또는 부스트
+      const tax = Math.floor(amount * 0.05);
       const embed = new EmbedBuilder()
         .setColor(hasBonus ? 0xa855f7 : 0xfbbf24)
         .setTitle('🎉 채팅포인트 당첨!')
@@ -132,8 +139,10 @@ class RewardManager {
           `<@${discordId}> 님 **+${amount.toLocaleString()} P** 지급! 🎰` +
           (hasBonus
             ? `\n\n⚡ **적립 보너스 적용!**\n${boostBreakdown(tagMult, boostMult)}\n기본 ${baseAmount.toLocaleString()}P → **${amount.toLocaleString()}P**`
-            : '')
+            : '') +
+          bankLoanMod.autoRepayLine(loanRepay)
         )
+        .setFooter({ text: `💼 5% (${tax.toLocaleString()}P)는 서버 운영기금 에 적립됩니다.` })
         .setTimestamp();
 
       message.channel.send({
@@ -206,6 +215,8 @@ class RewardManager {
         const updated = queries.getUser.get(discordId);
         queries.logTransaction.run(user.id, type, finalAmount, updated.balance, desc, null);
       })();
+      // 잭팟 당첨분에서만 5% 운영기금 세금 (채팅/보이스 일반 적립 제외)
+      if (type === 'chat_jackpot') chargeGameTax(db, queries, discordId, finalAmount);
     } catch (e) {
       console.error('[Reward] 포인트 지급 실패:', e.message);
     }

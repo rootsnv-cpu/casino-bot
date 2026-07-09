@@ -2,9 +2,16 @@
 
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { db, queries } = require('./database');
+const { chargeGameTax, BANK_BOT_ID } = require('./bank');
 
-const OWNER_ID = '1476855845454217399';
+const OWNER_ID    = '1476855845454217399';
 const DAY = 24 * 3600;
+// 봇 계정 — 재분배 대상에서 영구 제외
+const BOT_IDS = new Set([
+  '1504131193157849118',  // 카지노봇/운영기금 (BANK_BOT_ID)
+  '175815515191640064',   // selfbot parachute
+  '1220722215293550644',  // selfbot nyenhyi
+]);
 
 // ─── 멤버 목록 조회: REST 페이지네이션 (게이트웨이 fetch보다 안정적) ───
 async function fetchMemberIdSet(guild) {
@@ -53,10 +60,11 @@ function getSeizeTargets(memberIdSet = null) {
   const activeSet = getActiveUserIdSet();
   const rows = db.prepare(`
     SELECT id, discord_id, username, balance FROM users
-    WHERE balance > 0 AND discord_id != ?
-  `).all(OWNER_ID);
+    WHERE balance > 0 AND discord_id != ? AND discord_id != ?
+  `).all(OWNER_ID, BANK_BOT_ID);
   const victims = [];
   for (const u of rows) {
+    if (BOT_IDS.has(u.discord_id)) continue;
     const inactive = !activeSet.has(u.id);
     const left = memberIdSet ? !memberIdSet.has(u.discord_id) : false;
     if (inactive || left) victims.push({ ...u, left });
@@ -162,7 +170,42 @@ function execute(n, memberIdSet = null) {
   });
   run();
 
-  return { ok: true, seizeCount: victims.length, seizeTotal, leftCount, winners, actualN, requested: n };
+  for (const w of winners) chargeGameTax(db, queries, w.id, w.amount);
+
+  // 셀프 대출 자동 상환 (당첨금의 설정 비율)
+  const loanRepays = require('./bank-loan').autoRepayMany(winners, '포인트 재분배');
+
+  return { ok: true, seizeCount: victims.length, seizeTotal, leftCount, winners, actualN, requested: n, loanRepays };
+}
+
+// ─── 단일 대상 몰빵 (지정 유저 1명에게 몰수 총액 전부) ───
+function executeSingle(targetDiscordId, targetUsername, memberIdSet = null) {
+  const victims = getSeizeTargets(memberIdSet);
+  const seizeTotal = victims.reduce((a, v) => a + v.balance, 0);
+  if (victims.length === 0 || seizeTotal <= 0) return { ok: false, error: 'no_seize' };
+
+  const leftCount = victims.filter(v => v.left).length;
+
+  const run = db.transaction(() => {
+    for (const v of victims) {
+      db.prepare('UPDATE users SET balance = 0 WHERE discord_id = ?').run(v.discord_id);
+      queries.logTransaction.run(v.id, 'redistribute_seized', -v.balance, 0,
+        v.left ? '포인트 재분배 몰수 (서버 탈퇴)' : '포인트 재분배 몰수 (무활동)', null);
+    }
+    let u = queries.getUser.get(targetDiscordId);
+    if (!u) { queries.createUser.run(targetDiscordId, targetUsername || targetDiscordId); u = queries.getUser.get(targetDiscordId); }
+    db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(seizeTotal, targetDiscordId);
+    const updated = queries.getUser.get(targetDiscordId);
+    queries.logTransaction.run(updated.id, 'redistribute_recv', seizeTotal, updated.balance, '포인트 재분배 몰빵 지급', null);
+  });
+  run();
+
+  chargeGameTax(db, queries, targetDiscordId, seizeTotal);
+
+  // 셀프 대출 자동 상환 (몰빵 수령액의 설정 비율)
+  const loanRepays = require('./bank-loan').autoRepayMany([{ id: targetDiscordId, amount: seizeTotal }], '포인트 재분배');
+
+  return { ok: true, seizeCount: victims.length, seizeTotal, leftCount, targetId: targetDiscordId, loanRepays };
 }
 
 // ─── 버튼 핸들러 (index.js isButton에서 위임) ───
@@ -178,17 +221,50 @@ async function handleButton(interaction) {
   }
 
   if (customId.startsWith('redist_confirm|')) {
-    const n = parseInt(customId.split('|')[1]) || 1;
-    // 먼저 버튼 비활성화 (중복 클릭 방지)
+    const parts    = customId.split('|');
+    const n        = parseInt(parts[1]) || 1;
+    const targetId = parts[2] || '';   // 비어있으면 랜덤 모드
+
     await interaction.update({ content: '⏳ 재분배 처리 중...', embeds: [], components: [] }).catch(() => {});
 
-    // 미리보기 때 저장한 멤버 스냅샷 우선 사용 (미리보기=실행 일치 보장)
     let memberIdSet = takeMembers(interaction.user.id);
     if (!memberIdSet) {
       try { memberIdSet = await fetchMemberIdSet(interaction.guild); } catch (e) { console.error('[Redist] handleButton 멤버조회 실패:', e.message); }
     }
-    console.log(`[Redist] handleButton memberSet=${memberIdSet ? memberIdSet.size : 'null'}`);
+    console.log(`[Redist] handleButton memberSet=${memberIdSet ? memberIdSet.size : 'null'} target=${targetId || 'random'}`);
 
+    // ── 몰빵 모드 ──
+    if (targetId) {
+      const targetMember = await interaction.guild.members.fetch(targetId).catch(() => null);
+      const targetUsername = targetMember?.user?.username || targetId;
+      const res = executeSingle(targetId, targetUsername, memberIdSet);
+
+      if (!res.ok) {
+        const msg = res.error === 'no_seize' ? '❌ 몰수 대상이 없습니다.' : '❌ 재분배 중 오류가 발생했습니다.';
+        return interaction.editReply({ content: msg }).catch(() => {});
+      }
+
+      const singleTax = Math.floor(res.seizeTotal * 0.05);
+      const embed = new EmbedBuilder()
+        .setColor(0xef4444)
+        .setTitle('💸 포인트 재분배 완료! (몰빵)')
+        .setDescription(
+          `**${res.seizeCount}명**(잠수+탈퇴)에게서 몰수한 포인트 전액을\n` +
+          `<@${res.targetId}>님에게 몰빵 지급했습니다! 🎯` +
+          (res.leftCount ? `\n_(서버 탈퇴자 ${res.leftCount}명 포함)_` : '')
+        )
+        .addFields({ name: '지급 총액', value: `**${res.seizeTotal.toLocaleString()} P**`, inline: true })
+        .setFooter({ text: `활동 안 하면 포인트가 재분배됩니다 — 활동 ㄱㄱ! | 💼 5% (${singleTax.toLocaleString()}P)는 서버 운영기금에 적립됩니다` })
+        .setTimestamp();
+
+      const singleRepayField = require('./bank-loan').autoRepaySummaryField(res.loanRepays);
+      if (singleRepayField) embed.addFields(singleRepayField);
+
+      await interaction.editReply({ content: '✅ 포인트 재분배(몰빵) 완료!', embeds: [], components: [] }).catch(() => {});
+      return interaction.channel.send({ embeds: [embed], allowedMentions: { users: [res.targetId] } }).catch(() => {});
+    }
+
+    // ── 랜덤 분배 모드 ──
     const res = execute(n, memberIdSet);
 
     if (!res.ok) {
@@ -202,6 +278,7 @@ async function handleButton(interaction) {
     const sorted = res.winners.slice().sort((a, b) => b.amount - a.amount);
     const lines = sorted.map((w, i) => `${i + 1}. <@${w.id}> (${w.username || '알수없음'}) — **+${w.amount.toLocaleString()} P**`);
 
+    const randTax = Math.floor(res.seizeTotal * 0.05);
     const embed = new EmbedBuilder()
       .setColor(0xef4444)
       .setTitle('💸 포인트 재분배 완료!')
@@ -212,13 +289,13 @@ async function handleButton(interaction) {
         `\n\n` +
         lines.join('\n')
       )
-      .setFooter({ text: '활동 안 하면 포인트가 재분배됩니다 — 활동 ㄱㄱ!' })
+      .setFooter({ text: `활동 안 하면 포인트가 재분배됩니다 — 활동 ㄱㄱ! | 💼 5% (${randTax.toLocaleString()}P)는 서버 운영기금에 적립됩니다` })
       .setTimestamp();
 
-    // 미리보기(ephemeral)는 완료 안내로 정리
-    await interaction.editReply({ content: '✅ 포인트 재분배 완료! 결과를 채널에 공개했어요.', embeds: [], components: [] }).catch(() => {});
+    const randRepayField = require('./bank-loan').autoRepaySummaryField(res.loanRepays);
+    if (randRepayField) embed.addFields(randRepayField);
 
-    // 최종 결과는 채널 전체 공개
+    await interaction.editReply({ content: '✅ 포인트 재분배 완료! 결과를 채널에 공개했어요.', embeds: [], components: [] }).catch(() => {});
     return interaction.channel.send({
       embeds: [embed],
       allowedMentions: { users: sorted.map(w => w.id) },
@@ -226,4 +303,4 @@ async function handleButton(interaction) {
   }
 }
 
-module.exports = { preview, execute, handleButton, getSeizeTargets, getActiveCandidates, fetchMemberIdSet, rememberMembers, takeMembers, OWNER_ID };
+module.exports = { preview, execute, executeSingle, handleButton, getSeizeTargets, getActiveCandidates, fetchMemberIdSet, rememberMembers, takeMembers, OWNER_ID };

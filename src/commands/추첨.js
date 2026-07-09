@@ -41,6 +41,10 @@ module.exports = {
       if (res.error === 'too_small') {
         return interaction.editReply(`❌ 포인트가 너무 적어요. **${res.actualN}명**에게 최소 1P씩 주려면 포인트가 **${res.actualN}P 이상**이어야 합니다.`);
       }
+      if (res.error === 'insufficient_bank') {
+        return interaction.editReply(`❌ 운영기금 잔액 부족
+현재: **${(res.bankBalance || 0).toLocaleString()}P** | 필요: **${total.toLocaleString()}P**`);
+      }
       return interaction.editReply('❌ 추첨 중 오류가 발생했습니다.');
     }
 
@@ -48,6 +52,7 @@ module.exports = {
     const sorted = res.winners.slice().sort((a, b) => b.amount - a.amount);
     const lines = sorted.map((w, i) => `${i + 1}. <@${w.id}> — **+${w.amount.toLocaleString()} P**`);
 
+    const tax = Math.floor(res.total * 0.05);
     const embed = new EmbedBuilder()
       .setColor(0xf59e0b)
       .setTitle('🎉 에어드랍 추첨 결과!')
@@ -55,11 +60,15 @@ module.exports = {
         `총 **${res.total.toLocaleString()} P** 를 **${res.actualN}명**에게 랜덤 분배했어요! 🪂\n\n` +
         lines.join('\n')
       )
+      .setFooter({ text: `💼 5% (${tax.toLocaleString()}P)는 서버 운영기금에 적립됩니다` })
       .setTimestamp();
 
     if (res.actualN < res.requested) {
-      embed.setFooter({ text: `요청 ${res.requested}명 > 풀 ${res.actualN}명 → 풀 인원만큼만 추첨됨` });
+      embed.setFooter({ text: `요청 ${res.requested}명 > 풀 ${res.actualN}명 → 풀 인원만큼만 추첨됨 | 💼 5% (${tax.toLocaleString()}P)는 서버 운영기금에 적립됩니다` });
     }
+
+    const repayField = require('../bank-loan').autoRepaySummaryField(res.loanRepays);
+    if (repayField) embed.addFields(repayField);
 
     return interaction.editReply({
       embeds: [embed],

@@ -17,6 +17,7 @@ module.exports = {
 
   async execute(interaction) {
     try { await interaction.deferReply({ flags: 64 }); } catch { return; }
+    if (require('../freeze').isFrozen(interaction.user.id)) return interaction.editReply({ content: '🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.', flags: 64 });
 
     const shopEnabled = queries.getSetting.get('shop_enabled');
     if (shopEnabled && shopEnabled.value === '0') {
@@ -40,7 +41,11 @@ module.exports = {
       if (item.item_type === 'lottery' || item.item_type === 'role_lottery') {
         const rem = lottery.remainingToday(item);
         const remText = rem === Infinity ? '무제한' : `오늘 ${rem}장 남음`;
-        return `**#${item.id}** ${item.name} — ${typeLabel} | **${item.price.toLocaleString()}P** | ${remText}`;
+        let holdersText = '';
+        if (item.item_type === 'role_lottery' && (parseInt(item.role_max_holders) || 0) > 0) {
+          holdersText = ` | 👥 ${lottery.countRoleHolders(item.role_id)}/${item.role_max_holders}명`;
+        }
+        return `**#${item.id}** ${item.name} — ${typeLabel} | **${item.price.toLocaleString()}P** | ${remText}${holdersText}`;
       }
       const durText   = item.item_type === 'timeout' ? ` (${item.duration_minutes}분)` : '';
       const stockText = item.stock === -1 ? '무제한' : `${item.stock}개`;
@@ -189,13 +194,30 @@ module.exports = {
       }
       const res = lottery.drawRole(buyer, selectedItem, qty, interaction.guildId);
       if (!res.ok) {
+        // 정원 마감: 전체채팅 공개 안내
+        if (res.error === 'role_full') {
+          const fullEmbed = new EmbedBuilder()
+            .setColor(0xef4444)
+            .setTitle('🎭 역할 슬롯 마감!')
+            .setDescription(
+              `<@${interaction.user.id}>님이 **${selectedItem.name}** 구매를 시도했지만,\n` +
+              `<@&${selectedItem.role_id}> 역할 정원이 꽉 차서 구매할 수 없어요! 😢\n\n` +
+              `👥 현재 보유자: **${res.holders}/${res.max}명**\n` +
+              `⏳ 기존 보유자의 역할이 만료되면 다시 구매할 수 있어요!`
+            )
+            .setTimestamp();
+          await submit.reply({ embeds: [fullEmbed], allowedMentions: { users: [interaction.user.id] } });
+          return interaction.editReply({ components: [] });
+        }
         const msg = res.error === 'daily_limit'
           ? `❌ 오늘 판매 수량이 거의 소진됐어요. 남은 수량: **${res.remain}장**`
-          : res.error === 'insufficient'
-            ? `❌ 포인트 부족!\n필요: **${res.total.toLocaleString()}P** | 보유: **${buyer.balance.toLocaleString()}P**`
-            : res.error === 'no_role'
-              ? '❌ 이 복권에 역할이 설정되지 않았어요. 관리자에게 문의하세요.'
-              : '❌ 구매 처리 중 오류가 발생했어요.';
+          : res.error === 'already_holder'
+            ? `❌ 이미 <@&${selectedItem.role_id}> 역할을 보유 중이에요!\n독점 방지를 위해 만료 <t:${res.expiresAt}:R> 이후에 다시 구매할 수 있어요.`
+            : res.error === 'insufficient'
+              ? `❌ 포인트 부족!\n필요: **${res.total.toLocaleString()}P** | 보유: **${buyer.balance.toLocaleString()}P**`
+              : res.error === 'no_role'
+                ? '❌ 이 복권에 역할이 설정되지 않았어요. 관리자에게 문의하세요.'
+                : '❌ 구매 처리 중 오류가 발생했어요.';
         await submit.reply({ content: msg, flags: 64 });
         return interaction.editReply({ components: [] });
       }

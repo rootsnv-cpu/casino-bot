@@ -2,6 +2,7 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { db, queries } = require('./database');
+const { BANK_BOT_ID, chargeGameTax } = require('./bank');
 
 // ─── 수집 상태 (메모리, 단발성) ───
 const state = {
@@ -14,8 +15,6 @@ const state = {
 let _liveMsg   = null;
 let _liveTimer = null;
 let _lastSize  = -1;
-
-const ONLINE_STATUSES = new Set(['online', 'idle', 'dnd']);
 
 // ─── 모집 현황 임베드 (실시간 갱신용) ───
 function getStatusEmbed(closed = false) {
@@ -55,26 +54,39 @@ function _stopLiveStatus(closed = true) {
   _lastSize = -1;
 }
 
-// ─── 수집 시작: 풀 리셋 + 현재 온라인 멤버 수집 ───
-function startCollect(guild) {
-  _stopLiveStatus(false);   // 이전 모집 갱신 타이머 정리 (마감 임베드 X)
+// ─── 최근 N일 채팅 보상 받은 멤버 discord_id 집합 ───
+function getActiveChatSet(activeDays, minChats = 1) {
+  const since = Math.floor(Date.now() / 1000) - activeDays * 86400;
+  const rows = db.prepare(`
+    SELECT u.discord_id FROM transactions t
+    JOIN users u ON u.id = t.user_id
+    WHERE t.type = 'chat_reward' AND t.created_at >= ?
+    GROUP BY u.discord_id
+    HAVING COUNT(*) >= ?
+  `).all(since, minChats);
+  return new Set(rows.map(r => r.discord_id));
+}
+
+// ─── 수집 시작: 최근 채팅 활동자만 초기 풀에 편입 ───
+function startCollect(guild, activeDays = 7, minChats = 5) {
+  _stopLiveStatus(false);
   state.pool = new Set();
   state.active = true;
   state.startedAt = Date.now();
 
-  let onlineCount = 0;
+  const activeSet = getActiveChatSet(activeDays, minChats);
+  let filteredCount = 0;
   if (guild) {
     for (const [, member] of guild.members.cache) {
       if (member.user.bot) continue;
-      const status = member.presence?.status; // presence 인텐트 필요
-      if (status && ONLINE_STATUSES.has(status)) {
+      if (activeSet.has(member.user.id)) {
         state.pool.add(member.user.id);
-        onlineCount++;
+        filteredCount++;
       }
     }
   }
-  console.log(`[Airdrop] 수집 시작 — 온라인 ${onlineCount}명`);
-  return { online: onlineCount, total: state.pool.size };
+  console.log(`[Airdrop] 수집 시작 — 최근 ${activeDays}일 채팅 ${minChats}회↑ 활동자 ${filteredCount}명`);
+  return { active: filteredCount, total: state.pool.size };
 }
 
 // ─── 채팅 활동자 누적 (messageCreate에서 호출) ───
@@ -149,8 +161,19 @@ function draw(client, n, total) {
   const shares = randomSplit(total, actualN);
   if (!shares) return { ok: false, error: 'too_small', actualN };
 
+  // 운영기금 잔액 체크
+  const bankUser = queries.getUser.get(BANK_BOT_ID);
+  if (!bankUser || bankUser.balance < total) {
+    return { ok: false, error: 'insufficient_bank', bankBalance: bankUser ? bankUser.balance : 0 };
+  }
+
   const winners = [];
-  const give = db.transaction(() => {
+  db.transaction(() => {
+    // 운영기금에서 total 차감
+    db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(total, BANK_BOT_ID);
+    const bankUpdated = queries.getUser.get(BANK_BOT_ID);
+    queries.logTransaction.run(bankUpdated.id, 'airdrop_fund', -total, bankUpdated.balance, '에어드랍 추첨 지급', null);
+
     for (let i = 0; i < picked.length; i++) {
       const discordId = picked[i];
       const amount = shares[i];
@@ -164,12 +187,16 @@ function draw(client, n, total) {
       queries.logTransaction.run(updated.id, 'airdrop', amount, updated.balance, '에어드랍 추첨 당첨', null);
       winners.push({ id: discordId, amount });
     }
-  });
-  give();
+  })();
+
+  for (const w of winners) chargeGameTax(db, queries, w.id, w.amount);
+
+  // 셀프 대출 자동 상환 (당첨금의 설정 비율)
+  const loanRepays = require('./bank-loan').autoRepayMany(winners, '에어드랍 추첨');
 
   reset(); // 추첨 후 수집 종료 + 풀 리셋
 
-  return { ok: true, winners, requested: n, actualN, total };
+  return { ok: true, winners, requested: n, actualN, total, loanRepays };
 }
 
 module.exports = { startCollect, addActivity, draw, reset, getStatus, getCandidates, getStatusEmbed, attachStatusMessage };

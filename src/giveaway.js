@@ -320,6 +320,7 @@ async function endGiveaway(client, id, mode) {
   const winners = pickWinners(entries, g.winners_count);
 
   // 포인트 상품이면 당첨자에게 자동 지급
+  let loanRepays = [];
   if (g.prize_points > 0 && winners.length) {
     const pay = db.transaction(() => {
       for (const wid of winners) {
@@ -330,6 +331,10 @@ async function endGiveaway(client, id, mode) {
       }
     });
     pay();
+
+    // 셀프 대출 자동 상환 (상금의 설정 비율)
+    loanRepays = require('./bank-loan').autoRepayMany(
+      winners.map(wid => ({ id: wid, amount: g.prize_points })), '경품 당첨');
   }
 
   queries.gawSetResult.run(JSON.stringify(winners), id);
@@ -348,6 +353,11 @@ async function endGiveaway(client, id, mode) {
         ? ` (**${g.prize_points.toLocaleString()} P** 지급 완료!)`
         : '';
       content = `🎉 **${g.prize_text}** 당첨 발표!\n축하합니다 ${mentions}${prizeMsg}\n🎁 상품 수령은 호스트 <@${g.host_id}> 에게 문의하세요!`;
+      if (loanRepays.length > 0) {
+        const repayLines = loanRepays.map(r =>
+          `<@${r.id}> **-${r.paid.toLocaleString()}P**` + (r.done ? ' → 🎉 완납!' : ` (잔여 ${r.owedAfter.toLocaleString()}P)`));
+        content += `\n💳 대출 자동상환: ${repayLines.join(' · ')}`;
+      }
     }
     await ch.send({
       content,
