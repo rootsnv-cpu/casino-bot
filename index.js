@@ -1552,14 +1552,64 @@ async function handleBankLoanButton(interaction, customId) {
     return interaction.showModal(modal).catch(() => {});
   }
 
-  // 🏦 대출받기
+  // 🏦 대출받기 → 조건/유의사항 확인 화면 (동의 후 실행)
   if (customId === 'bankloan_take') {
     try { await interaction.deferReply({ flags: 64 }); } catch { return; }
     if (require('./src/freeze').isFrozen(discordId)) {
       return interaction.editReply('🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.');
     }
+    const pre = bankLoan.precheckLoan(discordId);
+    if (!pre.ok) return interaction.editReply(pre.msg);
+
+    const { cfg, score, tier, amount, ratePerDay } = pre.terms;
+    const confirmEmbed = new EmbedBuilder()
+      .setColor(0xf59e0b)
+      .setTitle('🏦 셀프 대출 신청 확인')
+      .setDescription('아래 조건과 유의사항을 확인하고 **동의하고 대출받기**를 눌러주세요.')
+      .addFields(
+        {
+          name: '📋 내 대출 조건',
+          value:
+            `📊 신용등급 **${tier.emoji} ${tier.name}** (${score}점)\n` +
+            `💰 대출금 **${amount.toLocaleString()}P** · 일 이자 **${(ratePerDay * 100).toFixed(2)}%** (단리 누적)\n` +
+            `⏰ 상환 권장기한 **${cfg.dueDays}일**`,
+          inline: false,
+        },
+        {
+          name: '⚠️ 유의사항',
+          value:
+            `• 대출 실행 즉시 신용점수 **-10**\n` +
+            `• 상환 완료 전까지 잭팟·범프·출석 등 **모든 이벤트 적립의 ${Math.round(cfg.autoRepayRatio * 100)}%**가 자동 상환됩니다\n` +
+            `• 권장기한 초과 시 🔴 **연체** — 신용점수 매일 **-${creditSys.OVERDUE_DAILY_PENALTY}** + 뽀찌 하루 3회 제한\n` +
+            `• 이자는 매일 계속 쌓입니다 — 오래 끌수록 손해!\n` +
+            `• 🚫 **어뷰징 방지**: 완납 신용 보너스는 **1일 이상 보유 + 주 1회**만 지급 — 즉시상환 반복 시 신용점수만 깎입니다\n` +
+            `• **1인 1대출** — 완납 전 추가 대출 불가`,
+          inline: false,
+        },
+      )
+      .setFooter({ text: '이 화면은 본인에게만 보여요 · 취소해도 불이익 없음' })
+      .setTimestamp();
+
+    const confirmRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('bankloan_confirm').setLabel('✅ 동의하고 대출받기').setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId('bankloan_cancel').setLabel('❌ 취소').setStyle(ButtonStyle.Secondary),
+    );
+    return interaction.editReply({ embeds: [confirmEmbed], components: [confirmRow] });
+  }
+
+  // ❌ 대출 신청 취소 (확인 화면)
+  if (customId === 'bankloan_cancel') {
+    return interaction.update({ content: '❌ 대출 신청을 취소했어요. 필요할 때 언제든 다시 눌러주세요!', embeds: [], components: [] }).catch(() => {});
+  }
+
+  // ✅ 동의 → 대출 실행 (확인 화면)
+  if (customId === 'bankloan_confirm') {
+    try { await interaction.deferUpdate(); } catch { return; }
+    if (require('./src/freeze').isFrozen(discordId)) {
+      return interaction.editReply({ content: '🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.', embeds: [], components: [] });
+    }
     const res = bankLoan.takeLoan(discordId, interaction.user.username);
-    if (!res.ok) return interaction.editReply(res.msg);
+    if (!res.ok) return interaction.editReply({ content: res.msg, embeds: [], components: [] });
 
     const dueTs = Math.floor(Date.now() / 1000) + res.dueDays * 86400;
     const user = queries.getUser.get(discordId);
@@ -1581,7 +1631,7 @@ async function handleBankLoanButton(interaction, customId) {
       )
       .setFooter({ text: '💳 상환하기 버튼으로 언제든 조기 상환 가능 — 빨리 갚을수록 신용 보너스 UP! (1일 이상 보유·주 1회)' })
       .setTimestamp();
-    return interaction.editReply({ embeds: [embed] });
+    return interaction.editReply({ content: '', embeds: [embed], components: [] });
   }
 }
 

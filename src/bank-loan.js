@@ -52,9 +52,10 @@ function isOverdue(discordId) {
   return (Date.now() / 1000 - loan.created_at) > dueDays * 86400;
 }
 
-// ─── 대출 실행 (버튼 → 즉시 지급, 승인 단계 없음) ───
-function takeLoan(discordId, username) {
-  const { cfg, score, tier, amount, ratePerDay } = getTerms(discordId);
+// ─── 대출 사전 검증 (실행 없음 — 확인 화면/실행 공용) ───
+function precheckLoan(discordId) {
+  const terms = getTerms(discordId);
+  const { cfg, score, tier, amount } = terms;
 
   if (!cfg.enabled) return { ok: false, msg: '❌ 셀프 대출이 현재 비활성화되어 있습니다.' };
   if (tier.limitMult === 0 || amount <= 0) {
@@ -80,6 +81,15 @@ function takeLoan(discordId, username) {
   if (!bank || bank.balance < amount) {
     return { ok: false, msg: '😱 운영기금이 부족해서 대출을 내드릴 수 없어요! 기금이 채워지면 다시 시도해주세요 🙏' };
   }
+
+  return { ok: true, terms };
+}
+
+// ─── 대출 실행 (확인 화면에서 동의 후 호출) ───
+function takeLoan(discordId, username) {
+  const pre = precheckLoan(discordId);
+  if (!pre.ok) return pre;
+  const { cfg, score, tier, amount, ratePerDay } = pre.terms;
 
   let user = queries.getUser.get(discordId);
   if (!user) {
@@ -209,5 +219,5 @@ function autoRepayLine(r) {
 
 module.exports = {
   getConfig, getTerms, getActiveBankLoan, owedOf, isOverdue,
-  takeLoan, repay, autoRepay, autoRepayLine, autoRepayMany, autoRepaySummaryField,
+  precheckLoan, takeLoan, repay, autoRepay, autoRepayLine, autoRepayMany, autoRepaySummaryField,
 };
