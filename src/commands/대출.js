@@ -93,9 +93,10 @@ module.exports = {
           repayField,
           ...(note ? [{ name: '메모', value: note, inline: false }] : []),
         )
-        .setDescription(lenderId
+        .setDescription((lenderId
           ? `<@${lenderId}>님이 승인하거나 관리자가 /admin 대출승인 을 실행해야 지급됩니다. (ID: ${loanId})`
           : `관리자가 /admin 대출승인 을 실행해야 지급됩니다. (ID: ${loanId})`)
+          + `\n⚡ 대출 진행 중엔 적립(잭팟·범프·출석 등)의 **${Math.round(require('../bank-loan').getConfig().autoRepayRatio * 100)}%**가 자동 상환됩니다.`)
         .setTimestamp();
 
       const row = new ActionRowBuilder().addComponents(
@@ -146,7 +147,7 @@ module.exports = {
       const embed = new EmbedBuilder()
         .setColor(0x6366f1)
         .setTitle('💳 대출 제의')
-        .setDescription(`<@${discordId}>님이 <@${targetUser.id}>님에게 대출을 제의했습니다.\n수락하면 즉시 지급됩니다.`)
+        .setDescription(`<@${discordId}>님이 <@${targetUser.id}>님에게 대출을 제의했습니다.\n수락하면 즉시 지급됩니다.\n⚡ 대출 진행 중엔 적립(잭팟·범프·출석 등)의 **${Math.round(require('../bank-loan').getConfig().autoRepayRatio * 100)}%**가 자동 상환됩니다.`)
         .addFields(
           { name: '대출 ID', value: `#${loanId}`, inline: true },
           { name: '금액',    value: `${amount.toLocaleString()}P`, inline: true },
