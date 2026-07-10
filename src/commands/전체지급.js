@@ -4,6 +4,7 @@ const {
   SlashCommandBuilder, EmbedBuilder,
   StringSelectMenuBuilder, ActionRowBuilder,
   ModalBuilder, TextInputBuilder, TextInputStyle,
+  ButtonBuilder, ButtonStyle,
 } = require('discord.js');
 const { db, queries } = require('../database');
 const { BANK_BOT_ID, ensureBankAccount } = require('../bank');
@@ -28,19 +29,63 @@ module.exports = {
 
     try { await interaction.deferReply(); } catch { return; }
 
-    // ── 포인트 모드: 운영기금 → 전원 균등 지급 ──
+    // ── 포인트 모드: 운영기금 → 현재 서버 멤버 균등 지급 (탈퇴자 제외) ──
     if (interaction.options.getString('종류') === 'point') {
       const amount = interaction.options.getInteger('금액');
       if (!amount) return interaction.editReply('❌ 포인트 지급은 `금액` 옵션이 필요합니다. 예: `/전체지급 종류:포인트 금액:1000`');
 
       ensureBankAccount(db, queries);
-      const recipients = db.prepare('SELECT discord_id FROM users WHERE discord_id != ?').all(BANK_BOT_ID);
+
+      // 현재 서버 멤버만 (탈퇴자 제외, 봇 제외)
+      let memberIds;
+      try {
+        const members = await interaction.guild.members.fetch();
+        memberIds = new Set(members.filter(m => !m.user.bot).map(m => m.id));
+      } catch (e) {
+        return interaction.editReply('❌ 서버 멤버 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.');
+      }
+      const recipients = db.prepare('SELECT discord_id FROM users WHERE discord_id != ?').all(BANK_BOT_ID)
+        .filter(r => memberIds.has(r.discord_id));
       if (!recipients.length) return interaction.editReply('📭 지급 대상 유저가 없습니다.');
 
       const total = amount * recipients.length;
       const bank  = queries.getUser.get(BANK_BOT_ID);
       if (!bank || bank.balance < total) {
         return interaction.editReply(`❌ 운영기금 부족. 필요: **${total.toLocaleString()}P** (${amount.toLocaleString()}P × ${recipients.length}명) | 현재: **${(bank ? bank.balance : 0).toLocaleString()}P**`);
+      }
+
+      // ── 실행 전 확인 창 ──
+      const goId = `massgive_pt_go_${interaction.id}`;
+      const noId = `massgive_pt_no_${interaction.id}`;
+      const confirmEmbed = new EmbedBuilder()
+        .setColor(0xf59e0b)
+        .setTitle('💰 전체 포인트 지급 — 확인')
+        .setDescription('아래 내용으로 지급합니다. 진행할까요?')
+        .addFields(
+          { name: '대상 인원', value: `**${recipients.length.toLocaleString()}명** (현재 서버 멤버, 탈퇴자·봇 제외)`, inline: false },
+          { name: '1인당',     value: `${amount.toLocaleString()}P`, inline: true },
+          { name: '총 차출액', value: `**${total.toLocaleString()}P**`, inline: true },
+          { name: '운영기금',  value: `${bank.balance.toLocaleString()}P → **${(bank.balance - total).toLocaleString()}P**`, inline: true },
+        )
+        .setTimestamp();
+      const confirmRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(goId).setLabel('✅ 지급 진행').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(noId).setLabel('❌ 취소').setStyle(ButtonStyle.Danger),
+      );
+      const confirmMsg = await interaction.editReply({ embeds: [confirmEmbed], components: [confirmRow] });
+      const click = await confirmMsg.awaitMessageComponent({
+        filter: i => i.user.id === interaction.user.id && (i.customId === goId || i.customId === noId),
+        time: 60_000,
+      }).catch(() => null);
+      if (!click || click.customId === noId) {
+        return interaction.editReply({ content: click ? '🚫 지급이 취소됐습니다.' : '⏰ 시간 초과로 취소됐습니다.', embeds: [], components: [] });
+      }
+      try { await click.deferUpdate(); } catch {}
+
+      // 확인 대기 중 기금 변동 대비 재검증
+      const bankNow = queries.getUser.get(BANK_BOT_ID);
+      if (!bankNow || bankNow.balance < total) {
+        return interaction.editReply({ content: `❌ 운영기금 부족 (확인 중 잔액 변동). 필요: **${total.toLocaleString()}P** | 현재: **${(bankNow ? bankNow.balance : 0).toLocaleString()}P**`, embeds: [], components: [] });
       }
 
       db.transaction(() => {
@@ -67,9 +112,9 @@ module.exports = {
           { name: '총 지급액',  value: `**${total.toLocaleString()}P**`, inline: true },
           { name: '운영기금 잔액', value: `${bankAfter.balance.toLocaleString()}P`, inline: true },
         )
-        .setFooter({ text: `지급자: ${interaction.user.tag} · 🔒 봇 소유자 전용 · 운영기금 차감` })
+        .setFooter({ text: `지급자: ${interaction.user.tag} · 🔒 봇 소유자 전용 · 운영기금 차감 · 탈퇴자 제외` })
         .setTimestamp();
-      return interaction.editReply({ embeds: [embed] });
+      return interaction.editReply({ embeds: [embed], components: [] });
     }
 
     const items = queries.getAllShopItems.all();

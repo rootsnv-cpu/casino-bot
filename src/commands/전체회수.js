@@ -4,6 +4,7 @@ const {
   SlashCommandBuilder, EmbedBuilder,
   StringSelectMenuBuilder, ActionRowBuilder,
   ModalBuilder, TextInputBuilder, TextInputStyle,
+  ButtonBuilder, ButtonStyle,
 } = require('discord.js');
 const { db, queries } = require('../database');
 const { BANK_BOT_ID, ensureBankAccount } = require('../bank');
@@ -28,23 +29,69 @@ module.exports = {
 
     try { await interaction.deferReply(); } catch { return; }
 
-    // ── 포인트 모드: 전원에게서 걷어 운영기금 귀속 ──
+    // ── 포인트 모드: 현재 서버 멤버에게서 걷어 운영기금 귀속 (탈퇴자 제외) ──
     if (interaction.options.getString('종류') === 'point') {
       const amount = interaction.options.getInteger('금액');
       if (!amount) return interaction.editReply('❌ 포인트 회수는 `금액` 옵션이 필요합니다. 예: `/전체회수 종류:포인트 금액:1000`');
 
       ensureBankAccount(db, queries);
-      const holders = db.prepare('SELECT discord_id, id, balance FROM users WHERE discord_id != ? AND balance > 0').all(BANK_BOT_ID);
+
+      // 현재 서버 멤버만 (탈퇴자 제외, 봇 제외)
+      let memberIds;
+      try {
+        const members = await interaction.guild.members.fetch();
+        memberIds = new Set(members.filter(m => !m.user.bot).map(m => m.id));
+      } catch (e) {
+        return interaction.editReply('❌ 서버 멤버 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.');
+      }
+      const holders = db.prepare('SELECT discord_id, id, balance FROM users WHERE discord_id != ? AND balance > 0').all(BANK_BOT_ID)
+        .filter(u => memberIds.has(u.discord_id));
       if (!holders.length) return interaction.editReply('📭 회수 대상 유저가 없습니다.');
+
+      // 예상 회수액 (잔액 부족 유저는 잔액만큼)
+      const expected = holders.reduce((s, u) => s + Math.min(u.balance, amount), 0);
+      const fullCnt  = holders.filter(u => u.balance >= amount).length;
+      const bank     = queries.getUser.get(BANK_BOT_ID);
+
+      // ── 실행 전 확인 창 ──
+      const goId = `massrevoke_pt_go_${interaction.id}`;
+      const noId = `massrevoke_pt_no_${interaction.id}`;
+      const confirmEmbed = new EmbedBuilder()
+        .setColor(0xf59e0b)
+        .setTitle('💸 전체 포인트 회수 — 확인')
+        .setDescription('아래 내용으로 회수합니다. 진행할까요?')
+        .addFields(
+          { name: '대상 인원', value: `**${holders.length.toLocaleString()}명** (현재 서버 멤버 중 잔액 보유자, 탈퇴자·봇 제외)`, inline: false },
+          { name: '1인당',     value: `${amount.toLocaleString()}P (부족 시 잔액만큼)`, inline: true },
+          { name: '예상 회수액', value: `**${expected.toLocaleString()}P** (전액 가능 ${fullCnt.toLocaleString()}명)`, inline: true },
+          { name: '운영기금',  value: `${bank.balance.toLocaleString()}P → **${(bank.balance + expected).toLocaleString()}P**`, inline: true },
+        )
+        .setTimestamp();
+      const confirmRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(goId).setLabel('✅ 회수 진행').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(noId).setLabel('❌ 취소').setStyle(ButtonStyle.Secondary),
+      );
+      const confirmMsg = await interaction.editReply({ embeds: [confirmEmbed], components: [confirmRow] });
+      const click = await confirmMsg.awaitMessageComponent({
+        filter: i => i.user.id === interaction.user.id && (i.customId === goId || i.customId === noId),
+        time: 60_000,
+      }).catch(() => null);
+      if (!click || click.customId === noId) {
+        return interaction.editReply({ content: click ? '🚫 회수가 취소됐습니다.' : '⏰ 시간 초과로 취소됐습니다.', embeds: [], components: [] });
+      }
+      try { await click.deferUpdate(); } catch {}
 
       let totalCollected = 0, affected = 0;
       db.transaction(() => {
-        const upd = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?');
+        const getBal = db.prepare('SELECT balance FROM users WHERE discord_id = ?');
+        const upd    = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?');
         for (const u of holders) {
-          const take = Math.min(u.balance, amount);
+          // 확인 대기 중 잔액 변동 대비 — 실행 시점 잔액 기준
+          const row = getBal.get(u.discord_id);
+          const take = Math.min(row ? row.balance : 0, amount);
           if (take <= 0) continue;
           upd.run(take, u.discord_id);
-          queries.logTransaction.run(u.id, 'mass_collect', -take, u.balance - take, '전체회수 (운영기금 귀속)', null);
+          queries.logTransaction.run(u.id, 'mass_collect', -take, (row.balance - take), '전체회수 (운영기금 귀속)', null);
           totalCollected += take;
           affected++;
         }
@@ -64,9 +111,9 @@ module.exports = {
           { name: '총 회수액',  value: `**${totalCollected.toLocaleString()}P**`, inline: true },
           { name: '운영기금 잔액', value: `${bankAfter.balance.toLocaleString()}P`, inline: true },
         )
-        .setFooter({ text: `회수자: ${interaction.user.tag} · 🔒 봇 소유자 전용 · 운영기금 귀속` })
+        .setFooter({ text: `회수자: ${interaction.user.tag} · 🔒 봇 소유자 전용 · 운영기금 귀속 · 탈퇴자 제외` })
         .setTimestamp();
-      return interaction.editReply({ embeds: [embed] });
+      return interaction.editReply({ embeds: [embed], components: [] });
     }
 
     const items = queries.getAllShopItems.all();
