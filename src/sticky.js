@@ -4,9 +4,18 @@ const { EmbedBuilder } = require('discord.js');
 
 const STICKY_CHANNEL_ID = '1513554970992181345';
 const COOLDOWN_MS = 5000;
+// 메시지 N개마다 스티키 갱신 (사이클마다 3~5 랜덤)
+const MIN_MSGS = 3;
+const MAX_MSGS = 5;
+
+function pickThreshold() {
+  return MIN_MSGS + Math.floor(Math.random() * (MAX_MSGS - MIN_MSGS + 1));
+}
 
 let lastStickyId = null;
 let lastPostedAt = 0;
+let msgCount = 0;
+let nextThreshold = pickThreshold();
 
 function buildStickyEmbed() {
   return new EmbedBuilder()
@@ -84,11 +93,15 @@ async function initSticky(client) {
       const sent = await channel.send({ embeds: [buildStickyEmbed()] });
       lastStickyId = sent.id;
       lastPostedAt = Date.now();
+      msgCount = 0;
+      nextThreshold = pickThreshold();
       console.log('[Sticky] 내용 갱신 재전송:', sent.id);
     } else {
       const sent = await channel.send({ embeds: [buildStickyEmbed()] });
       lastStickyId = sent.id;
       lastPostedAt = Date.now();
+      msgCount = 0;
+      nextThreshold = pickThreshold();
       console.log('[Sticky] 초기 전송:', sent.id);
     }
   } catch (e) {
@@ -101,7 +114,12 @@ async function handleStickyMessage(msg) {
   // 스티키 자기 자신만 스킵 (봇 전체 스킵 X — 게임결과/잭팟 등도 갱신 트리거)
   if (msg.embeds?.[0]?.data?.title === '💸 포인트가 부족하다면?') return;
 
+  // 메시지 3~5개(랜덤) 쌓일 때마다 갱신
+  msgCount++;
+  if (msgCount < nextThreshold) return;
+
   const now = Date.now();
+  // 쿨다운 중엔 카운트 유지 — 다음 메시지에서 재시도
   if (now - lastPostedAt < COOLDOWN_MS) return;
 
   try {
@@ -112,7 +130,9 @@ async function handleStickyMessage(msg) {
     const sent = await msg.channel.send({ embeds: [buildStickyEmbed()] });
     lastStickyId = sent.id;
     lastPostedAt = Date.now();
-    console.log('[Sticky] 갱신:', sent.id, '← 트리거:', msg.author.username);
+    msgCount = 0;
+    nextThreshold = pickThreshold();
+    console.log('[Sticky] 갱신:', sent.id, '← 트리거:', msg.author.username, '| 다음 갱신까지', nextThreshold + '개');
   } catch (e) {
     console.error('[Sticky] handle error:', e);
   }

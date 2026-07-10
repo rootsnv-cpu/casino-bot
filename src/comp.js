@@ -69,7 +69,7 @@ function computeTurnover(since) {
         UNION ALL
         SELECT u.discord_id AS did, -tr.amount AS t
           FROM transactions tr JOIN users u ON u.id = tr.user_id
-         WHERE tr.type = 'scratch_lose' AND tr.description = '로또 구매' AND tr.created_at >= @since
+         WHERE tr.type = 'scratch_lose' AND tr.description LIKE '로또 구매%' AND tr.created_at >= @since
      ) GROUP BY did HAVING turnover > 0`
   ).all({ since });
 }

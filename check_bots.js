@@ -5,7 +5,7 @@ const db = new Database('/opt/casino-bot/data/casino.db', { readonly: true });
 const OWNER_ID    = '1476855845454217399';
 const CLIENT_ID   = '1504131193157849118'; // 카지노봇 자신
 const GUILD_ID    = '1513554970304319528';
-const USER_GUILD  = '1513554970992181339'; // 이든이 말한 서버 ID
+const USER_GUILD  = '1513554970992181339'; // 대상 서버 ID
 
 console.log('=== 봇 계정 DB 조회 ===');
 // CLIENT_ID(카지노봇) DB에 있나?
@@ -29,7 +29,7 @@ for (const u of top10) {
 console.log('');
 console.log('=== 서버 ID 비교 ===');
 console.log('.env GUILD_ID:', GUILD_ID);
-console.log('이든 서버 ID:', USER_GUILD);
+console.log('서버 ID:', USER_GUILD);
 console.log('일치?', GUILD_ID === USER_GUILD ? '✅ 같음' : '❌ 다름!');
 
 db.close();

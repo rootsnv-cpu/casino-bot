@@ -193,6 +193,19 @@ function initGameSchema(db) {
       symbols    TEXT    NOT NULL,
       created_at INTEGER DEFAULT (unixepoch())
     );
+    CREATE TABLE IF NOT EXISTS highlow_games (
+      discord_id TEXT PRIMARY KEY,
+      bet        INTEGER NOT NULL,
+      card       TEXT    NOT NULL,
+      rank       INTEGER NOT NULL,
+      mult       REAL    NOT NULL DEFAULT 1,
+      steps      INTEGER NOT NULL DEFAULT 0,
+      history    TEXT    NOT NULL DEFAULT '[]',
+      channel_id TEXT,
+      message_id TEXT,
+      created_at INTEGER DEFAULT (unixepoch()),
+      updated_at INTEGER DEFAULT (unixepoch())
+    );
     CREATE TABLE IF NOT EXISTS attendance (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       discord_id  TEXT    NOT NULL,
@@ -445,6 +458,13 @@ function buildGameQueries(db) {
     hasScratchTicket:    db.prepare('SELECT 1 FROM scratch_tickets WHERE discord_id = ? AND created_at > unixepoch() - 60'),
     setScratchTicket:    db.prepare('INSERT OR REPLACE INTO scratch_tickets (discord_id, bet, symbols) VALUES (?, ?, ?)'),
     deleteScratchTicket: db.prepare('DELETE FROM scratch_tickets WHERE discord_id = ?'),
+    // HighLow
+    getHighlow:      db.prepare('SELECT * FROM highlow_games WHERE discord_id = ?'),
+    setHighlow:      db.prepare('INSERT OR REPLACE INTO highlow_games (discord_id, bet, card, rank, mult, steps, history, channel_id, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    updateHighlow:   db.prepare('UPDATE highlow_games SET card = ?, rank = ?, mult = ?, steps = ?, history = ?, updated_at = unixepoch() WHERE discord_id = ?'),
+    touchHighlowMsg: db.prepare('UPDATE highlow_games SET channel_id = ?, message_id = ? WHERE discord_id = ?'),
+    deleteHighlow:   db.prepare('DELETE FROM highlow_games WHERE discord_id = ?'),
+    getStaleHighlow: db.prepare('SELECT * FROM highlow_games WHERE updated_at <= ?'),
     // Game Stats
     logGameStat:     db.prepare('INSERT INTO game_stats (discord_id, game_type, result, amount, payout) VALUES (?, ?, ?, ?, ?)'),
     getStatsByGame:  db.prepare('SELECT game_type, result, COUNT(*) as cnt, SUM(amount) as total_bet, SUM(payout) as total_payout FROM game_stats WHERE discord_id = ? GROUP BY game_type, result'),

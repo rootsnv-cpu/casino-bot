@@ -11,7 +11,8 @@ function buildRows() {
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId('prog_cfg_basic').setLabel('기본설정').setEmoji('⚙️').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId('prog_cfg_rates').setLabel('게임별 적립률').setEmoji('📊').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId('prog_cfg_rates').setLabel('적립률(테이블)').setEmoji('📊').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId('prog_cfg_rates2').setLabel('적립률(미니게임)').setEmoji('🎲').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId('prog_cfg_dist').setLabel('등수 분배').setEmoji('🏆').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId('prog_adjust').setLabel('상금 조정').setEmoji('⚖️').setStyle(ButtonStyle.Secondary),
     ),

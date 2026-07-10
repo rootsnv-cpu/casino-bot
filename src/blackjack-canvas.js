@@ -349,4 +349,4 @@ function drawBlackjackCanvas(opts) {
   return canvas.toBuffer('image/png');
 }
 
-module.exports = { drawBlackjackCanvas };
+module.exports = { drawBlackjackCanvas, drawCard };

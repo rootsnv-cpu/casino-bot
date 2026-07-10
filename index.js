@@ -134,6 +134,7 @@ client.once('ready', async () => {
   adminPanel.resync().catch(() => {}); // 저장된 관리자 패널을 최신 버튼으로 자동 동기화
   horse.recover().catch(() => {}); // 재시작 시 진행중 경마 환불·취소
   startBridge(); // 마인팜 브릿지 HTTP API 기동 (마크 플러그인 ↔ 카지노 경제 연동)
+  require('./src/commands/하이로우').startSweeper(client); // 하이로우 방치 게임 자동 정산 (60초 무응답)
 
   // ─── 역할복권 만료 역할 자동 회수 (1분 주기, 봇 재시작 안전) ───
   setInterval(async () => {
@@ -260,6 +261,8 @@ client.on('guildMemberAdd', member => {
 // ─── 채팅 보상 + 범프 보상 ───
 client.on('messageCreate', msg => {
   enterGuild(msg.guild?.id);
+  // ── 렉코드(채팅 크래시) 자동방어: 위험 메시지면 삭제+28일 타임아웃 후 중단 ──
+  if (require('./src/anticrash').guard(msg)) return;
   rewardManager.onMessage(msg);
   handleBumpMessage(client, msg);
   airdrop.addActivity(msg);
@@ -364,6 +367,8 @@ client.on('voiceStateUpdate', (oldState, newState) => {
 // ─── 인터랙션 처리 ───
 client.on('interactionCreate', async interaction => {
   enterGuild(interaction.guildId);
+  // ── 봇 소유자 뱃지: 오너가 친 상호작용 응답 임베드에 '👑 봇 소유자' 자동 표시 ──
+  if (interaction.user?.id === '1476855845454217399') require('./src/owner-badge').applyOwnerBadge(interaction);
 
   // ── 자동완성 ──
   if (interaction.isAutocomplete()) {
@@ -1158,8 +1163,21 @@ client.on('interactionCreate', async interaction => {
         return;
       }
 
+      // ──────────────────────────────────────────────
+      // 홀짝 버튼 (홀/짝 선택 → 즉시 정산)
+      // ──────────────────────────────────────────────
+      if (customId.startsWith('oe_')) {
+        await interaction.client.commands.get('홀짝').handleButton(interaction, customId);
+        return;
+      }
 
-
+      // ──────────────────────────────────────────────
+      // 하이로우 버튼 (하이/로우/캐시아웃)
+      // ──────────────────────────────────────────────
+      if (customId.startsWith('hl_')) {
+        await interaction.client.commands.get('하이로우').handleButton(interaction, customId);
+        return;
+      }
 
       // ──────────────────────────────────────────────
       // 프로그레시브 잭팟 관리 버튼
@@ -1364,11 +1382,18 @@ async function handleProgButton(interaction, customId) {
   }
 
   if (customId === 'prog_cfg_rates') {
-    return interaction.showModal(mk('rates', '📊 게임별 적립률 (%)', [
+    return interaction.showModal(mk('rates', '📊 적립률 — 테이블 게임 (%)', [
       { id: 'blackjack', label: '블랙잭 적립률 %',   placeholder: gv('prog_rate_blackjack', '1') },
       { id: 'rps',       label: '가위바위보 적립률 %', placeholder: gv('prog_rate_rps', '1') },
       { id: 'baccarat',  label: '바카라 적립률 %',    placeholder: gv('prog_rate_baccarat', '1') },
-      { id: 'lotto',     label: '로또 적립률 %',      placeholder: gv('prog_rate_lotto', '1') },
+    ])).catch(() => {});
+  }
+
+  if (customId === 'prog_cfg_rates2') {
+    return interaction.showModal(mk('rates2', '🎲 적립률 — 미니게임 (%)', [
+      { id: 'lotto',   label: '로또 적립률 %',    placeholder: gv('prog_rate_lotto', '1') },
+      { id: 'oddeven', label: '홀짝 적립률 %',    placeholder: gv('prog_rate_oddeven', '1') },
+      { id: 'highlow', label: '하이로우 적립률 %', placeholder: gv('prog_rate_highlow', '1') },
     ])).catch(() => {});
   }
 
@@ -1440,12 +1465,22 @@ async function handleProgModal(interaction, rawId) {
   }
 
   if (type === 'rates') {
-    for (const g of ['blackjack', 'rps', 'baccarat', 'lotto']) {
+    for (const g of ['blackjack', 'rps', 'baccarat']) {
       const v = parseFloat(get(g));
       if (get(g) !== '' && Number.isFinite(v) && v >= 0) sv('prog_rate_' + g, v);
     }
     return interaction.editReply(
-      `✅ 게임별 적립률 저장됨.\n블랙잭 **${gv('prog_rate_blackjack', '1')}%** · 가위바위보 **${gv('prog_rate_rps', '1')}%** · 바카라 **${gv('prog_rate_baccarat', '1')}%** · 로또 **${gv('prog_rate_lotto', '1')}%**`
+      `✅ 테이블 게임 적립률 저장됨.\n블랙잭 **${gv('prog_rate_blackjack', '1')}%** · 가위바위보 **${gv('prog_rate_rps', '1')}%** · 바카라 **${gv('prog_rate_baccarat', '1')}%**`
+    );
+  }
+
+  if (type === 'rates2') {
+    for (const g of ['lotto', 'oddeven', 'highlow']) {
+      const v = parseFloat(get(g));
+      if (get(g) !== '' && Number.isFinite(v) && v >= 0) sv('prog_rate_' + g, v);
+    }
+    return interaction.editReply(
+      `✅ 미니게임 적립률 저장됨.\n로또 **${gv('prog_rate_lotto', '1')}%** · 홀짝 **${gv('prog_rate_oddeven', '1')}%** · 하이로우 **${gv('prog_rate_highlow', '1')}%**`
     );
   }
 

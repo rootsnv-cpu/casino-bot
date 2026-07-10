@@ -5,15 +5,15 @@ const {
 } = require('discord.js');
 const { db, queries } = require('../database');
 
-// 세후 RTP ≈ 76.5% (2026-07-08 상향: 🎰페어 1.5→1.8, 🍋페어 1.2→1.5, 🍊페어 0→0.5 위로금)
+// 세후 RTP ≈ 90.0% (2026-07-10 개편: 트리플 전면 상향 💎200x/7️⃣77x/🍀30x/⭐15x/🎰6x/🍋4x/🍊2.5x, 페어 조정. 세전 ≈ 92.5%, 세금은 순이익 5%)
 const SYMBOLS = [
-  { emoji: '💎', weight: 3,  tripleX: 100, pairX: 8   },
-  { emoji: '7️⃣', weight: 5,  tripleX: 50,  pairX: 5   },
-  { emoji: '🍀', weight: 8,  tripleX: 20,  pairX: 3   },
-  { emoji: '⭐', weight: 12, tripleX: 10,  pairX: 2   },
-  { emoji: '🎰', weight: 17, tripleX: 5,   pairX: 1.8 },
-  { emoji: '🍋', weight: 25, tripleX: 3,   pairX: 1.5 },
-  { emoji: '🍊', weight: 30, tripleX: 2,   pairX: 0.5 },
+  { emoji: '💎', weight: 3,  tripleX: 200, pairX: 9   },
+  { emoji: '7️⃣', weight: 5,  tripleX: 77,  pairX: 6   },
+  { emoji: '🍀', weight: 8,  tripleX: 30,  pairX: 4   },
+  { emoji: '⭐', weight: 12, tripleX: 15,  pairX: 2.5 },
+  { emoji: '🎰', weight: 17, tripleX: 6,   pairX: 2   },
+  { emoji: '🍋', weight: 25, tripleX: 4,   pairX: 1.7 },
+  { emoji: '🍊', weight: 30, tripleX: 2.5, pairX: 0.5 },
 ];
 
 const TOTAL_WEIGHT = SYMBOLS.reduce((s, sym) => s + sym.weight, 0);
@@ -94,7 +94,7 @@ module.exports = {
         { name: '베팅', value: qty > 1 ? `${bet.toLocaleString()}P × ${qty}장 = **${total.toLocaleString()}P**` : `${bet.toLocaleString()}P`, inline: true },
         { name: '잔액', value: `${newUser.balance.toLocaleString()}P`, inline: true },
       )
-      .setFooter({ text: '💎 3개=100x │ 7️⃣ 3개=50x │ 🍀 3개=20x │ ⭐ 3개=10x │ 🎰 3개=5x' })
+      .setFooter({ text: '💎 3개=200x │ 7️⃣ 3개=77x │ 🍀 3개=30x │ ⭐ 3개=15x │ 🎰 3개=6x' })
       .setTimestamp();
 
     await interaction.editReply({ embeds: [embed], components: [row] });

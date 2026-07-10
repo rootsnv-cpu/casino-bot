@@ -34,6 +34,8 @@ const GAME_TYPES = [
   'rps_lose', 'rps_win', 'rps_draw', 'rps_refund',
   'prag_bet', 'prag_settle',
   'scratch_lose', 'scratch_win',
+  'oddeven_bet', 'oddeven_win',
+  'highlow_bet', 'highlow_win', 'highlow_refund',
 ];
 const WINDOW_SEC = 86400; // 24h
 
