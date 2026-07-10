@@ -161,8 +161,8 @@ function repay(discordId, amount, sourceLabel) {
 
 // ─── 자동 상환 (잭팟/범프/출석 적립 훅) ───
 // reward: 방금 지급된 적립액의 일정 비율(기본 50%)을 컷.
-// 셀프대출(운영기금) 우선 상환, 남은 컷은 유저간 대출(오래된 순)로 이어짐.
-// 상환된 게 없으면 null 반환.
+// 운영기금 대출(셀프/관리자, lender=은행봇) 우선 순차 상환,
+// 남은 컷은 유저간 대출(오래된 순)로 이어짐. 상환된 게 없으면 null 반환.
 function autoRepay(discordId, reward, sourceLabel) {
   try {
     if (!reward || reward <= 0) return null;
@@ -178,12 +178,13 @@ function autoRepay(discordId, reward, sourceLabel) {
     let totalPaid = 0;
     let creditRes = null;
 
-    // 1) 셀프대출(운영기금) 우선
-    if (getActiveBankLoan(discordId)) {
+    // 1) 운영기금 대출(셀프/관리자) 우선 — 여러 건이면 컷 소진까지 순차
+    while (avail > 0 && getActiveBankLoan(discordId)) {
       const r = repay(discordId, avail, sourceLabel);
-      if (r.ok) {
-        totalPaid += r.paid;
-        avail -= r.paid;
+      if (!r.ok || !r.paid) break;
+      totalPaid += r.paid;
+      avail -= r.paid;
+      if (!creditRes) {
         if (!r.done) creditRes = credit.addScore(discordId, 2, `자동상환 성실 (${sourceLabel})`);
         else if (r.credit) creditRes = r.credit; // 완납 보너스 표시
       }
@@ -192,14 +193,16 @@ function autoRepay(discordId, reward, sourceLabel) {
     // 2) 남은 컷 → 유저간 대출 (오래된 순, 상환금은 빌려준 유저에게 자동 입금)
     if (avail > 0) {
       const loansMod = require('./loans');
+      let userPaid = 0;
       for (const ln of getActiveUserLoans(discordId)) {
         if (avail <= 0) break;
         const res = loansMod.repayLoan(ln.id, discordId, avail);
         if (!res.ok) break;
-        totalPaid += res.paid;
+        userPaid += res.paid;
         avail -= res.paid;
       }
-      if (totalPaid > 0 && !creditRes) {
+      totalPaid += userPaid;
+      if (userPaid > 0 && !creditRes) {
         creditRes = credit.addScore(discordId, 2, `자동상환 성실 (${sourceLabel})`);
       }
     }
