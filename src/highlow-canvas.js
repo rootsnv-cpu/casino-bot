@@ -66,9 +66,9 @@ function drawHighlowCanvas(opts) {
   hist.forEach((h, i) => {
     const x = stripX + i * (SW + GAP);
     drawCard(ctx, h.c, x, stripY, SW, SH, false);
-    ctx.fillStyle = h.p === 'H' ? '#4ade80' : '#f87171';
+    ctx.fillStyle = h.p === 'H' ? '#4ade80' : h.p === 'T' ? '#fbbf24' : '#f87171';
     ctx.font = 'bold 15px sans-serif';
-    ctx.fillText(h.p === 'H' ? '▲' : '▼', x + SW / 2, stripY - 8);
+    ctx.fillText(h.p === 'H' ? '▲' : h.p === 'T' ? '◆' : '▼', x + SW / 2, stripY - 8);
   });
 
   // 히스토리 → 현재 카드 화살표

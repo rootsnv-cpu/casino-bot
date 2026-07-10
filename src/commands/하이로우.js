@@ -28,13 +28,18 @@ function payoutOf(st) { return Math.floor(st.bet * st.mult); }
 function buttonsFor(userId, st) {
   const mh = stepMult(pHigh(st.rank));
   const ml = stepMult(pLow(st.rank));
+  const mt = stepMult(1 / 13); // 타이 x12.48 — 2/A에서 막힌 방향 대신 등장
+  const tieBtn = () => new ButtonBuilder().setCustomId(`hl_tie|${userId}`)
+    .setLabel(`🎯 타이 x${mt.toFixed(2)}`).setStyle(ButtonStyle.Primary);
   return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`hl_high|${userId}`)
-      .setLabel(mh > 0 ? `⬆️ 하이 x${mh.toFixed(2)}` : '⬆️ 하이 불가')
-      .setStyle(ButtonStyle.Success).setDisabled(mh <= 0),
-    new ButtonBuilder().setCustomId(`hl_low|${userId}`)
-      .setLabel(ml > 0 ? `⬇️ 로우 x${ml.toFixed(2)}` : '⬇️ 로우 불가')
-      .setStyle(ButtonStyle.Danger).setDisabled(ml <= 0),
+    mh > 0
+      ? new ButtonBuilder().setCustomId(`hl_high|${userId}`)
+          .setLabel(`⬆️ 하이 x${mh.toFixed(2)}`).setStyle(ButtonStyle.Success)
+      : tieBtn(),
+    ml > 0
+      ? new ButtonBuilder().setCustomId(`hl_low|${userId}`)
+          .setLabel(`⬇️ 로우 x${ml.toFixed(2)}`).setStyle(ButtonStyle.Danger)
+      : tieBtn(),
     new ButtonBuilder().setCustomId(`hl_cash|${userId}`)
       .setLabel(`💰 캐시아웃 ${payoutOf(st).toLocaleString()}P`)
       .setStyle(ButtonStyle.Secondary).setDisabled(st.steps < 1),
@@ -59,7 +64,7 @@ function playEmbed(st, balance) {
   return new EmbedBuilder()
     .setColor(0x3b82f6)
     .setTitle('🃏 하이로우')
-    .setDescription(`다음 카드가 현재 카드보다 **높을지 낮을지** 맞히세요!\n맞히면 배당 누적, 틀리거나 **같은 숫자면 전액 손실**.\n언제든 💰 캐시아웃으로 챙길 수 있어요. (${IDLE_SEC}초 방치 시 자동 캐시아웃)`)
+    .setDescription(`다음 카드가 현재 카드보다 **높을지 낮을지** 맞히세요!\n맞히면 배당 누적, 틀리거나 **같은 숫자면 전액 손실**.\n**2·A**에서는 막힌 방향 대신 **🎯 타이**(같은 숫자, x12.48)에 도전할 수 있어요!\n언제든 💰 캐시아웃으로 챙길 수 있어요. (${IDLE_SEC}초 방치 시 자동 캐시아웃)`)
     .addFields(
       { name: '베팅', value: `${st.bet.toLocaleString()}P`, inline: true },
       { name: '누적 배당', value: `x${st.mult.toFixed(2)}`, inline: true },
@@ -174,17 +179,22 @@ module.exports = {
       return interaction.editReply({ embeds: [embed], components: [], files: renderFiles(st) }).catch(() => {});
     }
 
-    // ⬆️⬇️ 하이/로우 선택
+    // ⬆️⬇️🎯 하이/로우/타이 선택
     const goHigh = tag === 'hl_high';
-    const p = goHigh ? pHigh(st.rank) : pLow(st.rank);
+    const goTie  = tag === 'hl_tie';
+    // 타이는 한쪽이 막힌 극단 카드(2/A)에서만 선택 가능
+    if (goTie && st.rank !== 2 && st.rank !== 14) {
+      return interaction.followUp({ content: '⚠️ 타이는 2 또는 A에서만 선택할 수 있습니다.', flags: 64 }).catch(() => {});
+    }
+    const p = goTie ? (1 / 13) : goHigh ? pHigh(st.rank) : pLow(st.rank);
     if (p <= 0) return interaction.followUp({ content: '⚠️ 불가능한 선택입니다.', flags: 64 }).catch(() => {});
 
     const sm = stepMult(p);
     const next = drawNext();
-    const win = goHigh ? next.rank > st.rank : next.rank < st.rank;
+    const win = goTie ? next.rank === st.rank : goHigh ? next.rank > st.rank : next.rank < st.rank;
 
     const history = JSON.parse(st.history || '[]');
-    history.push({ c: st.card, p: goHigh ? 'H' : 'L', m: sm, r: win ? 'w' : 'l' });
+    history.push({ c: st.card, p: goTie ? 'T' : goHigh ? 'H' : 'L', m: sm, r: win ? 'w' : 'l' });
     const histJson = JSON.stringify(history);
 
     // ❌ 실패 (타이 포함)
@@ -198,7 +208,9 @@ module.exports = {
       const embed = new EmbedBuilder()
         .setColor(0xef4444)
         .setTitle('🃏 하이로우 — 💥 BUST!')
-        .setDescription(tie ? '**같은 숫자!** 타이는 하우스 승리...' : `${goHigh ? '⬆️ 하이' : '⬇️ 로우'} 선택 → 틀렸습니다!`)
+        .setDescription(goTie
+          ? `🎯 타이 도전 → **다른 숫자**가 나왔습니다!`
+          : tie ? '**같은 숫자!** 타이는 하우스 승리...' : `${goHigh ? '⬆️ 하이' : '⬇️ 로우'} 선택 → 틀렸습니다!`)
         .addFields(
           { name: '손실', value: `-${st.bet.toLocaleString()}P`, inline: true },
           { name: '날린 배당', value: `x${st.mult.toFixed(2)} (${payoutOf(st).toLocaleString()}P)`, inline: true },
