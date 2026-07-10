@@ -6,13 +6,20 @@ const {
   ModalBuilder, TextInputBuilder, TextInputStyle,
 } = require('discord.js');
 const { db, queries } = require('../database');
+const { BANK_BOT_ID, ensureBankAccount } = require('../bank');
 
 const OWNER_ID = '1476855845454217399';
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('전체회수')
-    .setDescription('서버 전체 유저에게서 아이템 회수 (봇 소유자 전용)'),
+    .setDescription('서버 전체 유저에게서 아이템/포인트 회수 (봇 소유자 전용)')
+    .addStringOption(o => o.setName('종류').setDescription('회수 종류').setRequired(true)
+      .addChoices(
+        { name: '아이템 (상점 아이템 회수)', value: 'item' },
+        { name: '포인트 (회수해서 운영기금 귀속)', value: 'point' },
+      ))
+    .addIntegerOption(o => o.setName('금액').setDescription('[포인트 전용] 1인당 회수 금액 (P, 잔액 부족 유저는 있는 만큼만)').setRequired(false).setMinValue(1)),
 
   async execute(interaction) {
     if (interaction.user.id !== OWNER_ID) {
@@ -20,6 +27,47 @@ module.exports = {
     }
 
     try { await interaction.deferReply(); } catch { return; }
+
+    // ── 포인트 모드: 전원에게서 걷어 운영기금 귀속 ──
+    if (interaction.options.getString('종류') === 'point') {
+      const amount = interaction.options.getInteger('금액');
+      if (!amount) return interaction.editReply('❌ 포인트 회수는 `금액` 옵션이 필요합니다. 예: `/전체회수 종류:포인트 금액:1000`');
+
+      ensureBankAccount(db, queries);
+      const holders = db.prepare('SELECT discord_id, id, balance FROM users WHERE discord_id != ? AND balance > 0').all(BANK_BOT_ID);
+      if (!holders.length) return interaction.editReply('📭 회수 대상 유저가 없습니다.');
+
+      let totalCollected = 0, affected = 0;
+      db.transaction(() => {
+        const upd = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?');
+        for (const u of holders) {
+          const take = Math.min(u.balance, amount);
+          if (take <= 0) continue;
+          upd.run(take, u.discord_id);
+          queries.logTransaction.run(u.id, 'mass_collect', -take, u.balance - take, '전체회수 (운영기금 귀속)', null);
+          totalCollected += take;
+          affected++;
+        }
+        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(totalCollected, BANK_BOT_ID);
+        const b = queries.getUser.get(BANK_BOT_ID);
+        queries.logTransaction.run(b.id, 'bank_income', totalCollected, b.balance, `전체회수 ${amount.toLocaleString()}P × ${affected}명`, null);
+      })();
+      try { require('../bank-panel').refresh(); } catch (_) {}
+
+      const bankAfter = queries.getUser.get(BANK_BOT_ID);
+      const embed = new EmbedBuilder()
+        .setColor(0xed4245)
+        .setTitle('💸 전체 포인트 회수 완료')
+        .addFields(
+          { name: '1인당',      value: `**${amount.toLocaleString()}P** (부족 시 잔액만큼)`, inline: true },
+          { name: '회수 인원',  value: `**${affected.toLocaleString()}명**`, inline: true },
+          { name: '총 회수액',  value: `**${totalCollected.toLocaleString()}P**`, inline: true },
+          { name: '운영기금 잔액', value: `${bankAfter.balance.toLocaleString()}P`, inline: true },
+        )
+        .setFooter({ text: `회수자: ${interaction.user.tag} · 🔒 봇 소유자 전용 · 운영기금 귀속` })
+        .setTimestamp();
+      return interaction.editReply({ embeds: [embed] });
+    }
 
     const items = queries.getAllShopItems.all();
     if (!items.length) return interaction.editReply('📭 등록된 아이템이 없습니다.');
