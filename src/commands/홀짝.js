@@ -110,10 +110,11 @@ module.exports = {
         { name: '상금', value: `${payout.toLocaleString()}P`, inline: true },
         { name: '잔액', value: `${user.balance.toLocaleString()}P`, inline: true },
       )
-      .setFooter({ text: `배당 ${PAYOUT_X}x · 순익 5% 세금 · /홀짝 으로 재도전` })
+      .setFooter({ text: win ? `배당 ${PAYOUT_X}x · 순익 5% 세금 · 버튼으로 연타 가능!` : `배당 ${PAYOUT_X}x · 순익 5% 세금 · /홀짝 으로 재도전` })
       .setTimestamp();
 
-    await interaction.editReply({ embeds: [embed], components: [] }).catch(() => {});
+    // 승리 시에만 버튼 유지 (연타 재베팅), 패배 시 제거
+    await interaction.editReply({ embeds: [embed], components: win ? [choiceRow(userId, bet)] : [] }).catch(() => {});
   },
 
   PAYOUT_X,
