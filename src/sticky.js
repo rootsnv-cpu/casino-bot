@@ -4,9 +4,9 @@ const { EmbedBuilder } = require('discord.js');
 
 const STICKY_CHANNEL_ID = '1513554970992181345';
 const COOLDOWN_MS = 5000;
-// 메시지 N개마다 스티키 갱신 (사이클마다 3~5 랜덤)
-const MIN_MSGS = 3;
-const MAX_MSGS = 5;
+// 메시지 N개마다 스티키 갱신
+const MIN_MSGS = 30;
+const MAX_MSGS = 30;
 
 function pickThreshold() {
   return MIN_MSGS + Math.floor(Math.random() * (MAX_MSGS - MIN_MSGS + 1));
@@ -70,6 +70,16 @@ function buildStickyEmbed() {
       {
         name: '✂️ /가위바위보',
         value: '가위바위보 베팅',
+        inline: true,
+      },
+      {
+        name: '🎲 /홀짝',
+        value: '주사위 홀짝 맞히면 1.95배',
+        inline: true,
+      },
+      {
+        name: '🃏 /하이로우',
+        value: '카드 배당 사다리, 캐시아웃 타이밍!',
         inline: true,
       },
     )
