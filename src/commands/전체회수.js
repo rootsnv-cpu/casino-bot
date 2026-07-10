@@ -27,7 +27,8 @@ module.exports = {
       return interaction.reply({ content: '❌ 봇 소유자만 사용 가능합니다.', flags: 64 }).catch(() => {});
     }
 
-    try { await interaction.deferReply(); } catch { return; }
+    // 회수는 완료 결과까지 전부 오너에게만 보임
+    try { await interaction.deferReply({ flags: 64 }); } catch { return; }
 
     // ── 포인트 모드: 현재 서버 멤버에게서 걷어 운영기금 귀속 (탈퇴자 제외) ──
     if (interaction.options.getString('종류') === 'point') {
@@ -36,14 +37,18 @@ module.exports = {
 
       ensureBankAccount(db, queries);
 
-      // 현재 서버 멤버만 (탈퇴자 제외, 봇 제외)
-      let memberIds;
+      // 현재 서버 멤버만 (탈퇴자 제외, 봇 제외) — fetch 실패 시 부팅 때 채워진 캐시 폴백
+      let memberColl;
       try {
-        const members = await interaction.guild.members.fetch();
-        memberIds = new Set(members.filter(m => !m.user.bot).map(m => m.id));
+        memberColl = await interaction.guild.members.fetch();
       } catch (e) {
+        console.error('[전체회수] members.fetch 실패, 캐시 폴백:', e.message);
+        memberColl = interaction.guild.members.cache;
+      }
+      if (!memberColl || memberColl.size === 0) {
         return interaction.editReply('❌ 서버 멤버 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.');
       }
+      const memberIds = new Set(memberColl.filter(m => !m.user.bot).map(m => m.id));
       const holders = db.prepare('SELECT discord_id, id, balance FROM users WHERE discord_id != ? AND balance > 0').all(BANK_BOT_ID)
         .filter(u => memberIds.has(u.discord_id));
       if (!holders.length) return interaction.editReply('📭 회수 대상 유저가 없습니다.');

@@ -27,7 +27,8 @@ module.exports = {
       return interaction.reply({ content: '❌ 봇 소유자만 사용 가능합니다.', flags: 64 }).catch(() => {});
     }
 
-    try { await interaction.deferReply(); } catch { return; }
+    // 진행 과정은 오너에게만 보임 (완료 공지만 공개)
+    try { await interaction.deferReply({ flags: 64 }); } catch { return; }
 
     // ── 포인트 모드: 운영기금 → 현재 서버 멤버 균등 지급 (탈퇴자 제외) ──
     if (interaction.options.getString('종류') === 'point') {
@@ -36,14 +37,18 @@ module.exports = {
 
       ensureBankAccount(db, queries);
 
-      // 현재 서버 멤버만 (탈퇴자 제외, 봇 제외)
-      let memberIds;
+      // 현재 서버 멤버만 (탈퇴자 제외, 봇 제외) — fetch 실패 시 부팅 때 채워진 캐시 폴백
+      let memberColl;
       try {
-        const members = await interaction.guild.members.fetch();
-        memberIds = new Set(members.filter(m => !m.user.bot).map(m => m.id));
+        memberColl = await interaction.guild.members.fetch();
       } catch (e) {
+        console.error('[전체지급] members.fetch 실패, 캐시 폴백:', e.message);
+        memberColl = interaction.guild.members.cache;
+      }
+      if (!memberColl || memberColl.size === 0) {
         return interaction.editReply('❌ 서버 멤버 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.');
       }
+      const memberIds = new Set(memberColl.filter(m => !m.user.bot).map(m => m.id));
       const recipients = db.prepare('SELECT discord_id FROM users WHERE discord_id != ?').all(BANK_BOT_ID)
         .filter(r => memberIds.has(r.discord_id));
       if (!recipients.length) return interaction.editReply('📭 지급 대상 유저가 없습니다.');
@@ -114,7 +119,9 @@ module.exports = {
         )
         .setFooter({ text: `지급자: ${interaction.user.tag} · 🔒 봇 소유자 전용 · 운영기금 차감 · 탈퇴자 제외` })
         .setTimestamp();
-      return interaction.editReply({ embeds: [embed], components: [] });
+      // 완료 공지만 채널에 공개
+      await interaction.channel.send({ embeds: [embed] }).catch(() => {});
+      return interaction.editReply({ content: '✅ 지급 완료 — 채널에 공지를 전송했습니다.', embeds: [], components: [] });
     }
 
     const items = queries.getAllShopItems.all();
@@ -180,7 +187,7 @@ module.exports = {
       return interaction.editReply({ components: [] });
     }
 
-    await submit.reply({ content: `⏳ **${item.name}** × ${qty}개 전체 지급 처리 중...` });
+    await submit.reply({ content: `⏳ **${item.name}** × ${qty}개 전체 지급 처리 중...`, flags: 64 });
     await interaction.editReply({ content: '처리 중...', components: [] });
 
     // ── DB에서 가입 유저 목록 직접 조회 & 지급 ──
@@ -212,6 +219,8 @@ module.exports = {
       .setFooter({ text: `지급자: ${interaction.user.tag} · 🔒 봇 소유자 전용` })
       .setTimestamp();
 
-    return interaction.editReply({ content: '', embeds: [embed], components: [] });
+    // 완료 공지만 채널에 공개
+    await interaction.channel.send({ embeds: [embed] }).catch(() => {});
+    return interaction.editReply({ content: '✅ 지급 완료 — 채널에 공지를 전송했습니다.', embeds: [], components: [] });
   },
 };
