@@ -36,6 +36,7 @@ const GAME_TYPES = [
   'scratch_lose', 'scratch_win',
   'oddeven_bet', 'oddeven_win',
   'highlow_bet', 'highlow_win', 'highlow_refund',
+  'slot_bet', 'slot_win',
 ];
 const WINDOW_SEC = 86400; // 24h
 

@@ -135,6 +135,7 @@ client.once('ready', async () => {
   horse.recover().catch(() => {}); // 재시작 시 진행중 경마 환불·취소
   startBridge(); // 마인팜 브릿지 HTTP API 기동 (마크 플러그인 ↔ 카지노 경제 연동)
   require('./src/commands/하이로우').startSweeper(client); // 하이로우 방치 게임 자동 정산 (60초 무응답)
+  require('./src/commands/슬롯').startSweeper(client); // 슬롯 방치 세션 정리 + 중단 프리스핀 복구
 
   // ─── 역할복권 만료 역할 자동 회수 (1분 주기, 봇 재시작 안전) ───
   setInterval(async () => {
@@ -1188,6 +1189,14 @@ client.on('interactionCreate', async interaction => {
       }
 
       // ──────────────────────────────────────────────
+      // 슬롯 버튼 (스핀/오토/프리스핀 구매/베팅/배당표/종료)
+      // ──────────────────────────────────────────────
+      if (customId.startsWith('slot_')) {
+        await interaction.client.commands.get('슬롯').handleButton(interaction, customId);
+        return;
+      }
+
+      // ──────────────────────────────────────────────
       // 프로그레시브 잭팟 관리 버튼
       // ──────────────────────────────────────────────
       if (customId.startsWith('prog_')) {
@@ -1238,9 +1247,26 @@ client.on('interactionCreate', async interaction => {
   }
 
 
+  // ── 셀렉트 메뉴 ──
+  if (interaction.isStringSelectMenu()) {
+    if (interaction.customId.startsWith('slot_pick')) {
+      try { await interaction.client.commands.get('슬롯').handleSelect(interaction); }
+      catch (e) { console.error('[Bot] 슬롯 셀렉트 오류:', e); }
+      return;
+    }
+    return;
+  }
+
   // ── 모달 제출 ──
   if (interaction.isModalSubmit()) {
     const id = interaction.customId;
+
+    // 슬롯 베팅 변경 모달
+    if (id.startsWith('slot_betmodal')) {
+      try { await interaction.client.commands.get('슬롯').handleModal(interaction); }
+      catch (e) { console.error('[Bot] 슬롯 모달 오류:', e); }
+      return;
+    }
 
     // 경마 모달 (베팅 금액 / 설정 / 시작·정지 채널)
     if (id.startsWith('hbet|') || id.startsWith('hcfg|') || id.startsWith('hstart|') || id.startsWith('hstop|')) {
@@ -1402,6 +1428,7 @@ async function handleProgButton(interaction, customId) {
       { id: 'lotto',   label: '로또 적립률 %',    placeholder: gv('prog_rate_lotto', '1') },
       { id: 'oddeven', label: '홀짝 적립률 %',    placeholder: gv('prog_rate_oddeven', '1') },
       { id: 'highlow', label: '하이로우 적립률 %', placeholder: gv('prog_rate_highlow', '1') },
+      { id: 'slot',    label: '슬롯 적립률 %',    placeholder: gv('prog_rate_slot', '1') },
     ])).catch(() => {});
   }
 
@@ -1483,12 +1510,12 @@ async function handleProgModal(interaction, rawId) {
   }
 
   if (type === 'rates2') {
-    for (const g of ['lotto', 'oddeven', 'highlow']) {
+    for (const g of ['lotto', 'oddeven', 'highlow', 'slot']) {
       const v = parseFloat(get(g));
       if (get(g) !== '' && Number.isFinite(v) && v >= 0) sv('prog_rate_' + g, v);
     }
     return interaction.editReply(
-      `✅ 미니게임 적립률 저장됨.\n로또 **${gv('prog_rate_lotto', '1')}%** · 홀짝 **${gv('prog_rate_oddeven', '1')}%** · 하이로우 **${gv('prog_rate_highlow', '1')}%**`
+      `✅ 미니게임 적립률 저장됨.\n로또 **${gv('prog_rate_lotto', '1')}%** · 홀짝 **${gv('prog_rate_oddeven', '1')}%** · 하이로우 **${gv('prog_rate_highlow', '1')}%** · 슬롯 **${gv('prog_rate_slot', '1')}%**`
     );
   }
 
@@ -1767,6 +1794,16 @@ async function handleAdminPanelButton(interaction, customId) {
     ap_boost_cfg:    () => makeModal('boost_cfg',    '⚡ 부스트 설정',     [{ id: 'cost', label: '사용 비용 (P)', placeholder: '10000', required: false }, { id: 'mult', label: '적립 배율 (예: 3)', placeholder: '3', required: false }, { id: 'hours', label: '지속 시간 (시간)', placeholder: '24', required: false }]),
     ap_bankloan_cfg: () => makeModal('bankloan_cfg', '🏦 셀프대출 설정',   [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'amount', label: '기본 대출금액 (P, 3등급 기준)', placeholder: '100000', required: false }, { id: 'rate', label: '기본 일이자율 % (예: 1)', placeholder: '1', required: false }, { id: 'autorepay', label: '자동상환 비율 % (잭팟/범프/출석)', placeholder: '50', required: false }, { id: 'duedays', label: '상환 권장기한 (일, 초과 시 연체)', placeholder: '14', required: false }]),
     ap_credit_adjust:() => makeModal('credit_adjust','📊 신용도 조정',     [{ id: 'userId', label: '유저 ID 또는 닉네임' }, { id: 'adjust', label: '조정값 (+50 / -30 / =700 / 삭제)', placeholder: '삭제 입력 시 변동기록 전체 삭제 (점수 유지)' }, { id: 'reason', label: '사유', placeholder: '예: 이벤트 보상', required: false }]),
+    ap_slot_rtp:     () => {
+      const cur = k => { const r = queries.getSetting.get('slot_rtp_' + k); return (r && r.value) || '96'; };
+      return makeModal('slot_rtp', '🎛️ 슬롯 RTP 설정 (80~99%)', [
+        { id: 'sugarpop', label: '🍭 슈가팝 보난자 RTP %', placeholder: cur('sugarpop'), required: false },
+        { id: 'thunder',  label: '⚡ 갓 오브 썬더 RTP %',  placeholder: cur('thunder'),  required: false },
+        { id: 'wolfmoon', label: '🐺 와일드 문 RTP %',     placeholder: cur('wolfmoon'), required: false },
+        { id: 'sevens',   label: '🔥 슈퍼 세븐 RTP %',     placeholder: cur('sevens'),   required: false },
+        { id: 'gemrush',  label: '💎 젬 러시 RTP %',       placeholder: cur('gemrush'),  required: false },
+      ]);
+    },
   };
 
   // ── 신규 이벤트 기능: 봇 소유자 전용 게이트 ──
@@ -2003,6 +2040,26 @@ async function handleAdminPanelModal(interaction, rawId) {
     const user = resolveUser(input);
     if (!user) return interaction.editReply('❌ 유저를 찾을 수 없습니다. (ID 또는 닉네임 확인)');
     return interaction.editReply(`👤 **${user.username}** (<@${user.discord_id}>) | 잔액: **${user.balance.toLocaleString()}P** | 가입: <t:${user.created_at}:D>`);
+  }
+
+  if (type === 'slot_rtp') {
+    // 슬롯 게임별 RTP 저장 (80~99%, 빈칸은 유지) — 다음 스핀부터 즉시 적용
+    const slotEng = require('./src/slot-engine');
+    const changed = [], invalid = [];
+    for (const gid of slotEng.GAME_ORDER) {
+      const raw = get(gid);
+      if (raw === '') continue;
+      const v = parseFloat(raw);
+      if (!Number.isFinite(v) || v < 80 || v > 99) { invalid.push(`${slotEng.GAMES[gid].name}: "${raw}"`); continue; }
+      queries.setSetting.run('slot_rtp_' + gid, String(v));
+      changed.push(`${slotEng.GAMES[gid].emoji} ${slotEng.GAMES[gid].name} → **${v}%**`);
+    }
+    const cur = k => { const r = queries.getSetting.get('slot_rtp_' + k); return (r && r.value) || '96'; };
+    const summary = slotEng.GAME_ORDER.map(gid => `${slotEng.GAMES[gid].emoji} ${cur(gid)}%`).join(' · ');
+    let msg = changed.length ? `✅ 슬롯 RTP 변경됨 (다음 스핀부터 적용):\n${changed.join('\n')}` : 'ℹ️ 변경된 항목이 없습니다.';
+    if (invalid.length) msg += `\n❌ 무시됨 (80~99 범위 밖): ${invalid.join(', ')}`;
+    msg += `\n\n현재 설정: ${summary}\n프리스핀 구매는 구매 시점 RTP로 고정 · 배당표에 자동 반영`;
+    return interaction.editReply(msg);
   }
 
   if (type === 'addgame') {

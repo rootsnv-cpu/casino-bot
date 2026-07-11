@@ -206,6 +206,22 @@ function initGameSchema(db) {
       created_at INTEGER DEFAULT (unixepoch()),
       updated_at INTEGER DEFAULT (unixepoch())
     );
+    CREATE TABLE IF NOT EXISTS slot_games (
+      discord_id TEXT PRIMARY KEY,
+      game_id    TEXT    NOT NULL,
+      bet        INTEGER NOT NULL,
+      mode       TEXT    NOT NULL DEFAULT 'idle',
+      fs_left    INTEGER NOT NULL DEFAULT 0,
+      fs_total   INTEGER NOT NULL DEFAULT 0,
+      fs_win     INTEGER NOT NULL DEFAULT 0,
+      fs_accum   REAL    NOT NULL DEFAULT 0,
+      fs_scale   REAL    NOT NULL DEFAULT 1,
+      fs_paid    INTEGER NOT NULL DEFAULT 0,
+      channel_id TEXT,
+      message_id TEXT,
+      created_at INTEGER DEFAULT (unixepoch()),
+      updated_at INTEGER DEFAULT (unixepoch())
+    );
     CREATE TABLE IF NOT EXISTS attendance (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       discord_id  TEXT    NOT NULL,
@@ -465,6 +481,17 @@ function buildGameQueries(db) {
     touchHighlowMsg: db.prepare('UPDATE highlow_games SET channel_id = ?, message_id = ? WHERE discord_id = ?'),
     deleteHighlow:   db.prepare('DELETE FROM highlow_games WHERE discord_id = ?'),
     getStaleHighlow: db.prepare('SELECT * FROM highlow_games WHERE updated_at <= ?'),
+    // Slot
+    getSlot:         db.prepare('SELECT * FROM slot_games WHERE discord_id = ?'),
+    setSlot:         db.prepare('INSERT OR REPLACE INTO slot_games (discord_id, game_id, bet, mode, channel_id, message_id) VALUES (?, ?, ?, ?, ?, ?)'),
+    updateSlotMode:  db.prepare('UPDATE slot_games SET mode = ?, updated_at = unixepoch() WHERE discord_id = ?'),
+    updateSlotBet:   db.prepare('UPDATE slot_games SET bet = ?, updated_at = unixepoch() WHERE discord_id = ?'),
+    startSlotFs:     db.prepare("UPDATE slot_games SET fs_left = ?, fs_total = ?, fs_win = 0, fs_accum = 0, fs_scale = ?, fs_paid = ?, mode = 'fs', updated_at = unixepoch() WHERE discord_id = ?"),
+    updateSlotFs:    db.prepare("UPDATE slot_games SET fs_left = ?, fs_total = ?, fs_win = ?, fs_accum = ?, mode = 'fs', updated_at = unixepoch() WHERE discord_id = ?"),
+    clearSlotFs:     db.prepare("UPDATE slot_games SET fs_left = 0, fs_total = 0, fs_win = 0, fs_accum = 0, fs_paid = 0, mode = 'idle', updated_at = unixepoch() WHERE discord_id = ?"),
+    touchSlotMsg:    db.prepare('UPDATE slot_games SET channel_id = ?, message_id = ?, updated_at = unixepoch() WHERE discord_id = ?'),
+    deleteSlot:      db.prepare('DELETE FROM slot_games WHERE discord_id = ?'),
+    getStaleSlot:    db.prepare('SELECT * FROM slot_games WHERE updated_at <= ?'),
     // Game Stats
     logGameStat:     db.prepare('INSERT INTO game_stats (discord_id, game_type, result, amount, payout) VALUES (?, ?, ?, ?, ?)'),
     getStatsByGame:  db.prepare('SELECT game_type, result, COUNT(*) as cnt, SUM(amount) as total_bet, SUM(payout) as total_payout FROM game_stats WHERE discord_id = ? GROUP BY game_type, result'),

@@ -56,6 +56,7 @@ const DEFAULTS = {
   rate_lotto: '1',
   rate_oddeven: '1',
   rate_highlow: '1',
+  rate_slot: '1',
 };
 
 function isRunning() { return gv('prog_running', '0') === '1'; }
@@ -79,7 +80,8 @@ function poolContrib(since) {
   const lotto = one("SELECT COALESCE(SUM(-amount),0) s FROM transactions WHERE type='scratch_lose' AND description LIKE '로또 구매%' AND created_at>=?", since);
   const oe    = one("SELECT COALESCE(SUM(amount),0) s FROM game_stats WHERE game_type='oddeven' AND created_at>=?", since);
   const hl    = one("SELECT COALESCE(SUM(amount),0) s FROM game_stats WHERE game_type='highlow' AND created_at>=?", since);
-  return Math.floor(bj * rate('blackjack') + rps * rate('rps') + bac * rate('baccarat') + lotto * rate('lotto') + oe * rate('oddeven') + hl * rate('highlow'));
+  const slot  = one("SELECT COALESCE(SUM(amount),0) s FROM game_stats WHERE game_type='slot' AND created_at>=?", since);
+  return Math.floor(bj * rate('blackjack') + rps * rate('rps') + bac * rate('baccarat') + lotto * rate('lotto') + oe * rate('oddeven') + hl * rate('highlow') + slot * rate('slot'));
 }
 
 function getPool() {
@@ -244,7 +246,7 @@ function statusEmbed() {
       { name: '🌱 시작 상금(시드)', value: `${gi('prog_seed', DEFAULTS.seed).toLocaleString()}P`, inline: true },
       { name: '⚖️ 수동 조정',   value: `${gi('prog_adjust', '0').toLocaleString()}P`, inline: true },
       { name: '📅 기간',        value: `${gi('prog_period_days', DEFAULTS.period_days)}일`, inline: true },
-      { name: '📊 게임별 적립률', value: `블랙잭 ${gv('prog_rate_blackjack', DEFAULTS.rate_blackjack)}% · 가위바위보 ${gv('prog_rate_rps', DEFAULTS.rate_rps)}% · 바카라 ${gv('prog_rate_baccarat', DEFAULTS.rate_baccarat)}% · 로또 ${gv('prog_rate_lotto', DEFAULTS.rate_lotto)}% · 홀짝 ${gv('prog_rate_oddeven', DEFAULTS.rate_oddeven)}% · 하이로우 ${gv('prog_rate_highlow', DEFAULTS.rate_highlow)}%`, inline: false },
+      { name: '📊 게임별 적립률', value: `블랙잭 ${gv('prog_rate_blackjack', DEFAULTS.rate_blackjack)}% · 가위바위보 ${gv('prog_rate_rps', DEFAULTS.rate_rps)}% · 바카라 ${gv('prog_rate_baccarat', DEFAULTS.rate_baccarat)}% · 로또 ${gv('prog_rate_lotto', DEFAULTS.rate_lotto)}% · 홀짝 ${gv('prog_rate_oddeven', DEFAULTS.rate_oddeven)}% · 하이로우 ${gv('prog_rate_highlow', DEFAULTS.rate_highlow)}% · 슬롯 ${gv('prog_rate_slot', DEFAULTS.rate_slot)}%`, inline: false },
       { name: '🏆 등수 분배',   value: `\`${gv('prog_dist', DEFAULTS.dist)}\``, inline: true },
       { name: '🎯 최소 베팅(랭크 자격)', value: `${gi('prog_min_bet', DEFAULTS.min_bet).toLocaleString()}P`, inline: true },
     )

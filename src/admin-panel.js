@@ -139,11 +139,12 @@ class AdminPanel {
         new ButtonBuilder().setCustomId('ap_lotto_refill').setLabel('🔄 복권 리필').setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId('ap_prog').setLabel('🎰 프로그레시브').setStyle(ButtonStyle.Primary),
       ),
-      // ── 4행: 경마 ──
+      // ── 4행: 경마 / 슬롯 ──
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('ap_horse_start').setLabel('🏇 경마 시작').setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId('ap_horse_stop').setLabel('🛑 경마 정지').setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId('ap_horse_cfg').setLabel('🏇 경마 설정').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('ap_slot_rtp').setLabel('🎛️ 슬롯 RTP').setStyle(ButtonStyle.Primary),
       ),
       // ── 5행: 출석 보너스 / 셀프대출 ──
       new ActionRowBuilder().addComponents(
