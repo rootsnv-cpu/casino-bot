@@ -37,6 +37,15 @@ module.exports = {
       .setColor(0x6366f1)
       .setTitle('🎰 게임 목록')
       .addFields(...fields)
+      .addFields({
+        name: '🕹️ 셀프 게임 (슬래시 커맨드)',
+        value: [
+          '🎰 `/슬롯` — 프라그마틱 스타일 슬롯 5종 (오토스핀·프리스핀 구매)',
+          '🃏 `/블랙잭` · ✊ `/가위바위보` · 🎲 `/홀짝` · 🪜 `/하이로우`',
+          '🎟️ `/로또` · 🏇 `/경마` · 🏆 `/등수` (프로그레시브 잭팟)',
+        ].join('\n'),
+        inline: false,
+      })
       .setTimestamp();
 
     await interaction.editReply({ embeds: [embed] });

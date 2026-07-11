@@ -1853,6 +1853,10 @@ async function handleAdminPanelButton(interaction, customId) {
         { name: '♻️ 포인트 재분배', value: `몰수 기준 **${gv('redist_seize_days', '7')}일** 무활동 | 분배 대상 최근 **${gv('redist_active_days', '2')}일** 활동자`, inline: false },
         { name: '🏦 셀프대출', value: `${onoff(gv('bank_loan_enabled', '1'))} | 기본 **${parseInt(gv('bank_loan_amount', '100000')).toLocaleString()}P** · 일이자 **${parseFloat(gv('bank_loan_rate', '1'))}%** | 자동상환 **${parseFloat(gv('bank_loan_autorepay', '50'))}%** | 권장기한 **${parseInt(gv('bank_loan_due_days', '14'))}일**`, inline: false },
         { name: '🪂 에어드랍 수집', value: air.active ? `🟢 수집중 (풀 ${air.size}명)` : '🔴 비활성', inline: false },
+        { name: '🎰 슬롯 RTP', value: (() => {
+          const se = require('./src/slot-engine');
+          return se.GAME_ORDER.map(g => `${se.GAMES[g].emoji} **${gv('slot_rtp_' + g, '96')}%**`).join(' · ') + ' | 🎛️ 슬롯 RTP 버튼으로 변경';
+        })(), inline: false },
       )
       .setTimestamp();
     await interaction.reply({ embeds: [embed], flags: 64 }).catch(() => {});
