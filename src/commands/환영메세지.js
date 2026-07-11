@@ -20,11 +20,12 @@ function renderTemplate(tpl, member) {
     .replaceAll('{서버}', member.guild ? member.guild.name : '');
 }
 
+const OWNER_ID = '1476855845454217399';
+
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('환영메세지')
     .setDescription('신규 입장 환영 메시지 설정 (관리자 전용)')
-    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addSubcommand(s => s.setName('활성화').setDescription('환영 메시지 켜기')
       .addChannelOption(o => o.setName('채널').setDescription('환영 메시지를 보낼 채널').addChannelTypes(ChannelType.GuildText).setRequired(true))
       .addStringOption(o => o.setName('문구').setDescription('커스텀 문구 — {유저}=멘션 {서버}=서버명 \\n=줄바꿈 (생략 시 기존/기본 문구)').setRequired(false)))
@@ -32,8 +33,10 @@ module.exports = {
     .addSubcommand(s => s.setName('미리보기').setDescription('현재 설정으로 환영 메시지 미리보기')),
 
   async execute(interaction) {
-    if (!interaction.memberPermissions || !interaction.memberPermissions.has(PermissionFlagsBits.Administrator)) {
-      return interaction.reply({ content: '❌ 관리자만 사용 가능합니다.', flags: 64 }).catch(() => {});
+    // 봇 소유자 또는 서버 Administrator만 (표시 제한은 걸지 않음 — 소유자 계정이 관리자 역할 없이도 접근 가능해야 함)
+    const isAdmin = interaction.memberPermissions && interaction.memberPermissions.has(PermissionFlagsBits.Administrator);
+    if (interaction.user.id !== OWNER_ID && !isAdmin) {
+      return interaction.reply({ content: '❌ 관리자 또는 봇 소유자만 사용 가능합니다.', flags: 64 }).catch(() => {});
     }
     const sub = interaction.options.getSubcommand();
 
