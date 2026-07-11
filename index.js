@@ -259,6 +259,13 @@ client.on('guildMemberAdd', member => {
   require('./src/commands/환영메세지').onMemberAdd(member);
 });
 
+// ─── 역할 변경 감지 → 인증 역할 획득 시 환영 메시지 ───
+client.on('guildMemberUpdate', (oldMember, newMember) => {
+  enterGuild(newMember.guild?.id);
+  if (newMember.user && newMember.user.bot) return;
+  require('./src/commands/환영메세지').onMemberUpdate(oldMember, newMember);
+});
+
 // ─── 채팅 보상 + 범프 보상 ───
 client.on('messageCreate', msg => {
   enterGuild(msg.guild?.id);
