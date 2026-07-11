@@ -24,7 +24,22 @@ try {
 
 const W = 760;
 const HEADER_H = 58;
-const FOOTER_H = 66;
+const FOOTER_H = 84;
+
+// 당첨 배수 → 색상/배너 티어
+function tierOf(mult) {
+  if (mult >= 100) return { name: 'EPIC WIN', color: null };      // 무지개
+  if (mult >= 50)  return { name: 'MEGA WIN', color: '#fbbf24' }; // 금
+  if (mult >= 20)  return { name: 'BIG WIN',  color: '#a78bfa' }; // 보라
+  if (mult >= 5)   return { name: 'NICE WIN', color: '#38bdf8' }; // 청
+  return { name: null, color: '#fbbf24' };
+}
+
+function rainbowGrad(ctx, x0, x1, y) {
+  const g = ctx.createLinearGradient(x0, y, x1, y);
+  ['#ef4444', '#f59e0b', '#facc15', '#22c55e', '#3b82f6', '#a855f7'].forEach((c, i, a) => g.addColorStop(i / (a.length - 1), c));
+  return g;
+}
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -499,6 +514,180 @@ function bomb(ctx, x, y, s, value) {
   ctx.fillText('x' + value, x, y + s * 0.04);
 }
 
+// 4방향 십자 스파클
+function sparkle(ctx, x, y, r, color) {
+  ctx.save();
+  ctx.strokeStyle = color || '#ffffff';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1.2, r * 0.26);
+  ctx.beginPath();
+  ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
+  ctx.moveTo(x, y - r); ctx.lineTo(x, y + r);
+  ctx.stroke();
+  ctx.lineWidth = Math.max(0.8, r * 0.13);
+  const d = r * 0.5;
+  ctx.beginPath();
+  ctx.moveTo(x - d, y - d); ctx.lineTo(x + d, y + d);
+  ctx.moveTo(x + d, y - d); ctx.lineTo(x - d, y + d);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 스캐터 전용 셀 배경: 골드 스타버스트 + 글로우 테두리 + SCATTER 라벨
+function scatterCellBg(ctx, x, y, cs) {
+  const cx = x + cs / 2, cy = y + cs / 2;
+  ctx.save();
+  rr(ctx, x + 3, y + 3, cs - 6, cs - 6, 9); ctx.clip();
+  const g = ctx.createRadialGradient(cx, cy, cs * 0.05, cx, cy, cs * 0.72);
+  g.addColorStop(0, 'rgba(253,224,71,0.48)');
+  g.addColorStop(0.55, 'rgba(217,119,6,0.22)');
+  g.addColorStop(1, 'rgba(120,53,15,0.08)');
+  ctx.fillStyle = g; ctx.fillRect(x, y, cs, cs);
+  ctx.strokeStyle = 'rgba(253,230,138,0.38)'; ctx.lineWidth = 2;
+  for (let i = 0; i < 8; i++) {
+    const a = (Math.PI * i) / 4 + 0.39;
+    ctx.beginPath(); ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * cs * 0.78, cy + Math.sin(a) * cs * 0.78);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.save();
+  ctx.shadowColor = '#fbbf24'; ctx.shadowBlur = 15;
+  rr(ctx, x + 4, y + 4, cs - 8, cs - 8, 8);
+  ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = '#fef3c7';
+  ctx.font = `bold ${Math.max(9, Math.floor(cs * 0.12))}px ${KR}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('SCATTER', cx, y + cs - cs * 0.11);
+  sparkle(ctx, x + cs * 0.19, y + cs * 0.2, cs * 0.07, '#fff7cc');
+  sparkle(ctx, x + cs * 0.83, y + cs * 0.28, cs * 0.05, '#fff7cc');
+}
+
+// ---------- 젬 러시 v2: 실루엣이 전부 다른 보석 컷 ----------
+// 카보숑 (돔형 원석) — 저배당
+function cabochon(ctx, x, y, s, color) {
+  glossyCircle(ctx, x, y, s * 0.3, color);
+  ctx.strokeStyle = shade(color, -50); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(x, y, s * 0.3, 0, Math.PI * 2); ctx.stroke();
+}
+// 쿠션컷 (모서리 둥근 사각 + X 패싯)
+function cushionCut(ctx, x, y, s, color) {
+  const w = s * 0.56;
+  ctx.save();
+  rr(ctx, x - w / 2, y - w / 2, w, w, w * 0.22);
+  const g = ctx.createLinearGradient(x - w / 2, y - w / 2, x + w / 2, y + w / 2);
+  g.addColorStop(0, shade(color, 70)); g.addColorStop(0.5, color); g.addColorStop(1, shade(color, -55));
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = shade(color, 85); ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.32, y - w * 0.32); ctx.lineTo(x + w * 0.32, y + w * 0.32);
+  ctx.moveTo(x + w * 0.32, y - w * 0.32); ctx.lineTo(x - w * 0.32, y + w * 0.32);
+  ctx.stroke();
+  ctx.restore();
+}
+// 에메랄드컷 (계단식 팔각 직사각)
+function emeraldCut(ctx, x, y, s, color) {
+  const w = s * 0.62, h = s * 0.5, c = w * 0.18;
+  ctx.save(); ctx.translate(x, y);
+  const oct = (sx, sy) => {
+    ctx.beginPath();
+    ctx.moveTo(-w / 2 * sx + c * sx, -h / 2 * sy);
+    ctx.lineTo(w / 2 * sx - c * sx, -h / 2 * sy);
+    ctx.lineTo(w / 2 * sx, -h / 2 * sy + c * sy);
+    ctx.lineTo(w / 2 * sx, h / 2 * sy - c * sy);
+    ctx.lineTo(w / 2 * sx - c * sx, h / 2 * sy);
+    ctx.lineTo(-w / 2 * sx + c * sx, h / 2 * sy);
+    ctx.lineTo(-w / 2 * sx, h / 2 * sy - c * sy);
+    ctx.lineTo(-w / 2 * sx, -h / 2 * sy + c * sy);
+    ctx.closePath();
+  };
+  oct(1, 1);
+  const g = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
+  g.addColorStop(0, shade(color, 70)); g.addColorStop(0.5, color); g.addColorStop(1, shade(color, -55));
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = shade(color, 85); ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1;
+  oct(0.68, 0.6); ctx.stroke();
+  oct(0.38, 0.28); ctx.stroke();
+  ctx.restore();
+}
+// 페어컷 (물방울)
+function pearCut(ctx, x, y, s, color) {
+  const r = s * 0.24;
+  ctx.save(); ctx.translate(x, y + s * 0.06);
+  ctx.beginPath();
+  ctx.moveTo(0, -s * 0.38);
+  ctx.quadraticCurveTo(r * 1.35, -r * 0.55, r, r * 0.45);
+  ctx.arc(0, r * 0.45, r, 0, Math.PI, false);
+  ctx.quadraticCurveTo(-r * 1.35, -r * 0.55, 0, -s * 0.38);
+  ctx.closePath();
+  const g = ctx.createLinearGradient(0, -s * 0.38, 0, r * 1.4);
+  g.addColorStop(0, shade(color, 80)); g.addColorStop(0.55, color); g.addColorStop(1, shade(color, -55));
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = shade(color, 90); ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, -s * 0.3); ctx.lineTo(-r * 0.5, r * 0.5); ctx.moveTo(0, -s * 0.3); ctx.lineTo(r * 0.5, r * 0.5); ctx.stroke();
+  ctx.restore();
+}
+// 트릴리언컷 (둥근 삼각)
+function trillionCut(ctx, x, y, s, color) {
+  const r = s * 0.34;
+  ctx.save(); ctx.translate(x, y + s * 0.02);
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const a1 = -Math.PI / 2 + (Math.PI * 2 * i) / 3;
+    const a2 = -Math.PI / 2 + (Math.PI * 2 * (i + 1)) / 3;
+    const x1 = Math.cos(a1) * r, y1 = Math.sin(a1) * r;
+    const x2 = Math.cos(a2) * r, y2 = Math.sin(a2) * r;
+    const mx = Math.cos((a1 + a2) / 2) * r * 0.72, my = Math.sin((a1 + a2) / 2) * r * 0.72;
+    if (i === 0) ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(mx, my, x2, y2);
+  }
+  ctx.closePath();
+  const g = ctx.createLinearGradient(0, -r, 0, r);
+  g.addColorStop(0, shade(color, 75)); g.addColorStop(0.5, color); g.addColorStop(1, shade(color, -55));
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = shade(color, 90); ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, -r); ctx.lineTo(0, 0);
+  ctx.moveTo(Math.cos(Math.PI / 6) * r, Math.sin(Math.PI / 6) * r); ctx.lineTo(0, 0);
+  ctx.moveTo(-Math.cos(Math.PI / 6) * r, Math.sin(Math.PI / 6) * r); ctx.lineTo(0, 0);
+  ctx.stroke();
+  ctx.restore();
+}
+// 라운드 브릴리언트 (테이블+퍼빌리언 패싯 + 스파클) — 최고배당
+function brilliantCut(ctx, x, y, s, color) {
+  const r = s * 0.3;
+  ctx.save(); ctx.translate(x, y);
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2);
+  const g = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.05, 0, 0, r);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(0.4, color); g.addColorStop(1, shade(color, -40));
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.8; ctx.stroke();
+  // 8각 테이블 + 방사 패싯
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (Math.PI * i) / 4;
+    const tx = Math.cos(a) * r * 0.45, ty = Math.sin(a) * r * 0.45;
+    i === 0 ? ctx.moveTo(tx, ty) : ctx.lineTo(tx, ty);
+  }
+  ctx.closePath(); ctx.stroke();
+  for (let i = 0; i < 8; i++) {
+    const a = (Math.PI * i) / 4;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * r * 0.45, Math.sin(a) * r * 0.45);
+    ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    ctx.stroke();
+  }
+  ctx.restore();
+  sparkle(ctx, x - r * 0.85, y - r * 0.95, s * 0.09, '#ffffff');
+  sparkle(ctx, x + r * 1.0, y - r * 0.35, s * 0.06, '#cffafe');
+}
+
 // ---------- 심볼 디스패치 ----------
 const SYM_DRAW = {
   // 슈가팝
@@ -543,14 +732,14 @@ const SYM_DRAW = {
   bar:     (c, x, y, s) => barSymbol(c, x, y, s),
   seven:   (c, x, y, s) => sevenGlyph(c, x, y, s),
   star:    (c, x, y, s) => starShape(c, x, y, s, '#fbbf24'),
-  // 젬 러시
-  amber:    (c, x, y, s) => gem(c, x, y, s * 0.66, '#d97706', 6),
-  topaz:    (c, x, y, s) => gem(c, x, y, s * 0.66, '#eab308', 5),
-  emerald:  (c, x, y, s) => gem(c, x, y, s * 0.66, '#10b981', 6),
-  sapphire: (c, x, y, s) => gem(c, x, y, s * 0.66, '#2563eb', 7),
-  ruby:     (c, x, y, s) => gem(c, x, y, s * 0.66, '#dc2626', 5),
-  diamond:  (c, x, y, s) => gem(c, x, y, s * 0.66, '#a5f3fc', 8),
-  crown2:   (c, x, y, s) => crownShape(c, x, y, s),
+  // 젬 러시 v2: 컷 모양으로 등급 구분 (카보숑<쿠션<에메랄드<페어<트릴리언<브릴리언트<크라운)
+  amber:    (c, x, y, s) => cabochon(c, x, y, s, '#d97706'),
+  topaz:    (c, x, y, s) => cushionCut(c, x, y, s, '#eab308'),
+  emerald:  (c, x, y, s) => emeraldCut(c, x, y, s, '#10b981'),
+  sapphire: (c, x, y, s) => pearCut(c, x, y, s, '#2563eb'),
+  ruby:     (c, x, y, s) => trillionCut(c, x, y, s, '#dc2626'),
+  diamond:  (c, x, y, s) => brilliantCut(c, x, y, s, '#67e8f9'),
+  crown2:   (c, x, y, s) => { crownShape(c, x, y, s); sparkle(c, x + s * 0.28, y - s * 0.26, s * 0.07, '#fff7cc'); },
   prism:    (c, x, y, s) => prism(c, x, y, s),
 };
 
@@ -645,6 +834,7 @@ function drawSlotCanvas(opts) {
         ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.5; ctx.stroke();
         ctx.restore();
       }
+      if (cell.t === 'scatter') scatterCellBg(ctx, x, y, cs); // 스캐터 = 골드 스타버스트 셀
       if (cell.t === 'moon') moonSymbol(ctx, cx, cy, cs, cell.v, hud.bet);
       else if (cell.t === 'wild') wildBadge(ctx, cx, cy, cs);
       else {
@@ -713,21 +903,51 @@ function drawSlotCanvas(opts) {
     ctx.textAlign = 'left';
   }
 
-  // 빅윈 배너
+  // 리트리거 배너: "+N FREE SPINS!"
+  if (!spinning && opts.retrigger) {
+    const txt = `+${opts.retrigger} FREE SPINS!`;
+    ctx.save();
+    ctx.translate(W / 2, gy + gridH * 0.3);
+    ctx.rotate(-0.04);
+    ctx.font = 'bold 54px ' + KR;
+    ctx.textAlign = 'center';
+    ctx.shadowColor = '#4ade80'; ctx.shadowBlur = 28;
+    ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(2,6,23,0.88)';
+    ctx.strokeText(txt, 0, 0);
+    ctx.fillStyle = '#4ade80';
+    ctx.fillText(txt, 0, 0);
+    ctx.restore();
+    sparkle(ctx, W / 2 - 200, gy + gridH * 0.18, 14, '#bbf7d0');
+    sparkle(ctx, W / 2 + 195, gy + gridH * 0.36, 10, '#bbf7d0');
+    ctx.textAlign = 'left';
+  }
+
+  // 빅윈 배너 (배수 병기, 티어별 색 · EPIC은 무지개)
   if (!spinning && bigWin) {
-    const bw = { BIG: ['BIG WIN!', '#38bdf8'], MEGA: ['MEGA WIN!', '#a78bfa'], EPIC: ['EPIC WIN!', '#fbbf24'] }[bigWin];
-    if (bw) {
+    const bw = typeof bigWin === 'string' ? { tier: bigWin } : bigWin; // 구버전 문자열 호환
+    const spec = {
+      NICE: ['NICE WIN!', '#38bdf8'], BIG: ['BIG WIN!', '#a78bfa'],
+      MEGA: ['MEGA WIN!', '#fbbf24'], EPIC: ['EPIC WIN!', null],
+    }[bw.tier];
+    if (spec) {
+      const label = bw.mult ? `x${bw.mult >= 10 ? Math.round(bw.mult) : bw.mult.toFixed(1)} ${spec[0]}` : spec[0];
       ctx.save();
       ctx.translate(W / 2, gy + gridH / 2);
       ctx.rotate(-0.06);
-      ctx.font = 'bold 62px ' + KR;
+      ctx.font = 'bold 58px ' + KR;
       ctx.textAlign = 'center';
-      ctx.shadowColor = bw[1]; ctx.shadowBlur = 30;
+      const tw = ctx.measureText(label).width;
+      ctx.shadowColor = spec[1] || '#f472b6'; ctx.shadowBlur = 30;
       ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(2,6,23,0.85)';
-      ctx.strokeText(bw[0], 0, 0);
-      ctx.fillStyle = bw[1];
-      ctx.fillText(bw[0], 0, 0);
+      ctx.strokeText(label, 0, 0);
+      ctx.fillStyle = spec[1] || rainbowGrad(ctx, -tw / 2, tw / 2, 0);
+      ctx.fillText(label, 0, 0);
       ctx.restore();
+      if (bw.tier === 'EPIC' || bw.tier === 'MEGA') {
+        sparkle(ctx, W / 2 - tw / 2 - 10, gy + gridH / 2 - 34, 16, '#fff7cc');
+        sparkle(ctx, W / 2 + tw / 2 + 6, gy + gridH / 2 + 10, 12, '#fff7cc');
+        sparkle(ctx, W / 2 - tw / 4, gy + gridH / 2 + 38, 9, '#fff7cc');
+      }
       ctx.textAlign = 'left';
     }
   }
@@ -743,13 +963,32 @@ function drawSlotCanvas(opts) {
   ctx.fillText(fmtNum(hud.bet || 0) + 'P', 70, fy + 12);
   ctx.fillText(fmtNum(hud.balance || 0) + 'P', 70, fy + 36);
 
-  // WIN 중앙
+  // 스캐터 카운터 (좌측 3행): 이번 스핀에 뜬 무료스핀 코인 개수
+  if (!spinning && hud.scatterNeed && hud.scatters != null) {
+    const hit = hud.scatters >= hud.scatterNeed;
+    const near = !hit && hud.scatters === hud.scatterNeed - 1;
+    const col = hit ? '#4ade80' : near ? '#fbbf24' : '#94a3b8';
+    starShape(ctx, 34, fy + 60, 24, hit ? '#4ade80' : near ? '#fbbf24' : '#64748b');
+    ctx.font = 'bold 15px ' + KR;
+    ctx.fillStyle = col;
+    ctx.fillText(
+      `스캐터 ${hud.scatters}/${hud.scatterNeed}` + (hit ? ' — 프리스핀!' : near ? ' — 1개만 더!' : ''),
+      50, fy + 60,
+    );
+  }
+
+  // WIN 중앙 (배수 병기 + 티어 색상)
   ctx.textAlign = 'center';
   if (!spinning && hud.win > 0) {
+    const mult = hud.winMult || (hud.bet ? hud.win / hud.bet : 0);
+    const tier = tierOf(mult);
     ctx.font = 'bold 30px ' + KR;
-    ctx.save(); ctx.shadowColor = '#fbbf24'; ctx.shadowBlur = 14;
-    ctx.fillStyle = '#fbbf24';
-    ctx.fillText('WIN  +' + fmtNum(hud.win) + 'P', W / 2, fy + 24);
+    const winTxt = 'WIN  +' + fmtNum(hud.win) + 'P' + (mult >= 2 ? `  (x${mult >= 10 ? Math.round(mult) : mult.toFixed(1)})` : '');
+    ctx.save();
+    ctx.shadowColor = tier.color || '#f472b6'; ctx.shadowBlur = 14;
+    const tw2 = ctx.measureText(winTxt).width;
+    ctx.fillStyle = tier.color || rainbowGrad(ctx, W / 2 - tw2 / 2, W / 2 + tw2 / 2, fy + 24);
+    ctx.fillText(winTxt, W / 2, fy + 24);
     ctx.restore();
   } else if (!spinning) {
     ctx.font = 'bold 20px ' + KR;

@@ -46,7 +46,7 @@ function simGame(gameId, spins, scale) {
     let w = r.totalWin;
     if (r.fsTriggered) {
       fsTrig++;
-      const sess = eng.createFsSession(gameId, { rng, scale });
+      const sess = eng.createFsSession(gameId, { rng, scale, spins: r.fsCount });
       while (!sess.done) sess.spin();
       fsWinSum += sess.totalWin;
       w += sess.totalWin;

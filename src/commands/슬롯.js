@@ -17,6 +17,24 @@ const IDLE_SEC = 60;          // 스핀 종료 후 무조작 시 세션 자동 �
 
 // 진행 중 루프 (스핀/오토/FS) — 유저당 1개
 const RUNNING = new Map();
+// 재생 모드 — uid → 'fast'(자동) | 'step'(한장씩 ▶) . 재시작 시 fast로 초기화
+const PLAYBACK = new Map();
+function playbackOf(uid) { return PLAYBACK.get(uid) || 'fast'; }
+
+// 한장씩 모드: ▶ 버튼 대기 (타임아웃 시 자동 진행)
+function waitAdvance(flag, ms) {
+  return new Promise(res => {
+    const t = setTimeout(() => { flag.advance = null; res(false); }, ms);
+    flag.advance = () => { clearTimeout(t); flag.advance = null; res(true); };
+  });
+}
+
+// 당첨 배수 → 배너 (x20+ BIG / x50+ MEGA / x100+ EPIC)
+function bigWinOf(winP, bet) {
+  const mult = bet ? winP / bet : 0;
+  const tier = mult >= 100 ? 'EPIC' : mult >= 50 ? 'MEGA' : mult >= 20 ? 'BIG' : null;
+  return tier ? { tier, mult: Math.round(mult * 10) / 10 } : null;
+}
 
 const SYMBOL_KO = {
   banana: '바나나 캔디', grape: '포도 캔디', melon: '멜론 캔디', plum: '자두 캔디', apple: '사과 캔디',
@@ -32,12 +50,13 @@ const SYMBOL_KO = {
 };
 
 const FEATURE_KO = {
-  sugarpop: '6×5 스캐터페이 · 8개+ 동일심볼 당첨 · 텀블(연쇄) · 프리스핀 중 멀티폭탄(x2~x100)',
-  thunder: '6×5 스캐터페이 · 텀블 · 멀티 오브(x2~x500) · 프리스핀 누적 멀티',
-  wolfmoon: '5×3 25라인 · 와일드 · 문 심볼 6개+ → 머니 리스핀 · 프리스핀 승리 x2+리트리거',
-  sevens: '5×3 10라인 클래식 · 고변동 · 프리스핀 승리 x3',
-  gemrush: '5×4 20라인 · 확장 와일드 · 프리스핀 와일드 증가',
+  sugarpop: '6×5 스캐터페이 · 텀블(연쇄) · 한방 특화 페이 · FS 멀티폭탄(x2~x100)',
+  thunder: '6×5 스캐터페이 · 텀블 · 멀티 오브(x2~x500) · FS 누적 멀티',
+  wolfmoon: '5×3 25라인 · 와일드 · 문 심볼 6개+ → 머니 리스핀 · FS 승리 x2+리트리거',
+  sevens: '5×3 10라인 클래식 · FS 승리 x3',
+  gemrush: '5×4 20라인 · 확장 와일드 · FS 와일드 증가 · 입문 추천',
 };
+const VOL_KO = { 2: '잔잔하게 자주', 3: '밸런스형', 4: '한방 노리기', 5: '초고변동 — 화끈함' };
 
 function fmtP(n) { return n.toLocaleString() + 'P'; }
 function gv(key, def) {
@@ -92,11 +111,14 @@ function gameEmbed(game, desc) {
 }
 
 function lobbyRows(uid, game) {
+  const step = playbackOf(uid) === 'step';
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`slot_spin|${uid}`).setLabel('🎰 스핀').setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId(`slot_auto|${uid}|10`).setLabel('⏩ 오토 10회').setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId(`slot_auto|${uid}|100`).setLabel('⏩ 오토 100회').setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId(`slot_speed|${uid}`)
+        .setLabel(step ? '🎬 한장씩 보기 ON' : '⚡ 빠른 재생').setStyle(step ? ButtonStyle.Primary : ButtonStyle.Secondary),
     ),
     new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`slot_betchg|${uid}`).setLabel('💰 베팅 변경').setStyle(ButtonStyle.Secondary),
@@ -114,6 +136,18 @@ function stopRow(uid) {
   )];
 }
 
+// 한장씩 모드 진행 버튼 (▶ 다음 / ⏩ 자동재생 전환)
+function nextRow(uid, label, withAuto) {
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`slot_next|${uid}`).setLabel(label || '▶ 다음').setStyle(ButtonStyle.Success),
+  );
+  if (withAuto) {
+    row.addComponents(new ButtonBuilder().setCustomId(`slot_autofs|${uid}`)
+      .setLabel('⏩ 나머지 자동재생').setStyle(ButtonStyle.Secondary));
+  }
+  return [row];
+}
+
 function pickRow(uid, bet) {
   const sel = new StringSelectMenuBuilder()
     .setCustomId(`slot_pick|${uid}|${bet}`)
@@ -121,9 +155,9 @@ function pickRow(uid, bet) {
     .addOptions(eng.GAME_ORDER.map(gid => {
       const g = eng.GAMES[gid];
       return {
-        label: `${g.name}`,
+        label: `${g.name} — 변동성 ⚡${g.vol}`,
         value: gid,
-        description: FEATURE_KO[gid].slice(0, 90),
+        description: FEATURE_KO[gid].slice(0, 100),
         emoji: g.emoji,
       };
     }));
@@ -158,20 +192,26 @@ function paytableEmbed(game, scale) {
     lines.push(scLine);
   }
   if (game.moon) lines.push(`**문 심볼** — 금액 부착, ${game.moon.trigger}개+ 머니 리스핀 (풀그리드 +x${eng.displayPay(game.moon.fullGridBonus, scale)})`);
+  const fsTbl = game.scatter && game.scatter.freespinsBy
+    ? Object.entries(game.scatter.freespinsBy).map(([k, v]) => `${k}개=${v}회`).join(' · ')
+    : null;
+  if (fsTbl) lines.push(`**프리스핀 횟수** — 스캐터 ${fsTbl}`);
   return new EmbedBuilder()
     .setColor(game.color)
     .setTitle(`${game.emoji} ${game.name} — 배당표 (총 베팅 배수)`)
-    .setDescription(`${FEATURE_KO[game.id]}\n\n${lines.join('\n')}`)
-    .setFooter({ text: `프리스핀 구매: 베팅 x${game.buyCost}` });
+    .setDescription(`변동성 **⚡${game.vol}/5** (${VOL_KO[game.vol]})\n${FEATURE_KO[game.id]}\n\n${lines.join('\n')}`)
+    .setFooter({ text: `프리스핀 구매: 베팅 x${game.buyCost} (진입 스캐터 추첨 88/10/2%)` });
 }
 
 // ---------- 프리스핀 루프 ----------
 // staked: 이 FS 유닛에 걸린 금액 (구매 비용 / 자연진입 0)
-async function runFsLoop(msg, uid, row, game, scale, staked) {
-  const sess = eng.createFsSession(game.id, { scale });
+// spinsInit: 시작 스핀수 (스캐터 개수별 차등/구매 추첨 결과)
+async function runFsLoop(msg, uid, row, game, scale, staked, spinsInit) {
+  const sess = eng.createFsSession(game.id, { scale, spins: spinsInit });
   queries.startSlotFs.run(sess.left, sess.total, scale, staked, uid);
   let totalP = 0;
   const balance = () => { const u = queries.getUser.get(uid); return u ? u.balance : 0; };
+  const retrigAt = game.scatter.retriggerAt || game.scatter.trigger;
 
   while (!sess.done) {
     const r = sess.spin();
@@ -180,17 +220,21 @@ async function runFsLoop(msg, uid, row, game, scale, staked) {
     totalP = Math.min(totalP + winP, MAX_PAYOUT);
     queries.updateSlotFs.run(sess.left, sess.total, totalP, sess.accum, uid);
     const frame = r.frames[r.frames.length - 1];
-    const multNow = totalP / row.bet;
-    const bigWin = winP >= row.bet * 100 ? 'EPIC' : winP >= row.bet * 50 ? 'MEGA' : winP >= row.bet * 20 ? 'BIG' : null;
+    const flag = RUNNING.get(uid);
+    const manual = playbackOf(uid) === 'step' && flag && !flag.autoFs && !sess.done;
     await msg.edit({
-      embeds: [gameEmbed(game, `🎁 **프리스핀 진행 중** — ${sess.played}/${sess.total}회${r.fsRetrigger ? ' (+' + r.fsExtra + '회 추가!)' : ''}`)],
-      components: [],
+      embeds: [gameEmbed(game, `🎁 **프리스핀 진행 중** — ${sess.played}/${sess.total}회${r.fsRetrigger ? ` · 🎉 **+${r.fsExtra}회 추가!**` : ''}`)],
+      components: manual ? nextRow(uid, `▶ 다음 스핀 (${sess.played}/${sess.total})`, true) : [],
       files: filesOf(game, frame, {
-        bet: row.bet, balance: balance(), win: winP, totalWin: totalP,
+        bet: row.bet, balance: balance(), win: winP, totalWin: totalP, winMult: winP / row.bet,
+        scatters: r.scatters, scatterNeed: game.scatter.retrigger > 0 ? retrigAt : null,
         fsLeft: sess.left, fsTotal: sess.total, accum: Math.round(sess.accum * 100) / 100, mode: 'fs',
-      }, { bigWin }),
+      }, { bigWin: bigWinOf(winP, row.bet), retrigger: r.fsRetrigger ? r.fsExtra : 0 }),
     }).catch(() => {});
-    if (!sess.done) await sleep(1250);
+    if (!sess.done) {
+      if (manual) await waitAdvance(flag, 60000); // ▶ 대기 (60초 무응답 시 자동 진행)
+      else await sleep(r.fsRetrigger ? 1900 : 1250); // 리트리거 배너는 잠깐 더 보여줌
+    }
   }
   queries.clearSlotFs.run(uid);
   return totalP;
@@ -218,6 +262,7 @@ function headlessFinishFs(row) {
 async function doSpin(msg, uid, row, game) {
   const scale = getScale(game);
   const balance = () => { const u = queries.getUser.get(uid); return u ? u.balance : 0; };
+  const scNeed = game.scatter ? game.scatter.trigger : null;
 
   // 스핀 중 프레임
   await msg.edit({
@@ -229,15 +274,28 @@ async function doSpin(msg, uid, row, game) {
 
   const r = eng.playSpin(game.id, { scale });
   const spinWinP = capWin(row.bet, r.totalWin);
+  const flag = RUNNING.get(uid);
+  const manual = playbackOf(uid) === 'step' && flag;
 
-  // 텀블 체인 중간 프레임 (첫 승리 하이라이트)
-  if (game.payType === 'cluster' && r.frames.length > 1) {
-    await msg.edit({
-      embeds: [gameEmbed(game, '💥 **텀블!** 연쇄 진행 중...')],
-      components: [],
-      files: filesOf(game, r.frames[0], { bet: row.bet, balance: balance(), win: 0, mode: 'spin' }),
-    }).catch(() => {});
-    await sleep(1000);
+  // 텀블/확장 체인 중간 프레임 — 한장씩 모드는 전 프레임 ▶로, 빠른 모드는 최대 4장 자동
+  if (r.frames.length > 1) {
+    const mids = manual ? r.frames.slice(0, -1) : r.frames.slice(0, -1).slice(0, 4);
+    for (let i = 0; i < mids.length; i++) {
+      const f = mids[i];
+      const stepWinP = Math.floor(row.bet * (f.chainWin != null ? f.chainWin : f.stepWin || 0) * 1); // 표시용 (chainWin은 scale 반영됨)
+      await msg.edit({
+        embeds: [gameEmbed(game, game.payType === 'cluster'
+          ? `💥 **텀블 체인 ${i + 1}/${r.frames.length - 1}** — 연쇄 진행 중...`
+          : '🃏 **와일드 확장!**')],
+        components: manual ? nextRow(uid, `▶ 다음 (${i + 1}/${r.frames.length - 1})`) : [],
+        files: filesOf(game, f, {
+          bet: row.bet, balance: balance(), win: stepWinP, winMult: stepWinP / row.bet,
+          scatters: r.scatters, scatterNeed: scNeed, mode: 'spin',
+        }),
+      }).catch(() => {});
+      if (manual) await waitAdvance(flag, 60000);
+      else await sleep(1050);
+    }
   }
 
   // 자연 프리스핀 진입 → 스핀 유닛 먼저 정산 후 FS는 별도 유닛
@@ -247,19 +305,20 @@ async function doSpin(msg, uid, row, game) {
   if (r.fsTriggered) {
     // 진입 안내 프레임
     await msg.edit({
-      embeds: [gameEmbed(game, `🎉 **스캐터 ${r.scatters}개! 프리스핀 ${r.fsCount}회 진입!**`)],
-      components: [],
+      embeds: [gameEmbed(game, `🎉 **스캐터 ${r.scatters}개! 프리스핀 ${r.fsCount}회 진입!**${r.scatters > game.scatter.trigger ? ` (기본보다 +${r.fsCount - eng.spinsForScatters(game, game.scatter.trigger)}회!)` : ''}`)],
+      components: manual ? nextRow(uid, '▶ 프리스핀 시작') : [],
       files: filesOf(game, r.frames[r.frames.length - 1],
-        { bet: row.bet, balance: balance(), win: spinWinP, mode: 'idle' }),
+        { bet: row.bet, balance: balance(), win: spinWinP, winMult: spinWinP / row.bet,
+          scatters: r.scatters, scatterNeed: scNeed, mode: 'idle' }),
     }).catch(() => {});
-    await sleep(1500);
-    fsP = await runFsLoop(msg, uid, row, game, scale, 0);
+    if (manual) await waitAdvance(flag, 60000);
+    else await sleep(1500);
+    fsP = await runFsLoop(msg, uid, row, game, scale, 0, r.fsCount);
     settleUnit(uid, 0, fsP, `슬롯 프리스핀 완료 (${game.name})`);
   }
 
   const totalP = spinWinP + fsP;
   const mult = totalP / row.bet;
-  const bigWin = mult >= 100 ? 'EPIC' : mult >= 50 ? 'MEGA' : mult >= 20 ? 'BIG' : null;
   const desc = r.fsTriggered
     ? `🎁 프리스핀 종료! 총 **+${fmtP(totalP)}** (스핀 ${fmtP(spinWinP)} + 프리스핀 ${fmtP(fsP)})`
     : totalP > 0 ? `✨ **+${fmtP(totalP)}** 당첨! (x${mult.toFixed(2)})` : '😢 꽝! 다시 도전하세요.';
@@ -269,7 +328,9 @@ async function doSpin(msg, uid, row, game) {
     embeds: [gameEmbed(game, desc)],
     components: lobbyRows(uid, game),
     files: filesOf(game, r.frames[r.frames.length - 1],
-      { bet: row.bet, balance: balance(), win: totalP, mode: 'idle' }, { bigWin }),
+      { bet: row.bet, balance: balance(), win: totalP, winMult: mult,
+        scatters: r.scatters, scatterNeed: scNeed, mode: 'idle' },
+      { bigWin: bigWinOf(totalP, row.bet) }),
   }).catch(() => {});
   return totalP;
 }
@@ -294,22 +355,21 @@ async function runAuto(msg, uid, row, game, count) {
 
     let fsP = 0;
     if (r.fsTriggered) {
-      fsP = await runFsLoop(msg, uid, row, game, scale, 0);
+      fsP = await runFsLoop(msg, uid, row, game, scale, 0, r.fsCount);
       settleUnit(uid, 0, fsP, `슬롯 프리스핀 완료 (${game.name}/오토)`);
       netTotal += fsP;
       queries.updateSlotMode.run('auto', uid);
     }
 
     const winP = spinWinP + fsP;
-    const mult = winP / row.bet;
-    const bigWin = mult >= 100 ? 'EPIC' : mult >= 50 ? 'MEGA' : mult >= 20 ? 'BIG' : null;
     await msg.edit({
       embeds: [gameEmbed(game, `⏩ **오토스핀** ${i + 1}/${count}회${fsP ? ` · 프리스핀 +${fmtP(fsP)}!` : ''}`)],
       components: stopRow(uid),
       files: filesOf(game, r.frames[r.frames.length - 1], {
-        bet: row.bet, balance: balance(), win: winP, totalWin: netTotal,
+        bet: row.bet, balance: balance(), win: winP, totalWin: netTotal, winMult: winP / row.bet,
+        scatters: r.scatters, scatterNeed: game.scatter ? game.scatter.trigger : null,
         autoLeft: count - i - 1, mode: 'auto',
-      }, { bigWin }),
+      }, { bigWin: bigWinOf(winP, row.bet) }),
     }).catch(() => {});
     queries.updateSlotMode.run('auto', uid); // updated_at 갱신 (스위퍼 오인 방지)
     if (i < count - 1 && !flag.stop) await sleep(1150);
@@ -332,7 +392,7 @@ async function showLobby(msgOrIx, uid, row, game, note, viaEdit) {
   const scale = getScale(game);
   const u = queries.getUser.get(uid);
   const payload = {
-    embeds: [gameEmbed(game, note || `${FEATURE_KO[game.id]}\n버튼으로 스핀하세요!`)],
+    embeds: [gameEmbed(game, note || `변동성 **⚡${game.vol}/5** (${VOL_KO[game.vol]})\n${FEATURE_KO[game.id]}\n버튼으로 스핀하세요!`)],
     components: lobbyRows(uid, game),
     files: filesOf(game, idleFrame(game.id, scale), { bet: row.bet, balance: u ? u.balance : 0, mode: 'lobby' }),
   };
@@ -377,7 +437,7 @@ module.exports = {
       .setDescription(
         eng.GAME_ORDER.map(gid => {
           const g = eng.GAMES[gid];
-          return `${g.emoji} **${g.name}** — ${FEATURE_KO[gid]}`;
+          return `${g.emoji} **${g.name}** ⚡${g.vol} — ${FEATURE_KO[gid]}`;
         }).join('\n') +
         `\n\n💰 베팅: **${fmtP(bet)}** (선택 후 변경 가능)${note}`)
       .setFooter({ text: '아래 메뉴에서 게임을 선택하세요' });
@@ -435,6 +495,16 @@ module.exports = {
       return interaction.deferUpdate().catch(() => {});
     }
 
+    // ▶ 다음 (한장씩 모드 진행) / ⏩ 나머지 자동재생 전환
+    if (tag === 'slot_next' || tag === 'slot_autofs') {
+      const flag = RUNNING.get(uid);
+      if (flag) {
+        if (tag === 'slot_autofs') flag.autoFs = true;
+        if (flag.advance) flag.advance();
+      }
+      return interaction.deferUpdate().catch(() => {});
+    }
+
     // 배당표 (조회는 러닝 중에도 OK, ephemeral)
     if (tag === 'slot_pay') {
       const st = queries.getSlot.get(uid);
@@ -459,6 +529,22 @@ module.exports = {
       const embed = new EmbedBuilder().setColor(0x94a3b8).setTitle(`${game.emoji} ${game.name}`)
         .setDescription('👋 세션이 종료됐습니다. `/슬롯`으로 언제든 다시!').setTimestamp();
       return interaction.editReply({ embeds: [embed], components: [], files: [] }).catch(() => {});
+    }
+
+    // 🎬/⚡ 재생 모드 토글
+    if (tag === 'slot_speed') {
+      const next = playbackOf(uid) === 'step' ? 'fast' : 'step';
+      PLAYBACK.set(uid, next);
+      if (RUNNING.has(uid)) {
+        return interaction.followUp({
+          content: next === 'step' ? '🎬 **한장씩 보기** — 다음 스핀부터 적용됩니다.' : '⚡ **빠른 재생** — 다음 스핀부터 적용됩니다.',
+          flags: 64,
+        }).catch(() => {});
+      }
+      return showLobby(interaction, uid, st, game,
+        next === 'step'
+          ? '🎬 **한장씩 보기** 모드! 텀블 연쇄·프리스핀을 ▶ 버튼으로 직접 넘깁니다. (60초 무응답 시 자동 진행)'
+          : '⚡ **빠른 재생** 모드로 전환했습니다.', false);
     }
 
     // 게임 변경
@@ -508,7 +594,7 @@ module.exports = {
       return;
     }
 
-    // 프리스핀 구매
+    // 프리스핀 구매 — 진입 스캐터 추첨 (88% 기본 / 10% +1개 / 2% +2개 → 스핀 보너스)
     if (tag === 'slot_buy') {
       const cost = st.bet * game.buyCost;
       if (!chargeBet(uid, cost, `슬롯 프리스핀 구매 (${game.name}) x${game.buyCost}`)) {
@@ -518,23 +604,38 @@ module.exports = {
       RUNNING.set(uid, { stop: false });
       try {
         const scale = getScale(game);
+        const roll = eng.rollBuyScatters(game.id);
         await msg.edit({
-          embeds: [gameEmbed(game, `🛒 프리스핀 **${game.scatter.freespins}회** 구매! (-${fmtP(cost)})`)],
+          embeds: [gameEmbed(game,
+            `🛒 프리스핀 구매! (-${fmtP(cost)})\n진입 스캐터 추첨 중... 🎟`)],
           components: [],
           files: filesOf(game, null, { bet: st.bet, balance: (queries.getUser.get(uid) || {}).balance || 0, mode: 'spin' }, { spinning: true }),
         }).catch(() => {});
-        await sleep(1000);
-        const fsP = await runFsLoop(msg, uid, st, game, scale, cost);
+        await sleep(1100);
+        if (roll.bonus > 0) {
+          // 보너스 스캐터! 배너로 강조
+          await msg.edit({
+            embeds: [gameEmbed(game,
+              `🎉 **스캐터 ${roll.scatters}개 진입!** 기본 ${roll.spins - roll.bonus}회 → **${roll.spins}회 (+${roll.bonus}회 보너스!)**`)],
+            components: [],
+            files: filesOf(game, idleFrame(game.id, scale),
+              { bet: st.bet, balance: (queries.getUser.get(uid) || {}).balance || 0, mode: 'spin' },
+              { retrigger: roll.bonus }),
+          }).catch(() => {});
+          await sleep(1800);
+        }
+        const fsP = await runFsLoop(msg, uid, st, game, scale, cost, roll.spins);
         settleUnit(uid, cost, fsP, `슬롯 프리스핀 구매 완료 (${game.name})`);
         const net = fsP - cost;
         const u = queries.getUser.get(uid);
         queries.updateSlotMode.run('idle', uid);
         await msg.edit({
           embeds: [gameEmbed(game,
-            `🎁 **프리스핀 종료!** 총 당첨 **+${fmtP(fsP)}** · 구매가 ${fmtP(cost)} → 순손익 **${net >= 0 ? '+' : ''}${fmtP(net)}**`)],
+            `🎁 **프리스핀 종료!** (스캐터 ${roll.scatters}개 · ${roll.spins}회 시작) 총 당첨 **+${fmtP(fsP)}** · 구매가 ${fmtP(cost)} → 순손익 **${net >= 0 ? '+' : ''}${fmtP(net)}**`)],
           components: lobbyRows(uid, game),
-          files: filesOf(game, idleFrame(game.id, scale), { bet: st.bet, balance: u ? u.balance : 0, win: fsP, mode: 'idle' },
-            { bigWin: fsP >= st.bet * 100 ? 'EPIC' : fsP >= st.bet * 50 ? 'MEGA' : null }),
+          files: filesOf(game, idleFrame(game.id, scale),
+            { bet: st.bet, balance: u ? u.balance : 0, win: fsP, winMult: fsP / st.bet, mode: 'idle' },
+            { bigWin: bigWinOf(fsP, st.bet) }),
         }).catch(() => {});
       } catch (e) { console.error('[Slot] 프리스핀 구매 오류:', e); queries.updateSlotMode.run('idle', uid); }
       finally { RUNNING.delete(uid); }

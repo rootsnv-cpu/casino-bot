@@ -32,31 +32,34 @@ const GAMES = {
   sugarpop: {
     id: 'sugarpop', name: '슈가팝 보난자', emoji: '🍭', color: 0xec4899,
     cols: 6, rows: 5, payType: 'cluster', tumble: true,
-    calib: 1.2081, // FS 20만 세션 직접 시뮬 정밀 캘리브 (2026-07-12)
+    calib: 1.6932, // v2 상후하박 페이 + 리트리거 27.9% — FS 25만 세션 직접 캘리브
+    vol: 4, // 변동성 ⚡4 — 상후하박 페이테이블 (v2)
     symbols: [
-      { id: 'banana',  weight: 105, pays: [[12, 2],   [10, 0.75], [8, 0.25]] },
-      { id: 'grape',   weight: 95,  pays: [[12, 4],   [10, 0.9],  [8, 0.4]] },
-      { id: 'melon',   weight: 85,  pays: [[12, 5],   [10, 1.2],  [8, 0.5]] },
-      { id: 'plum',    weight: 75,  pays: [[12, 8],   [10, 1.5],  [8, 0.8]] },
-      { id: 'apple',   weight: 65,  pays: [[12, 10],  [10, 2],    [8, 1]] },
-      { id: 'bluejel', weight: 42,  pays: [[12, 12],  [10, 4],    [8, 1.5]] },
-      { id: 'greenjel',weight: 36,  pays: [[12, 15],  [10, 5],    [8, 2]] },
-      { id: 'purpjel', weight: 30,  pays: [[12, 25],  [10, 10],   [8, 2.5]] },
-      { id: 'heart',   weight: 24,  pays: [[12, 50],  [10, 25],   [8, 10]] },
+      { id: 'banana',  weight: 105, pays: [[12, 4],   [10, 0.9],  [8, 0.15]] },
+      { id: 'grape',   weight: 95,  pays: [[12, 6],   [10, 1.2],  [8, 0.2]] },
+      { id: 'melon',   weight: 85,  pays: [[12, 8],   [10, 1.5],  [8, 0.3]] },
+      { id: 'plum',    weight: 75,  pays: [[12, 12],  [10, 2],    [8, 0.5]] },
+      { id: 'apple',   weight: 65,  pays: [[12, 15],  [10, 2.5],  [8, 0.6]] },
+      { id: 'bluejel', weight: 42,  pays: [[12, 20],  [10, 5],    [8, 1]] },
+      { id: 'greenjel',weight: 36,  pays: [[12, 25],  [10, 6],    [8, 1.2]] },
+      { id: 'purpjel', weight: 30,  pays: [[12, 40],  [10, 12],   [8, 1.6]] },
+      { id: 'heart',   weight: 24,  pays: [[12, 100], [10, 40],   [8, 8]] },
     ],
-    scatter: { id: 'lolly', weight: 11, trigger: 4, freespins: 10, retrigger: 5, retriggerAt: 3, fsBoost: 1.5,
+    // 리트리거 v2: 세션당 ~25% 목표 (스캐터 4개 요구 + fsBoost 1.8)
+    scatter: { id: 'lolly', weight: 11, trigger: 4, freespins: 10, retrigger: 5, retriggerAt: 4, fsBoost: 1.8,
+               freespinsBy: { 4: 10, 5: 12, 6: 15 },
                pays: { 4: 3, 5: 5, 6: 100 } },
     // 프리스핀 전용 멀티폭탄: 텀블 그리드마다 셀당 확률로 등장, 체인 승리에 합산 곱
     bombs: { cellChance: 0.02, fsOnly: true,
              values:  [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 50, 100],
              weights: [40, 25, 15, 10, 8, 6, 5, 4, 3, 3, 2, 1, 0.5] },
-    buyCost: 92,
+    buyCost: 74,
   },
 
   thunder: {
     id: 'thunder', name: '갓 오브 썬더', emoji: '⚡', color: 0xf59e0b,
     cols: 6, rows: 5, payType: 'cluster', tumble: true,
-    calib: 0.5011, // FS 40만 세션 직접 시뮬 정밀 캘리브 (헤비테일 보정)
+    calib: 0.4845, // v2 오브 상위 강화 + freespinsBy — FS 35만 세션 직접 캘리브
     symbols: [
       { id: 'ring',    weight: 100, pays: [[12, 2],   [10, 0.75], [8, 0.25]] },
       { id: 'chalice', weight: 90,  pays: [[12, 4],   [10, 0.9],  [8, 0.4]] },
@@ -67,19 +70,22 @@ const GAMES = {
       { id: 'helmet',  weight: 34,  pays: [[12, 15],  [10, 5],    [8, 2]] },
       { id: 'crown',   weight: 22,  pays: [[12, 50],  [10, 25],   [8, 10]] },
     ],
+    vol: 5, // 변동성 ⚡5 — 오브 상위값 강화 (v2)
     scatter: { id: 'zeus', weight: 7, trigger: 4, freespins: 12, retrigger: 5, retriggerAt: 3, fsBoost: 1.5,
+               freespinsBy: { 4: 12, 5: 15, 6: 20 },
                pays: { 4: 3, 5: 5, 6: 100 } },
     // 멀티 오브: 베이스+FS 모두 등장. 체인 승리 시 오브 합산 곱. FS는 누적 멀티 가산
     orbs: { cellChance: 0.0035, fsCellChance: 0.010,
             values:  [2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 50, 100, 250, 500],
-            weights: [50, 25, 12, 8, 5, 3, 2, 1.5, 1, 0.7, 0.3, 0.1, 0.03, 0.01] },
-    buyCost: 88,
+            weights: [50, 25, 12, 8, 5, 3, 2, 1.5, 1, 0.7, 0.3, 0.15, 0.06, 0.02] },
+    buyCost: 91,
   },
 
   wolfmoon: {
     id: 'wolfmoon', name: '와일드 문', emoji: '🐺', color: 0x8b5cf6,
     cols: 5, rows: 3, payType: 'lines', lines: LINES_5X3_25,
-    calib: 1.7882, // 2시드 검증 평균 +0.5%p 상방 보정
+    calib: 1.7968, // v2 freespinsBy 반영 — FS 20만 세션 직접 캘리브
+    vol: 3, // 변동성 ⚡3
     symbols: [
       { id: 'j',      weight: 110, pays: { 3: 0.4,  4: 1.6,  5: 6 } },
       { id: 'q',      weight: 105, pays: { 3: 0.4,  4: 1.6,  5: 6 } },
@@ -93,6 +99,7 @@ const GAMES = {
     ],
     wild: { id: 'wild', weight: 14, cols: [1, 2, 3] }, // 2~4릴만
     scatter: { id: 'tepee', weight: 14, trigger: 3, freespins: 8, retrigger: 3, fsBoost: 2,
+               freespinsBy: { 3: 8, 4: 10, 5: 12 },
                pays: { 3: 1.5, 4: 5, 5: 20 } },
     fsWinMult: 2, // 프리스핀 중 모든 승리 x2
     // 문 심볼: 금액 부착(베팅 배수). 6개+ → 머니 리스핀 (3회, 신규 문 등장 시 리셋)
@@ -100,13 +107,14 @@ const GAMES = {
             fullGridBonus: 100, // 15칸 전부 문 → 그랜드 보너스
             values:  [0.5, 1, 1.5, 2, 3, 5, 8, 10, 15, 20, 30, 50],
             weights: [30, 25, 15, 10, 8, 5, 3, 2, 1.2, 0.6, 0.3, 0.1] },
-    buyCost: 15,
+    buyCost: 16,
   },
 
   sevens: {
     id: 'sevens', name: '슈퍼 세븐', emoji: '🔥', color: 0xef4444,
     cols: 5, rows: 3, payType: 'lines', lines: LINES_5X3_10,
-    calib: 3.1791,
+    calib: 3.1663, // v2 freespinsBy 반영 — FS 20만 세션 직접 캘리브
+    vol: 5, // 변동성 ⚡5 — 클래식 초고변동
     highVol: true,
     symbols: [
       { id: 'cherry', weight: 120, pays: { 3: 0.4, 4: 1.2,  5: 4 } },
@@ -119,15 +127,17 @@ const GAMES = {
       { id: 'seven',  weight: 13,  pays: { 3: 20,  4: 100,  5: 600 } },
     ],
     scatter: { id: 'star', weight: 13, trigger: 3, freespins: 10, retrigger: 3, fsBoost: 2,
+               freespinsBy: { 3: 10, 4: 12, 5: 15 },
                pays: { 3: 2, 4: 10, 5: 50 } },
     fsWinMult: 3, // 프리스핀 중 모든 승리 x3
-    buyCost: 29,
+    buyCost: 30,
   },
 
   gemrush: {
     id: 'gemrush', name: '젬 러시', emoji: '💎', color: 0x06b6d4,
     cols: 5, rows: 4, payType: 'lines', lines: LINES_5X4_20,
-    calib: 0.7257,
+    calib: 0.7246, // v2 freespinsBy 반영 — FS 20만 세션 직접 캘리브
+    vol: 2, // 변동성 ⚡2 — 입문용 저변동
     symbols: [
       { id: 'amber',    weight: 105, pays: { 3: 0.3,  4: 1,    5: 4 } },
       { id: 'topaz',    weight: 95,  pays: { 3: 0.3,  4: 1,    5: 4 } },
@@ -140,6 +150,7 @@ const GAMES = {
     // 확장 와일드: 2~4릴 착지 시 릴 전체 확장 → 확장 그리드로 1회 재평가(리스핀 프레임)
     wild: { id: 'wild', weight: 10, cols: [1, 2, 3], expanding: true },
     scatter: { id: 'prism', weight: 8, trigger: 3, freespins: 8, retrigger: 3, fsBoost: 2,
+               freespinsBy: { 3: 8, 4: 10, 5: 12 },
                pays: { 3: 2, 4: 8, 5: 40 } },
     fsWildBoost: 2.2, // 프리스핀 중 와일드 가중치 배수
     buyCost: 17,
@@ -451,10 +462,30 @@ function playSpin(gameId, opts = {}) {
 
   return {
     frames, totalWin, scatters, scatterPay,
-    fsTriggered, fsCount: fsTriggered ? game.scatter.freespins : 0,
+    fsTriggered, fsCount: fsTriggered ? spinsForScatters(game, scatters) : 0,
     fsRetrigger, fsExtra: fsRetrigger ? game.scatter.retrigger : 0,
     accumAdd,
   };
+}
+
+// 스캐터 개수 → 프리스핀 횟수 (freespinsBy 테이블, 초과분은 최고값)
+function spinsForScatters(game, scatters) {
+  const tbl = game.scatter && game.scatter.freespinsBy;
+  if (!tbl) return game.scatter ? game.scatter.freespins : 0;
+  const keys = Object.keys(tbl).map(Number).sort((a, b) => a - b);
+  let spins = game.scatter.freespins;
+  for (const k of keys) if (scatters >= k) spins = tbl[k];
+  return spins;
+}
+
+// 프리스핀 구매 시 진입 스캐터 추첨: 트리거 88% / +1개 10% / +2개 2% (개수만큼 스핀 보너스)
+function rollBuyScatters(gameId, rng = Math.random) {
+  const game = GAMES[gameId];
+  const t = game.scatter.trigger;
+  const r = rng();
+  const scatters = r < 0.88 ? t : r < 0.98 ? t + 1 : t + 2;
+  const spins = spinsForScatters(game, scatters);
+  return { scatters, spins, bonus: spins - spinsForScatters(game, t) };
 }
 
 // ---------- 스케일/지급 ----------
@@ -476,12 +507,14 @@ function displayPay(base, scale) {
 
 // ---------- 프리스핀 세션 러너 (봇/시뮬 공용) ----------
 // spin() 1회 = FS 1스핀. 리트리거/누적멀티/잔여횟수 관리. 총 100스핀 안전캡.
+// opts.spins: 시작 스핀수 오버라이드 (스캐터 개수별 차등/구매 추첨용)
 function createFsSession(gameId, opts = {}) {
   const game = GAMES[gameId];
+  const init = opts.spins || game.scatter.freespins;
   const s = {
     gameId,
-    left: game.scatter.freespins,
-    total: game.scatter.freespins,
+    left: init,
+    total: init,
     played: 0,
     accum: 0,       // thunder 누적 멀티
     totalWin: 0,    // 베팅 배수 합 (raw)
@@ -503,6 +536,7 @@ function createFsSession(gameId, opts = {}) {
 module.exports = {
   GAMES, GAME_ORDER, BASE_RTP,
   playSpin, scaleOf, payout, displayPay, createFsSession,
+  spinsForScatters, rollBuyScatters,
   // 시뮬/테스트 노출
   buildGrid, evalCluster, evalLines, runMoonRespin, weightedPick,
 };
