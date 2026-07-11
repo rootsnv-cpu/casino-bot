@@ -9,8 +9,8 @@ const { drawHighlowCanvas } = require('../highlow-canvas');
 
 // 스텝당 세전 RTP 96% (하우스엣지 4%) — 배당 = 0.96 ÷ 승리확률, 타이(동일 숫자)는 패배
 const STEP_RTP  = 0.96;
-const MAX_MULT  = 100; // 총배당 캡 (도달 시 자동 캐시아웃)
-const MAX_STEPS = 10;  // 최대 스텝 (도달 시 자동 캐시아웃)
+const MAX_MULT   = 30000;       // 총배당 캡 (도달 시 자동 캐시아웃)
+const MAX_PAYOUT = 500000000;   // 최대 지급액 5억P (도달 시 자동 캐시아웃, 스텝 수 제한 없음)
 const IDLE_SEC  = 60;  // 무응답 자동 캐시아웃 (steps=0이면 환불)
 
 const RANK_STR = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
@@ -25,7 +25,7 @@ function drawNext() {
 function pHigh(rank) { return rank === 14 ? 0 : rank === 2 ? 12 / 13 : (15 - rank) / 13; }
 function pLow(rank)  { return rank === 2 ? 0 : rank === 14 ? 12 / 13 : (rank - 1) / 13; }
 function stepMult(p) { return p > 0 ? Math.round((STEP_RTP / p) * 100) / 100 : 0; }
-function payoutOf(st) { return Math.floor(st.bet * st.mult); }
+function payoutOf(st) { return Math.min(Math.floor(st.bet * st.mult), MAX_PAYOUT); }
 
 function buttonsFor(userId, st) {
   const mh = stepMult(pHigh(st.rank));
@@ -58,7 +58,6 @@ function renderFiles(st, opts) {
     bet: st.bet,
     payout: payoutOf(st),
     steps: st.steps,
-    maxSteps: MAX_STEPS,
     bust: !!(opts && opts.bust),
   });
   return [new AttachmentBuilder(buf, { name: 'highlow.png' })];
@@ -73,11 +72,11 @@ function playEmbed(st, balance) {
       { name: '베팅', value: `${st.bet.toLocaleString()}P`, inline: true },
       { name: '누적 배당', value: `x${st.mult.toFixed(2)}`, inline: true },
       { name: '캐시아웃 시', value: `${payoutOf(st).toLocaleString()}P`, inline: true },
-      { name: '스텝', value: `${st.steps}/${MAX_STEPS}`, inline: true },
+      { name: '스텝', value: `${st.steps}`, inline: true },
       { name: '잔액', value: `${balance.toLocaleString()}P`, inline: true },
     )
     .setImage('attachment://highlow.png')
-    .setFooter({ text: `스텝당 배당 = 0.96 ÷ 확률 · 총배당 캡 x${MAX_MULT} · 순익 5% 세금` })
+    .setFooter({ text: `스텝당 배당 = 0.96 ÷ 확률 · 최대 x${MAX_MULT.toLocaleString()} / 지급 상한 ${MAX_PAYOUT.toLocaleString()}P · 순익 5% 세금` })
     .setTimestamp();
 }
 
@@ -233,15 +232,16 @@ module.exports = {
     const newMult = Math.round(st.mult * sm * 100) / 100;
     const steps = st.steps + 1;
 
-    // 캡 도달 → 자동 캐시아웃
-    if (newMult >= MAX_MULT || steps >= MAX_STEPS) {
-      const capped = { ...st, mult: Math.min(newMult, MAX_MULT), steps, card: next.code, rank: next.rank, history: histJson };
-      // settleWin은 DB의 mult를 안 읽고 전달 객체 기준으로 정산하므로 캡 반영됨
-      const payout = settleWin(capped, ' (캡 도달)');
+    // 한도 도달 → 자동 캐시아웃 (배당 x3만 또는 지급액 5억, 스텝 수 제한 없음)
+    const cappedMult = Math.min(newMult, MAX_MULT);
+    if (newMult >= MAX_MULT || Math.floor(st.bet * cappedMult) >= MAX_PAYOUT) {
+      const capped = { ...st, mult: cappedMult, steps, card: next.code, rank: next.rank, history: histJson };
+      // settleWin은 DB의 mult를 안 읽고 전달 객체 기준으로 정산하므로 캡 반영됨 (payoutOf가 지급 상한도 클램프)
+      const payout = settleWin(capped, ' (한도 도달)');
       const user = queries.getUser.get(ownerId);
       const embed = new EmbedBuilder()
         .setColor(0xfbbf24)
-        .setTitle(`🃏 하이로우 — 🏆 ${newMult >= MAX_MULT ? `캡 x${MAX_MULT} 달성!` : `${MAX_STEPS}스텝 완주!`}`)
+        .setTitle(`🃏 하이로우 — 🏆 ${newMult >= MAX_MULT ? `최대 배당 x${MAX_MULT.toLocaleString()} 달성!` : `지급 상한 ${MAX_PAYOUT.toLocaleString()}P 도달!`}`)
         .setDescription('한계 도달! 자동 캐시아웃 됐습니다. 미쳤다...')
         .addFields(
           { name: '베팅', value: `${capped.bet.toLocaleString()}P`, inline: true },
@@ -297,5 +297,5 @@ module.exports = {
     console.log('[HighLow] 방치 게임 스위퍼 시작 (30초 주기, 무응답 ' + IDLE_SEC + '초)');
   },
 
-  stepMult, pHigh, pLow, STEP_RTP, MAX_MULT, MAX_STEPS,
+  stepMult, pHigh, pLow, STEP_RTP, MAX_MULT, MAX_PAYOUT,
 };

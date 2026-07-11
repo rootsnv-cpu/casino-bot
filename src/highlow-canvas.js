@@ -28,7 +28,7 @@ function drawHighlowCanvas(opts) {
   ctx.fillText('HIGH-LOW', 28, 44);
   ctx.fillStyle = '#cbd5e1';
   ctx.font = '16px sans-serif';
-  ctx.fillText(`스텝  ${opts.steps} / ${opts.maxSteps}`, 28, 82);
+  ctx.fillText(`스텝  ${opts.steps}${opts.maxSteps ? ' / ' + opts.maxSteps : ''}`, 28, 82);
   ctx.fillText(`베팅  ${opts.bet.toLocaleString()}P`, 28, 108);
   ctx.fillStyle = '#fbbf24';
   ctx.font = 'bold 26px sans-serif';
