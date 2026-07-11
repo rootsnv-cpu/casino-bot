@@ -20,25 +20,29 @@ function drawNext() {
   const rank = 2 + Math.floor(Math.random() * 13); // 2~14 (A 높음), 복원 추출
   return { rank, code: (RANK_STR[rank] || String(rank)) + SUITS[Math.floor(Math.random() * 4)] };
 }
-function pHigh(rank) { return (14 - rank) / 13; }
-function pLow(rank)  { return (rank - 2) / 13; }
+// 에볼루션 First Person HiLo 룰: 기본 '같거나 높음'/'같거나 낮음' (같은 숫자 = 플레이어 승)
+// 예외 — 2: '초과'와 '같음', A: '미만'과 '같음' ('같음'은 hl_tie 버튼이 그 자리를 대체)
+function pHigh(rank) { return rank === 14 ? 0 : rank === 2 ? 12 / 13 : (15 - rank) / 13; }
+function pLow(rank)  { return rank === 2 ? 0 : rank === 14 ? 12 / 13 : (rank - 1) / 13; }
 function stepMult(p) { return p > 0 ? Math.round((STEP_RTP / p) * 100) / 100 : 0; }
 function payoutOf(st) { return Math.floor(st.bet * st.mult); }
 
 function buttonsFor(userId, st) {
   const mh = stepMult(pHigh(st.rank));
   const ml = stepMult(pLow(st.rank));
-  const mt = stepMult(1 / 13); // 타이 x12.48 — 2/A에서 막힌 방향 대신 등장
+  const mt = stepMult(1 / 13); // 같음 x12.48 — 2/A에서 막힌 방향 대신 등장
   const tieBtn = () => new ButtonBuilder().setCustomId(`hl_tie|${userId}`)
-    .setLabel(`🎯 타이 x${mt.toFixed(2)}`).setStyle(ButtonStyle.Primary);
+    .setLabel(`🎯 같음 x${mt.toFixed(2)}`).setStyle(ButtonStyle.Primary);
+  const highLabel = st.rank === 2 ? `⬆️ 하이(초과) x${mh.toFixed(2)}` : `⬆️ 같거나 하이 x${mh.toFixed(2)}`;
+  const lowLabel  = st.rank === 14 ? `⬇️ 로우(미만) x${ml.toFixed(2)}` : `⬇️ 같거나 로우 x${ml.toFixed(2)}`;
   return new ActionRowBuilder().addComponents(
     mh > 0
       ? new ButtonBuilder().setCustomId(`hl_high|${userId}`)
-          .setLabel(`⬆️ 하이 x${mh.toFixed(2)}`).setStyle(ButtonStyle.Success)
+          .setLabel(highLabel).setStyle(ButtonStyle.Success)
       : tieBtn(),
     ml > 0
       ? new ButtonBuilder().setCustomId(`hl_low|${userId}`)
-          .setLabel(`⬇️ 로우 x${ml.toFixed(2)}`).setStyle(ButtonStyle.Danger)
+          .setLabel(lowLabel).setStyle(ButtonStyle.Danger)
       : tieBtn(),
     new ButtonBuilder().setCustomId(`hl_cash|${userId}`)
       .setLabel(`💰 캐시아웃 ${payoutOf(st).toLocaleString()}P`)
@@ -64,7 +68,7 @@ function playEmbed(st, balance) {
   return new EmbedBuilder()
     .setColor(0x3b82f6)
     .setTitle('🃏 하이로우')
-    .setDescription(`다음 카드가 현재 카드보다 **높을지 낮을지** 맞히세요!\n맞히면 배당 누적, 틀리거나 **같은 숫자면 전액 손실**.\n**2·A**에서는 막힌 방향 대신 **🎯 타이**(같은 숫자, x12.48)에 도전할 수 있어요!\n언제든 💰 캐시아웃으로 챙길 수 있어요. (${IDLE_SEC}초 방치 시 자동 캐시아웃)`)
+    .setDescription(`다음 카드가 **같거나 높을지 / 같거나 낮을지** 맞히세요! (같은 숫자도 승리 🎉)\n맞히면 배당 누적, 틀리면 전액 손실.\n**2·A**에서는 초과/미만 + **🎯 같음**(x12.48) 중 선택!\n언제든 💰 캐시아웃으로 챙길 수 있어요. (${IDLE_SEC}초 방치 시 자동 캐시아웃)`)
     .addFields(
       { name: '베팅', value: `${st.bet.toLocaleString()}P`, inline: true },
       { name: '누적 배당', value: `x${st.mult.toFixed(2)}`, inline: true },
@@ -101,7 +105,7 @@ function settleRefund(st, descSuffix) {
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('하이로우')
-    .setDescription('다음 카드가 높을지 낮을지! 맞히면 배당 누적, 캐시아웃 타이밍이 생명')
+    .setDescription('다음 카드가 같거나 높을지/낮을지! 같은 숫자도 승리, 캐시아웃 타이밍이 생명')
     .addIntegerOption(o =>
       o.setName('금액').setDescription('베팅 금액 (P)').setRequired(true).setMinValue(100).setMaxValue(1000000)
     ),
@@ -191,7 +195,10 @@ module.exports = {
 
     const sm = stepMult(p);
     const next = drawNext();
-    const win = goTie ? next.rank === st.rank : goHigh ? next.rank > st.rank : next.rank < st.rank;
+    // 에볼루션 룰: 기본 '같거나' 포함, 2의 하이는 초과·A의 로우는 미만만 인정
+    const win = goTie ? next.rank === st.rank
+      : goHigh ? (st.rank === 2 ? next.rank > st.rank : next.rank >= st.rank)
+      : (st.rank === 14 ? next.rank < st.rank : next.rank <= st.rank);
 
     const history = JSON.parse(st.history || '[]');
     history.push({ c: st.card, p: goTie ? 'T' : goHigh ? 'H' : 'L', m: sm, r: win ? 'w' : 'l' });
@@ -209,8 +216,8 @@ module.exports = {
         .setColor(0xef4444)
         .setTitle('🃏 하이로우 — 💥 BUST!')
         .setDescription(goTie
-          ? `🎯 타이 도전 → **다른 숫자**가 나왔습니다!`
-          : tie ? '**같은 숫자!** 타이는 하우스 승리...' : `${goHigh ? '⬆️ 하이' : '⬇️ 로우'} 선택 → 틀렸습니다!`)
+          ? `🎯 같음 도전 → **다른 숫자**가 나왔습니다!`
+          : tie ? '**같은 숫자!** 2/A에서는 초과·미만만 인정됩니다...' : `${goHigh ? '⬆️ 하이' : '⬇️ 로우'} 선택 → 틀렸습니다!`)
         .addFields(
           { name: '손실', value: `-${st.bet.toLocaleString()}P`, inline: true },
           { name: '날린 배당', value: `x${st.mult.toFixed(2)} (${payoutOf(st).toLocaleString()}P)`, inline: true },
