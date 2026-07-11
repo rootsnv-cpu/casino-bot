@@ -1,0 +1,96 @@
+'use strict';
+
+const {
+  SlashCommandBuilder, EmbedBuilder, ChannelType, PermissionFlagsBits,
+} = require('discord.js');
+const { queries } = require('../database');
+
+const DEFAULT_TEMPLATE = '👋 {유저} 님, 어서오세요!\n<#1513554970857967704> 채널에 자기소개 ㄱㄱ';
+
+function gs(key) {
+  const r = queries.getSetting.get(key);
+  return r && r.value != null ? r.value : null;
+}
+
+// {유저}=멘션, {서버}=서버명, 문자열 "\n"=줄바꿈 (슬래시 옵션은 실제 줄바꿈 입력 불가라 지원)
+function renderTemplate(tpl, member) {
+  return tpl
+    .replaceAll('\\n', '\n')
+    .replaceAll('{유저}', `<@${member.id}>`)
+    .replaceAll('{서버}', member.guild ? member.guild.name : '');
+}
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('환영메세지')
+    .setDescription('신규 입장 환영 메시지 설정 (관리자 전용)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addSubcommand(s => s.setName('활성화').setDescription('환영 메시지 켜기')
+      .addChannelOption(o => o.setName('채널').setDescription('환영 메시지를 보낼 채널').addChannelTypes(ChannelType.GuildText).setRequired(true))
+      .addStringOption(o => o.setName('문구').setDescription('커스텀 문구 — {유저}=멘션 {서버}=서버명 \\n=줄바꿈 (생략 시 기존/기본 문구)').setRequired(false)))
+    .addSubcommand(s => s.setName('비활성화').setDescription('환영 메시지 끄기'))
+    .addSubcommand(s => s.setName('미리보기').setDescription('현재 설정으로 환영 메시지 미리보기')),
+
+  async execute(interaction) {
+    if (!interaction.memberPermissions || !interaction.memberPermissions.has(PermissionFlagsBits.Administrator)) {
+      return interaction.reply({ content: '❌ 관리자만 사용 가능합니다.', flags: 64 }).catch(() => {});
+    }
+    const sub = interaction.options.getSubcommand();
+
+    if (sub === '활성화') {
+      const ch  = interaction.options.getChannel('채널');
+      const tpl = interaction.options.getString('문구');
+      queries.setSetting.run('welcome_enabled', '1');
+      queries.setSetting.run('welcome_channel', ch.id);
+      if (tpl) queries.setSetting.run('welcome_message', tpl);
+      const used = tpl || gs('welcome_message') || DEFAULT_TEMPLATE;
+
+      const embed = new EmbedBuilder()
+        .setColor(0x57f287)
+        .setTitle('👋 환영 메시지 활성화')
+        .addFields(
+          { name: '전송 채널', value: `<#${ch.id}>`, inline: true },
+          { name: '문구', value: used.length > 1000 ? used.slice(0, 1000) + '…' : used, inline: false },
+        )
+        .setFooter({ text: '{유저}=멘션 · {서버}=서버명 · \\n=줄바꿈 · /환영메세지 미리보기 로 확인' })
+        .setTimestamp();
+      return interaction.reply({ embeds: [embed], flags: 64 });
+    }
+
+    if (sub === '비활성화') {
+      queries.setSetting.run('welcome_enabled', '0');
+      return interaction.reply({ content: '🔕 환영 메시지를 **비활성화**했습니다.', flags: 64 });
+    }
+
+    if (sub === '미리보기') {
+      const enabled = gs('welcome_enabled') === '1';
+      const chId    = gs('welcome_channel');
+      const tpl     = gs('welcome_message') || DEFAULT_TEMPLATE;
+      const preview = renderTemplate(tpl, interaction.member);
+      return interaction.reply({
+        content: `**상태**: ${enabled ? '✅ 활성화' : '🔕 비활성화'} | **채널**: ${chId ? `<#${chId}>` : '미설정'}\n\n──── 미리보기 ────\n${preview}`,
+        flags: 64,
+        allowedMentions: { parse: [] },
+      });
+    }
+  },
+
+  // guildMemberAdd 훅 — index.js에서 호출 (길드 컨텍스트는 호출측 enterGuild 완료 상태)
+  onMemberAdd(member) {
+    try {
+      if (gs('welcome_enabled') !== '1') return;
+      const chId = gs('welcome_channel');
+      if (!chId) return;
+      const ch = member.guild.channels.cache.get(chId);
+      if (!ch) { console.log('[Welcome] 채널 없음, 발송 스킵:', chId); return; }
+      const text = renderTemplate(gs('welcome_message') || DEFAULT_TEMPLATE, member);
+      ch.send({ content: text, allowedMentions: { parse: [], users: [member.id] } }).catch(() => {});
+      console.log(`[Welcome] 환영 메시지 발송: ${member.user.username}`);
+    } catch (e) {
+      console.error('[Welcome] 발송 실패:', e.message);
+    }
+  },
+
+  renderTemplate,
+  DEFAULT_TEMPLATE,
+};

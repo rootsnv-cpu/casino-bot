@@ -247,7 +247,7 @@ client.once('ready', async () => {
   // connectVoicePersistent('1513554970304319528', '1513554971222872109'); // 2026-07-06 채널 삭제됨(로그스팸) — 새 채널 ID로 재활성화 가능
 });
 
-// ─── 서버 신규 입장 → 자동 가입 ───
+// ─── 서버 신규 입장 → 자동 가입 + 환영 메시지 ───
 client.on('guildMemberAdd', member => {
   enterGuild(member.guild?.id);
   if (member.user.bot) return;
@@ -256,6 +256,7 @@ client.on('guildMemberAdd', member => {
     queries.createUser.run(member.user.id, member.user.username);
     console.log(`[Bot] 자동 가입: ${member.user.username}`);
   }
+  require('./src/commands/환영메세지').onMemberAdd(member);
 });
 
 // ─── 채팅 보상 + 범프 보상 ───
