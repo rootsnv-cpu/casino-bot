@@ -24,7 +24,7 @@ try {
 
 const W = 760;
 const HEADER_H = 58;
-const FOOTER_H = 84;
+const FOOTER_H = 60; // WIN/누적만 표시 (베팅·잔액·스캐터는 임베드 필드로 이동)
 
 // 당첨 배수 → 색상/배너 티어
 function tierOf(mult) {
@@ -954,28 +954,6 @@ function drawSlotCanvas(opts) {
 
   // ---------- 푸터 ----------
   const fy = gy + gridH + 14;
-  ctx.font = '15px ' + KR;
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillText('베팅', 26, fy + 12);
-  ctx.fillText('잔액', 26, fy + 36);
-  ctx.font = 'bold 16px ' + KR;
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillText(fmtNum(hud.bet || 0) + 'P', 70, fy + 12);
-  ctx.fillText(fmtNum(hud.balance || 0) + 'P', 70, fy + 36);
-
-  // 스캐터 카운터 (좌측 3행): 이번 스핀에 뜬 무료스핀 코인 개수
-  if (!spinning && hud.scatterNeed && hud.scatters != null) {
-    const hit = hud.scatters >= hud.scatterNeed;
-    const near = !hit && hud.scatters === hud.scatterNeed - 1;
-    const col = hit ? '#4ade80' : near ? '#fbbf24' : '#94a3b8';
-    starShape(ctx, 34, fy + 60, 24, hit ? '#4ade80' : near ? '#fbbf24' : '#64748b');
-    ctx.font = 'bold 15px ' + KR;
-    ctx.fillStyle = col;
-    ctx.fillText(
-      `스캐터 ${hud.scatters}/${hud.scatterNeed}` + (hit ? ' — 프리스핀!' : near ? ' — 1개만 더!' : ''),
-      50, fy + 60,
-    );
-  }
 
   // WIN 중앙 (배수 병기 + 티어 색상)
   ctx.textAlign = 'center';

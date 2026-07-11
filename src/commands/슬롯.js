@@ -100,14 +100,32 @@ function filesOf(game, frame, hud, opts = {}) {
   return [new AttachmentBuilder(buf, { name: 'slot.png' })];
 }
 
-function gameEmbed(game, desc) {
-  return new EmbedBuilder()
+// hud 전달 시 베팅/잔액/스캐터를 임베드 필드로 표시 (캔버스 겹침 방지)
+function gameEmbed(game, desc, hud) {
+  const e = new EmbedBuilder()
     .setColor(game.color)
     .setTitle(`${game.emoji} ${game.name}`)
     .setDescription(desc)
     .setImage('attachment://slot.png')
     .setFooter({ text: `순익 5% 세금 · 프리스핀 구매 x${game.buyCost} · 지급 상한 x${MAX_MULT.toLocaleString()}/5억P · ${IDLE_SEC}초 무조작 시 자동 종료` })
     .setTimestamp();
+  if (hud) {
+    const fields = [
+      { name: '💰 베팅', value: `**${fmtP(hud.bet || 0)}**`, inline: true },
+      { name: '💳 잔액', value: `**${fmtP(hud.balance || 0)}**`, inline: true },
+    ];
+    if (hud.scatterNeed && hud.scatters != null) {
+      const hit = hud.scatters >= hud.scatterNeed;
+      const near = !hit && hud.scatters === hud.scatterNeed - 1;
+      fields.push({
+        name: '🎟 스캐터',
+        value: `**${hud.scatters} / ${hud.scatterNeed}**${hit ? ' 🎉' : near ? ' 🔥 1개만 더!' : ''}`,
+        inline: true,
+      });
+    }
+    e.addFields(fields);
+  }
+  return e;
 }
 
 function lobbyRows(uid, game) {
@@ -222,14 +240,15 @@ async function runFsLoop(msg, uid, row, game, scale, staked, spinsInit) {
     const frame = r.frames[r.frames.length - 1];
     const flag = RUNNING.get(uid);
     const manual = playbackOf(uid) === 'step' && flag && !flag.autoFs && !sess.done;
+    const hudFs = {
+      bet: row.bet, balance: balance(), win: winP, totalWin: totalP, winMult: winP / row.bet,
+      scatters: r.scatters, scatterNeed: game.scatter.retrigger > 0 ? retrigAt : null,
+      fsLeft: sess.left, fsTotal: sess.total, accum: Math.round(sess.accum * 100) / 100, mode: 'fs',
+    };
     await msg.edit({
-      embeds: [gameEmbed(game, `🎁 **프리스핀 진행 중** — ${sess.played}/${sess.total}회${r.fsRetrigger ? ` · 🎉 **+${r.fsExtra}회 추가!**` : ''}`)],
+      embeds: [gameEmbed(game, `🎁 **프리스핀 진행 중** — ${sess.played}/${sess.total}회${r.fsRetrigger ? ` · 🎉 **+${r.fsExtra}회 추가!**` : ''}`, hudFs)],
       components: manual ? nextRow(uid, `▶ 다음 스핀 (${sess.played}/${sess.total})`, true) : [],
-      files: filesOf(game, frame, {
-        bet: row.bet, balance: balance(), win: winP, totalWin: totalP, winMult: winP / row.bet,
-        scatters: r.scatters, scatterNeed: game.scatter.retrigger > 0 ? retrigAt : null,
-        fsLeft: sess.left, fsTotal: sess.total, accum: Math.round(sess.accum * 100) / 100, mode: 'fs',
-      }, { bigWin: bigWinOf(winP, row.bet), retrigger: r.fsRetrigger ? r.fsExtra : 0 }),
+      files: filesOf(game, frame, hudFs, { bigWin: bigWinOf(winP, row.bet), retrigger: r.fsRetrigger ? r.fsExtra : 0 }),
     }).catch(() => {});
     if (!sess.done) {
       if (manual) await waitAdvance(flag, 60000); // ▶ 대기 (60초 무응답 시 자동 진행)
@@ -265,10 +284,11 @@ async function doSpin(msg, uid, row, game) {
   const scNeed = game.scatter ? game.scatter.trigger : null;
 
   // 스핀 중 프레임
+  const hudSpin = { bet: row.bet, balance: balance(), mode: 'spin' };
   await msg.edit({
-    embeds: [gameEmbed(game, '🌀 **진행 중...**')],
+    embeds: [gameEmbed(game, '🌀 **진행 중...**', hudSpin)],
     components: [],
-    files: filesOf(game, null, { bet: row.bet, balance: balance(), mode: 'spin' }, { spinning: true }),
+    files: filesOf(game, null, hudSpin, { spinning: true }),
   }).catch(() => {});
   await sleep(900);
 
@@ -282,16 +302,17 @@ async function doSpin(msg, uid, row, game) {
     const mids = manual ? r.frames.slice(0, -1) : r.frames.slice(0, -1).slice(0, 4);
     for (let i = 0; i < mids.length; i++) {
       const f = mids[i];
-      const stepWinP = Math.floor(row.bet * (f.chainWin != null ? f.chainWin : f.stepWin || 0) * 1); // 표시용 (chainWin은 scale 반영됨)
+      const stepWinP = Math.floor(row.bet * (f.chainWin != null ? f.chainWin : f.stepWin || 0)); // 표시용 (chainWin은 scale 반영됨)
+      const hudMid = {
+        bet: row.bet, balance: balance(), win: stepWinP, winMult: stepWinP / row.bet,
+        scatters: r.scatters, scatterNeed: scNeed, mode: 'spin',
+      };
       await msg.edit({
         embeds: [gameEmbed(game, game.payType === 'cluster'
           ? `💥 **텀블 체인 ${i + 1}/${r.frames.length - 1}** — 연쇄 진행 중...`
-          : '🃏 **와일드 확장!**')],
+          : '🃏 **와일드 확장!**', hudMid)],
         components: manual ? nextRow(uid, `▶ 다음 (${i + 1}/${r.frames.length - 1})`) : [],
-        files: filesOf(game, f, {
-          bet: row.bet, balance: balance(), win: stepWinP, winMult: stepWinP / row.bet,
-          scatters: r.scatters, scatterNeed: scNeed, mode: 'spin',
-        }),
+        files: filesOf(game, f, hudMid),
       }).catch(() => {});
       if (manual) await waitAdvance(flag, 60000);
       else await sleep(1050);
@@ -304,12 +325,14 @@ async function doSpin(msg, uid, row, game) {
   let fsP = 0;
   if (r.fsTriggered) {
     // 진입 안내 프레임
+    const hudEnter = {
+      bet: row.bet, balance: balance(), win: spinWinP, winMult: spinWinP / row.bet,
+      scatters: r.scatters, scatterNeed: scNeed, mode: 'idle',
+    };
     await msg.edit({
-      embeds: [gameEmbed(game, `🎉 **스캐터 ${r.scatters}개! 프리스핀 ${r.fsCount}회 진입!**${r.scatters > game.scatter.trigger ? ` (기본보다 +${r.fsCount - eng.spinsForScatters(game, game.scatter.trigger)}회!)` : ''}`)],
+      embeds: [gameEmbed(game, `🎉 **스캐터 ${r.scatters}개! 프리스핀 ${r.fsCount}회 진입!**${r.scatters > game.scatter.trigger ? ` (기본보다 +${r.fsCount - eng.spinsForScatters(game, game.scatter.trigger)}회!)` : ''}`, hudEnter)],
       components: manual ? nextRow(uid, '▶ 프리스핀 시작') : [],
-      files: filesOf(game, r.frames[r.frames.length - 1],
-        { bet: row.bet, balance: balance(), win: spinWinP, winMult: spinWinP / row.bet,
-          scatters: r.scatters, scatterNeed: scNeed, mode: 'idle' }),
+      files: filesOf(game, r.frames[r.frames.length - 1], hudEnter),
     }).catch(() => {});
     if (manual) await waitAdvance(flag, 60000);
     else await sleep(1500);
@@ -324,13 +347,14 @@ async function doSpin(msg, uid, row, game) {
     : totalP > 0 ? `✨ **+${fmtP(totalP)}** 당첨! (x${mult.toFixed(2)})` : '😢 꽝! 다시 도전하세요.';
 
   queries.updateSlotMode.run('idle', uid);
+  const hudEnd = {
+    bet: row.bet, balance: balance(), win: totalP, winMult: mult,
+    scatters: r.scatters, scatterNeed: scNeed, mode: 'idle',
+  };
   await msg.edit({
-    embeds: [gameEmbed(game, desc)],
+    embeds: [gameEmbed(game, desc, hudEnd)],
     components: lobbyRows(uid, game),
-    files: filesOf(game, r.frames[r.frames.length - 1],
-      { bet: row.bet, balance: balance(), win: totalP, winMult: mult,
-        scatters: r.scatters, scatterNeed: scNeed, mode: 'idle' },
-      { bigWin: bigWinOf(totalP, row.bet) }),
+    files: filesOf(game, r.frames[r.frames.length - 1], hudEnd, { bigWin: bigWinOf(totalP, row.bet) }),
   }).catch(() => {});
   return totalP;
 }
@@ -362,14 +386,15 @@ async function runAuto(msg, uid, row, game, count) {
     }
 
     const winP = spinWinP + fsP;
+    const hudAuto = {
+      bet: row.bet, balance: balance(), win: winP, totalWin: netTotal, winMult: winP / row.bet,
+      scatters: r.scatters, scatterNeed: game.scatter ? game.scatter.trigger : null,
+      autoLeft: count - i - 1, mode: 'auto',
+    };
     await msg.edit({
-      embeds: [gameEmbed(game, `⏩ **오토스핀** ${i + 1}/${count}회${fsP ? ` · 프리스핀 +${fmtP(fsP)}!` : ''}`)],
+      embeds: [gameEmbed(game, `⏩ **오토스핀** ${i + 1}/${count}회${fsP ? ` · 프리스핀 +${fmtP(fsP)}!` : ''}`, hudAuto)],
       components: stopRow(uid),
-      files: filesOf(game, r.frames[r.frames.length - 1], {
-        bet: row.bet, balance: balance(), win: winP, totalWin: netTotal, winMult: winP / row.bet,
-        scatters: r.scatters, scatterNeed: game.scatter ? game.scatter.trigger : null,
-        autoLeft: count - i - 1, mode: 'auto',
-      }, { bigWin: bigWinOf(winP, row.bet) }),
+      files: filesOf(game, r.frames[r.frames.length - 1], hudAuto, { bigWin: bigWinOf(winP, row.bet) }),
     }).catch(() => {});
     queries.updateSlotMode.run('auto', uid); // updated_at 갱신 (스위퍼 오인 방지)
     if (i < count - 1 && !flag.stop) await sleep(1150);
@@ -377,13 +402,13 @@ async function runAuto(msg, uid, row, game, count) {
 
   queries.updateSlotMode.run('idle', uid);
   const u = queries.getUser.get(uid);
+  const hudDone = { bet: row.bet, balance: u ? u.balance : 0, win: 0, mode: 'idle' };
   await msg.edit({
     embeds: [gameEmbed(game,
       `⏹ **오토스핀 종료** — ${spins}회 실행, 순손익 **${netTotal >= 0 ? '+' : ''}${fmtP(netTotal)}**` +
-      (spins < count ? '\n(중지/잔액 부족/제한으로 조기 종료)' : ''))],
+      (spins < count ? '\n(중지/잔액 부족/제한으로 조기 종료)' : ''), hudDone)],
     components: lobbyRows(uid, game),
-    files: filesOf(game, idleFrame(game.id, scale),
-      { bet: row.bet, balance: u ? u.balance : 0, win: 0, mode: 'idle' }),
+    files: filesOf(game, idleFrame(game.id, scale), hudDone),
   }).catch(() => {});
 }
 
@@ -391,10 +416,11 @@ async function runAuto(msg, uid, row, game, count) {
 async function showLobby(msgOrIx, uid, row, game, note, viaEdit) {
   const scale = getScale(game);
   const u = queries.getUser.get(uid);
+  const hudLobby = { bet: row.bet, balance: u ? u.balance : 0, mode: 'lobby' };
   const payload = {
-    embeds: [gameEmbed(game, note || `변동성 **⚡${game.vol}/5** (${VOL_KO[game.vol]})\n${FEATURE_KO[game.id]}\n버튼으로 스핀하세요!`)],
+    embeds: [gameEmbed(game, note || `변동성 **⚡${game.vol}/5** (${VOL_KO[game.vol]})\n${FEATURE_KO[game.id]}\n버튼으로 스핀하세요!`, hudLobby)],
     components: lobbyRows(uid, game),
-    files: filesOf(game, idleFrame(game.id, scale), { bet: row.bet, balance: u ? u.balance : 0, mode: 'lobby' }),
+    files: filesOf(game, idleFrame(game.id, scale), hudLobby),
   };
   if (viaEdit) return msgOrIx.edit(payload).catch(() => {});
   return msgOrIx.editReply(payload).catch(() => {});
@@ -605,22 +631,20 @@ module.exports = {
       try {
         const scale = getScale(game);
         const roll = eng.rollBuyScatters(game.id);
+        const hudBuy = { bet: st.bet, balance: (queries.getUser.get(uid) || {}).balance || 0, mode: 'spin' };
         await msg.edit({
-          embeds: [gameEmbed(game,
-            `🛒 프리스핀 구매! (-${fmtP(cost)})\n진입 스캐터 추첨 중... 🎟`)],
+          embeds: [gameEmbed(game, `🛒 프리스핀 구매! (-${fmtP(cost)})\n진입 스캐터 추첨 중... 🎟`, hudBuy)],
           components: [],
-          files: filesOf(game, null, { bet: st.bet, balance: (queries.getUser.get(uid) || {}).balance || 0, mode: 'spin' }, { spinning: true }),
+          files: filesOf(game, null, hudBuy, { spinning: true }),
         }).catch(() => {});
         await sleep(1100);
         if (roll.bonus > 0) {
           // 보너스 스캐터! 배너로 강조
           await msg.edit({
             embeds: [gameEmbed(game,
-              `🎉 **스캐터 ${roll.scatters}개 진입!** 기본 ${roll.spins - roll.bonus}회 → **${roll.spins}회 (+${roll.bonus}회 보너스!)**`)],
+              `🎉 **스캐터 ${roll.scatters}개 진입!** 기본 ${roll.spins - roll.bonus}회 → **${roll.spins}회 (+${roll.bonus}회 보너스!)**`, hudBuy)],
             components: [],
-            files: filesOf(game, idleFrame(game.id, scale),
-              { bet: st.bet, balance: (queries.getUser.get(uid) || {}).balance || 0, mode: 'spin' },
-              { retrigger: roll.bonus }),
+            files: filesOf(game, idleFrame(game.id, scale), hudBuy, { retrigger: roll.bonus }),
           }).catch(() => {});
           await sleep(1800);
         }
@@ -629,13 +653,12 @@ module.exports = {
         const net = fsP - cost;
         const u = queries.getUser.get(uid);
         queries.updateSlotMode.run('idle', uid);
+        const hudBuyEnd = { bet: st.bet, balance: u ? u.balance : 0, win: fsP, winMult: fsP / st.bet, mode: 'idle' };
         await msg.edit({
           embeds: [gameEmbed(game,
-            `🎁 **프리스핀 종료!** (스캐터 ${roll.scatters}개 · ${roll.spins}회 시작) 총 당첨 **+${fmtP(fsP)}** · 구매가 ${fmtP(cost)} → 순손익 **${net >= 0 ? '+' : ''}${fmtP(net)}**`)],
+            `🎁 **프리스핀 종료!** (스캐터 ${roll.scatters}개 · ${roll.spins}회 시작) 총 당첨 **+${fmtP(fsP)}** · 구매가 ${fmtP(cost)} → 순손익 **${net >= 0 ? '+' : ''}${fmtP(net)}**`, hudBuyEnd)],
           components: lobbyRows(uid, game),
-          files: filesOf(game, idleFrame(game.id, scale),
-            { bet: st.bet, balance: u ? u.balance : 0, win: fsP, winMult: fsP / st.bet, mode: 'idle' },
-            { bigWin: bigWinOf(fsP, st.bet) }),
+          files: filesOf(game, idleFrame(game.id, scale), hudBuyEnd, { bigWin: bigWinOf(fsP, st.bet) }),
         }).catch(() => {});
       } catch (e) { console.error('[Slot] 프리스핀 구매 오류:', e); queries.updateSlotMode.run('idle', uid); }
       finally { RUNNING.delete(uid); }
