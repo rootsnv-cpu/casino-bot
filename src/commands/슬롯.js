@@ -13,8 +13,7 @@ const MIN_BET = 100;
 const MAX_BET = 1000000;
 const MAX_PAYOUT = 500000000; // 유닛당 지급 상한 5억P
 const MAX_MULT = 5000;        // 유닛당 배당 캡 x5000
-const IDLE_SEC = 600;         // 방치 세션 정리 (10분)
-const DEAD_SEC = 180;         // 죽은 루프 감지 (3분)
+const IDLE_SEC = 60;          // 스핀 종료 후 무조작 시 세션 자동 종료 (1분)
 
 // 진행 중 루프 (스핀/오토/FS) — 유저당 1개
 const RUNNING = new Map();
@@ -35,7 +34,7 @@ const SYMBOL_KO = {
 const FEATURE_KO = {
   sugarpop: '6×5 스캐터페이 · 8개+ 동일심볼 당첨 · 텀블(연쇄) · 프리스핀 중 멀티폭탄(x2~x100)',
   thunder: '6×5 스캐터페이 · 텀블 · 멀티 오브(x2~x500) · 프리스핀 누적 멀티',
-  wolfmoon: '5×3 25라인 · 와일드 · 문 심볼 6개+ → 머니 리스핀 · 프리스핀 승리 x2',
+  wolfmoon: '5×3 25라인 · 와일드 · 문 심볼 6개+ → 머니 리스핀 · 프리스핀 승리 x2+리트리거',
   sevens: '5×3 10라인 클래식 · 고변동 · 프리스핀 승리 x3',
   gemrush: '5×4 20라인 · 확장 와일드 · 프리스핀 와일드 증가',
 };
@@ -88,7 +87,7 @@ function gameEmbed(game, desc) {
     .setTitle(`${game.emoji} ${game.name}`)
     .setDescription(desc)
     .setImage('attachment://slot.png')
-    .setFooter({ text: `순익 5% 세금 · 프리스핀 구매 x${game.buyCost} · 지급 상한 x${MAX_MULT.toLocaleString()}/5억P` })
+    .setFooter({ text: `순익 5% 세금 · 프리스핀 구매 x${game.buyCost} · 지급 상한 x${MAX_MULT.toLocaleString()}/5억P · ${IDLE_SEC}초 무조작 시 자동 종료` })
     .setTimestamp();
 }
 
@@ -154,7 +153,9 @@ function paytableEmbed(game, scale) {
   }
   if (game.scatter) {
     const sc = Object.entries(game.scatter.pays).map(([k, v]) => `${k}개 x${eng.displayPay(v, scale)}`).join(' · ');
-    lines.push(`**${SYMBOL_KO[game.scatter.id] || '스캐터'}** — ${sc} · ${game.scatter.trigger}개+ 프리스핀 ${game.scatter.freespins}회`);
+    let scLine = `**${SYMBOL_KO[game.scatter.id] || '스캐터'}** — ${sc} · ${game.scatter.trigger}개+ 프리스핀 ${game.scatter.freespins}회`;
+    if (game.scatter.retrigger > 0) scLine += ` · FS 중 ${game.scatter.retriggerAt || game.scatter.trigger}개+ → **+${game.scatter.retrigger}회 추가!**`;
+    lines.push(scLine);
   }
   if (game.moon) lines.push(`**문 심볼** — 금액 부착, ${game.moon.trigger}개+ 머니 리스핀 (풀그리드 +x${eng.displayPay(game.moon.fullGridBonus, scale)})`);
   return new EmbedBuilder()
@@ -561,33 +562,34 @@ module.exports = {
     await showLobby(interaction, uid, row, game, `💰 베팅이 **${fmtP(amount)}**(으)로 변경됐습니다.`, false);
   },
 
-  // ── 방치/죽은 세션 스위퍼 (60초 주기, 전 길드) ──
+  // ── 방치/죽은 세션 스위퍼 (20초 주기, 전 길드) ──
+  // 스핀/오토/FS 종료 시 updated_at 갱신 → 그 후 IDLE_SEC(60초) 무조작이면 자동 종료
   startSweeper(client) {
     setInterval(async () => {
       for (const gid of listGuildDbIds()) {
         await runWithGuild(gid, async () => {
           try {
             const now = Math.floor(Date.now() / 1000);
-            const stale = queries.getStaleSlot.all(now - DEAD_SEC);
+            const stale = queries.getStaleSlot.all(now - IDLE_SEC);
             for (const st of stale) {
-              if (RUNNING.has(st.discord_id)) continue; // 살아있는 루프
+              if (RUNNING.has(st.discord_id)) continue; // 살아있는 루프 (오토/FS는 스핀마다 갱신됨)
               if (st.fs_left > 0) {
-                // 죽은 프리스핀 → 헤드리스 정산
+                // 죽은 프리스핀 (크래시/재시작) → 헤드리스 정산
                 const got = headlessFinishFs(st);
                 console.log(`[Slot] 프리스핀 복구 정산: ${st.discord_id} +${got.toLocaleString()}P (${gid})`);
                 await notifyExpired(client, st, `⏰ 중단된 프리스핀을 자동 정산했습니다: **+${got.toLocaleString()}P**`);
               } else if (st.mode !== 'idle') {
-                queries.updateSlotMode.run('idle', st.discord_id); // 죽은 루프 → idle 복귀
-              } else if (st.updated_at <= now - IDLE_SEC) {
-                queries.deleteSlot.run(st.discord_id); // 장기 방치 → 세션 종료
-                await notifyExpired(client, st, '⏰ 10분 방치로 세션이 종료됐습니다. `/슬롯`으로 다시 시작!');
+                queries.updateSlotMode.run('idle', st.discord_id); // 죽은 루프 → idle 복귀 (60초 뒤 종료 수순)
+              } else {
+                queries.deleteSlot.run(st.discord_id); // 1분 무조작 → 세션 자동 종료
+                await notifyExpired(client, st, '⏰ 1분 동안 조작이 없어 세션이 자동 종료됐습니다. `/슬롯`으로 다시 시작!');
               }
             }
           } catch (e) { console.error('[Slot] 스위퍼 오류:', e.message); }
         });
       }
-    }, 60000);
-    console.log('[Slot] 세션 스위퍼 시작 (60초 주기)');
+    }, 20000);
+    console.log('[Slot] 세션 스위퍼 시작 (20초 주기, 무조작 ' + IDLE_SEC + '초 자동 종료)');
   },
 
   headlessFinishFs, // 테스트/외부 노출
