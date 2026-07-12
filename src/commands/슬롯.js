@@ -63,8 +63,9 @@ function gv(key, def) {
   const r = queries.getSetting.get(key);
   return r && r.value != null ? r.value : def;
 }
+// 기본 RTP 92% — 인플레 방지 싱크 구조 (관리자패널 🎛️ 슬롯 RTP에서 게임별 80~99 조절)
 function getScale(game) {
-  return eng.scaleOf(game, parseFloat(gv('slot_rtp_' + game.id, '96')));
+  return eng.scaleOf(game, parseFloat(gv('slot_rtp_' + game.id, '92')));
 }
 function sleep(ms) { return new Promise(res => setTimeout(res, ms)); }
 function capWin(bet, rawMult) {

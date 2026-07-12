@@ -63,7 +63,7 @@ function buildList(lines) {
 function computeTurnover(since) {
   return db.prepare(
     `SELECT did, SUM(t) AS turnover FROM (
-        SELECT discord_id AS did, amount AS t FROM game_stats WHERE created_at >= @since
+        SELECT discord_id AS did, amount AS t FROM game_stats WHERE game_type != 'slot' AND created_at >= @since
         UNION ALL
         SELECT discord_id AS did, amount AS t FROM prag_bets  WHERE created_at >= @since
         UNION ALL
