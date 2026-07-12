@@ -5,8 +5,8 @@ const { EmbedBuilder } = require('discord.js');
 const STICKY_CHANNEL_ID = '1513554970992181345';
 const COOLDOWN_MS = 5000;
 // 메시지 N개마다 스티키 갱신
-const MIN_MSGS = 30;
-const MAX_MSGS = 30;
+const MIN_MSGS = 50;
+const MAX_MSGS = 50;
 
 function pickThreshold() {
   return MIN_MSGS + Math.floor(Math.random() * (MAX_MSGS - MIN_MSGS + 1));
