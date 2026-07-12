@@ -6,6 +6,7 @@ const {
 const { db, queries, runWithGuild, listGuildDbIds } = require('../database');
 const { chargeGameTax, bankDeposit } = require('../bank');
 const { drawHighlowCanvas } = require('../highlow-canvas');
+const fairness = require('../fairness');
 
 // 스텝당 세전 RTP 96% (하우스엣지 4%) — 배당 = 0.96 ÷ 승리확률, 타이(동일 숫자)는 패배
 const STEP_RTP  = 0.96;
@@ -16,9 +17,17 @@ const IDLE_SEC  = 60;  // 무응답 자동 캐시아웃 (steps=0이면 환불)
 const RANK_STR = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
 const SUITS = ['S', 'H', 'D', 'C'];
 
-function drawNext() {
-  const rank = 2 + Math.floor(Math.random() * 13); // 2~14 (A 높음), 복원 추출
-  return { rank, code: (RANK_STR[rank] || String(rank)) + SUITS[Math.floor(Math.random() * 4)] };
+function drawNext(rng) {
+  const r = rng || Math.random;
+  const rank = 2 + Math.floor(r() * 13); // 2~14 (A 높음), 복원 추출
+  return { rank, code: (RANK_STR[rank] || String(rank)) + SUITS[Math.floor(r() * 4)] };
+}
+// 다음 카드 뽑기 = 1 nonce 소비 (선택 전에 시드가 정해짐 → commit-reveal)
+function drawFair(uid) { return drawNext(fairness.draw(uid).rng); }
+// 다음 카드 시드 예고 (유저가 hi/lo 선택하기 전 커밋)
+function nextFairLine(uid) {
+  const f = fairness.info(uid);
+  return `🔒 Provably Fair · 다음 카드 서버해시 ${f.serverSeedHash.slice(0, 16)}… · 클라 ${f.clientSeed} · #${f.nonce}`;
 }
 // 에볼루션 First Person HiLo 룰: 기본 '같거나 높음'/'같거나 낮음' (같은 숫자 = 플레이어 승)
 // 예외 — 2: '초과'와 '같음', A: '미만'과 '같음' ('같음'은 hl_tie 버튼이 그 자리를 대체)
@@ -76,7 +85,7 @@ function playEmbed(st, balance) {
       { name: '잔액', value: `${balance.toLocaleString()}P`, inline: true },
     )
     .setImage('attachment://highlow.png')
-    .setFooter({ text: `스텝당 배당 = 0.96 ÷ 확률 · 최대 x${MAX_MULT.toLocaleString()} / 지급 상한 ${MAX_PAYOUT.toLocaleString()}P · 순익 5% 세금` })
+    .setFooter({ text: `스텝당 배당 = 0.96 ÷ 확률 · 최대 x${MAX_MULT.toLocaleString()} / 지급 상한 ${MAX_PAYOUT.toLocaleString()}P · 순익 5% 세금\n${nextFairLine(st.discord_id)}` })
     .setTimestamp();
 }
 
@@ -134,7 +143,7 @@ module.exports = {
     user = queries.getUser.get(userId);
     queries.logTransaction.run(user.id, 'highlow_bet', -bet, user.balance, '하이로우 베팅', null);
 
-    const first = drawNext();
+    const first = drawFair(userId);
     queries.setHighlow.run(userId, bet, first.code, first.rank, 1, 0, '[]', interaction.channelId, null);
     const st = queries.getHighlow.get(userId);
 
@@ -193,7 +202,7 @@ module.exports = {
     if (p <= 0) return interaction.followUp({ content: '⚠️ 불가능한 선택입니다.', flags: 64 }).catch(() => {});
 
     const sm = stepMult(p);
-    const next = drawNext();
+    const next = drawFair(ownerId);
     // 에볼루션 룰: 기본 '같거나' 포함, 2의 하이는 초과·A의 로우는 미만만 인정
     const win = goTie ? next.rank === st.rank
       : goHigh ? (st.rank === 2 ? next.rank > st.rank : next.rank >= st.rank)

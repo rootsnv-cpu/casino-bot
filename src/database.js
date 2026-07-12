@@ -206,6 +206,18 @@ function initGameSchema(db) {
       created_at INTEGER DEFAULT (unixepoch()),
       updated_at INTEGER DEFAULT (unixepoch())
     );
+    CREATE TABLE IF NOT EXISTS fairness_seeds (
+      discord_id            TEXT PRIMARY KEY,
+      server_seed           TEXT NOT NULL,
+      server_seed_hash      TEXT NOT NULL,
+      client_seed           TEXT NOT NULL,
+      nonce                 INTEGER NOT NULL DEFAULT 0,
+      prev_server_seed      TEXT,
+      prev_server_seed_hash TEXT,
+      prev_client_seed      TEXT,
+      prev_nonce            INTEGER,
+      updated_at            INTEGER DEFAULT (unixepoch())
+    );
     CREATE TABLE IF NOT EXISTS slot_games (
       discord_id TEXT PRIMARY KEY,
       game_id    TEXT    NOT NULL,
@@ -565,6 +577,14 @@ function buildGameQueries(db) {
     deleteRoleGrantById:  db.prepare("DELETE FROM role_grants WHERE id = ?"),
     deleteRoleGrantByUserRole: db.prepare("DELETE FROM role_grants WHERE discord_id = ? AND role_id = ?"),
     deleteRoleGrantsByRole:    db.prepare("DELETE FROM role_grants WHERE role_id = ?"),
+    // Provably Fair
+    getFairness:       db.prepare("SELECT * FROM fairness_seeds WHERE discord_id = ?"),
+    setFairness:       db.prepare("INSERT OR REPLACE INTO fairness_seeds (discord_id, server_seed, server_seed_hash, client_seed, nonce) VALUES (?, ?, ?, ?, 0)"),
+    bumpFairnessNonce: db.prepare("UPDATE fairness_seeds SET nonce = nonce + 1, updated_at = unixepoch() WHERE discord_id = ?"),
+    rotateFairness:    db.prepare(`UPDATE fairness_seeds SET
+                          server_seed = ?, server_seed_hash = ?, client_seed = ?, nonce = 0,
+                          prev_server_seed = ?, prev_server_seed_hash = ?, prev_client_seed = ?, prev_nonce = ?,
+                          updated_at = unixepoch() WHERE discord_id = ?`),
     // Giveaway (버튼 참가형 추첨)
     gawCreate:       db.prepare(`INSERT INTO giveaways
                        (channel_id, host_id, prize_text, prize_points, winners_count, require_role_id, entry_fee, image_url, end_at)

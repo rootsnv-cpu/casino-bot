@@ -10,6 +10,7 @@ const {
   makeDeck, handValue, isBlackjack, isBust, dealerPlay, resolveGame,
 } = require('../blackjack');
 const { drawBlackjackCanvas } = require('../blackjack-canvas');
+const fairness = require('../fairness');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -39,7 +40,10 @@ module.exports = {
 
     db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(bet, discordId, bet);
 
-    const deck       = makeDeck();
+    // 이 게임의 덱 셔플 = 1 nonce (이후 히트/딜러는 셔플된 덱에서 순서대로 → 게임 전체 재현 가능)
+    const fair       = fairness.draw(discordId);
+    const fairLine   = fairness.footer(fair);
+    const deck       = makeDeck(fair.rng);
     const playerHand = [deck.pop(), deck.pop()];
     const dealerHand = [deck.pop(), deck.pop()];
 
@@ -66,7 +70,7 @@ module.exports = {
         result,
         resultText: text,
       });
-      return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'blackjack.png' })], embeds: [] });
+      return interaction.editReply({ content: fairLine, files: [new AttachmentBuilder(buf, { name: 'blackjack.png' })], embeds: [] });
     }
 
     // 게임 저장
@@ -92,7 +96,7 @@ module.exports = {
     const canSplit  = canSplitHand(playerHand) && balance >= bet;
     const rows = buildBJButtons(gameId, canDouble, canSplit);
 
-    const msg  = await interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'blackjack.png' })], embeds: [], components: rows });
+    const msg  = await interaction.editReply({ content: fairLine, files: [new AttachmentBuilder(buf, { name: 'blackjack.png' })], embeds: [], components: rows });
     db.prepare('UPDATE blackjack_games SET message_id = ? WHERE id = ?').run(msg.id, gameId);
   },
 };

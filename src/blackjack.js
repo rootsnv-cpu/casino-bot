@@ -4,16 +4,17 @@ const SUITS  = ['H', 'D', 'C', 'S']; // 하트 다이아 클로버 스페이드
 const RANKS  = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const SUIT_EMOJI = { H: '♥️', D: '♦️', C: '♣️', S: '♠️' };
 
-function makeDeck() {
+function makeDeck(rng) {
   const deck = [];
   for (const suit of SUITS) for (const rank of RANKS) deck.push(rank + suit);
-  return shuffle(deck);
+  return shuffle(deck, rng);
 }
 
-function shuffle(arr) {
+function shuffle(arr, rng) {
+  const r = rng || Math.random;
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(r() * (i + 1));
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;

@@ -37,6 +37,7 @@ const { drawRpsCanvas } = require('./src/rps-canvas');
 const { HorseManager } = require('./src/horse');
 const { startBridge } = require('./src/bridge');
 const { chargeGameTax, ensureBankAccount, bankDeposit } = require('./src/bank');
+const fairness = require('./src/fairness');
 const bankPanel = require('./src/bank-panel');
 const bankLoan = require('./src/bank-loan');
 const creditSys = require('./src/credit');
@@ -879,8 +880,10 @@ client.on('interactionCreate', async interaction => {
               await interaction.reply({ content: '✅ 이미 선택했습니다.', flags: 64 }).catch(() => {}); return;
             }
 
+            // 봇 손 = 1 nonce (유저가 손 낸 뒤 봇 손 확정 → commit-reveal)
+            const rpsFair = fairness.draw(rpsGame.challenger_id);
             const BOT_CHOICES = ['rock', 'scissors', 'paper'];
-            const botChoice = BOT_CHOICES[Math.floor(Math.random() * BOT_CHOICES.length)];
+            const botChoice = BOT_CHOICES[Math.floor(rpsFair.rng() * BOT_CHOICES.length)];
             const BANK_BOT_ID = '1504131193157849118';
 
             const claim = db.prepare("UPDATE rps_games SET status = 'revealing' WHERE id = ? AND status = 'playing'").run(gameId);
@@ -922,7 +925,7 @@ client.on('interactionCreate', async interaction => {
                   opponentChoice:   botChoice,
                   winner: outcome === 'draw' ? 'draw' : outcome === 'a' ? 'challenger' : 'opponent',
                 });
-                await interaction.editReply({ content: '', files: [new AttachmentBuilder(resultBuf, { name: 'rps.png' })], attachments: [], embeds: [], components: [] }).catch(() => {});
+                await interaction.editReply({ content: fairness.footer(rpsFair), files: [new AttachmentBuilder(resultBuf, { name: 'rps.png' })], attachments: [], embeds: [], components: [] }).catch(() => {});
               } catch (e) {
                 console.error('[RPS] 봇 결과 공개 실패:', e.message);
               }
@@ -1215,6 +1218,14 @@ client.on('interactionCreate', async interaction => {
       }
 
       // ──────────────────────────────────────────────
+      // 공정성 버튼 (시드 회전/클라시드 변경/검증방법)
+      // ──────────────────────────────────────────────
+      if (customId.startsWith('fair_')) {
+        await interaction.client.commands.get('공정성').handleButton(interaction, customId);
+        return;
+      }
+
+      // ──────────────────────────────────────────────
       // 프로그레시브 잭팟 관리 버튼
       // ──────────────────────────────────────────────
       if (customId.startsWith('prog_')) {
@@ -1283,6 +1294,13 @@ client.on('interactionCreate', async interaction => {
     if (id.startsWith('slot_betmodal')) {
       try { await interaction.client.commands.get('슬롯').handleModal(interaction); }
       catch (e) { console.error('[Bot] 슬롯 모달 오류:', e); }
+      return;
+    }
+
+    // 공정성 클라이언트 시드 변경 모달
+    if (id.startsWith('fair_clientmodal')) {
+      try { await interaction.client.commands.get('공정성').handleModal(interaction); }
+      catch (e) { console.error('[Bot] 공정성 모달 오류:', e); }
       return;
     }
 

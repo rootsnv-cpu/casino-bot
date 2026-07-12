@@ -5,12 +5,13 @@ const {
 } = require('discord.js');
 const { db, queries } = require('../database');
 const { chargeGameTax, bankDeposit } = require('../bank');
+const fairness = require('../fairness');
 
 // 승리 배당 1.95x — 세전 RTP 97.5%, 세금(순익 5%) 반영 세후 ≈ 95.1%
 const PAYOUT_X = 1.95;
 const DICE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 
-function roll() { return 1 + Math.floor(Math.random() * 6); }
+function roll(rng) { return 1 + Math.floor((rng || Math.random)() * 6); }
 
 function choiceRow(userId, bet) {
   return new ActionRowBuilder().addComponents(
@@ -80,7 +81,8 @@ module.exports = {
     let user = queries.getUser.get(userId);
     queries.logTransaction.run(user.id, 'oddeven_bet', -bet, user.balance, `홀짝 베팅 (${pick === 'odd' ? '홀' : '짝'})`, null);
 
-    const d1 = roll(), d2 = roll();
+    const fair = fairness.draw(userId); // 이 판의 공정성 시드 (주사위 2개 같은 nonce)
+    const d1 = roll(fair.rng), d2 = roll(fair.rng);
     const sum = d1 + d2;
     const isOdd = sum % 2 === 1;
     const win = (pick === 'odd') === isOdd;
@@ -110,7 +112,7 @@ module.exports = {
         { name: '상금', value: `${payout.toLocaleString()}P`, inline: true },
         { name: '잔액', value: `${user.balance.toLocaleString()}P`, inline: true },
       )
-      .setFooter({ text: win ? `배당 ${PAYOUT_X}x · 순익 5% 세금 · 버튼으로 연타 가능!` : `배당 ${PAYOUT_X}x · 순익 5% 세금 · /홀짝 으로 재도전` })
+      .setFooter({ text: `${win ? `배당 ${PAYOUT_X}x · 순익 5% 세금 · 버튼으로 연타 가능!` : `배당 ${PAYOUT_X}x · 순익 5% 세금 · /홀짝 으로 재도전`}\n${fairness.footer(fair)}` })
       .setTimestamp();
 
     // 승리 시에만 버튼 유지 (연타 재베팅), 패배 시 제거
