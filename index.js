@@ -335,18 +335,22 @@ client.on('messageCreate', msg => {
         await msg.channel.send({ content: '<@' + victim.id + '>', embeds: [embed], files: [file], allowedMentions: { users: [victim.id] } }).catch(() => {});
 
       } else if (cmd === '!통묶') {
-        if (!target) { await msg.reply('❌ !통묶 @유저'); return; }
-        const { isFrozen, freeze } = require('./src/freeze');
-        if (isFrozen(target.id)) { await msg.reply('⚠️ 이미 통묶 상태입니다.'); return; }
-        const expiresAt = freeze(target.id, msg.author.id, 300);
+        if (!target) { await msg.reply('❌ `!통묶 @유저 [분]` — 분 생략 시 5분, `0`이면 영구'); return; }
+        const { isFrozen, freeze, isPermanent } = require('./src/freeze');
+        if (isFrozen(target.id)) { await msg.reply('⚠️ 이미 통묶 상태입니다. (`!소명`으로 해제 후 재설정)'); return; }
+        // 멘션이 아닌 첫 숫자 토큰 = 통묶 시간(분). 없으면 기본 5분, 0이면 영구.
+        const minsArg = args.slice(1).find(a => /^\d+$/.test(a));
+        const mins = minsArg !== undefined ? parseInt(minsArg, 10) : 5;
+        const expiresAt = freeze(target.id, msg.author.id, mins === 0 ? 0 : mins * 60);
+        const perm = isPermanent(expiresAt);
         const { EmbedBuilder } = require('discord.js');
         const embed = new EmbedBuilder()
           .setColor(0xef4444)
           .setTitle('🔒 통묶')
-          .setDescription('<@' + target.id + '>님의 포인트 적립/사용/게임이 **5분간 차단**됩니다.')
+          .setDescription('<@' + target.id + '>님의 포인트 적립/사용/게임이 ' + (perm ? '**영구 차단**됩니다. (`!소명`으로만 해제)' : '**' + mins + '분간 차단**됩니다.'))
           .addFields(
             { name: '대상', value: '<@' + target.id + '> (' + target.username + ')', inline: true },
-            { name: '해제 시각', value: '<t:' + expiresAt + ':R>', inline: true },
+            { name: '해제 시각', value: perm ? '♾️ 영구 (소명 시 해제)' : '<t:' + expiresAt + ':R>', inline: true },
           )
           .setFooter({ text: '집행: ' + msg.author.username })
           .setTimestamp();
