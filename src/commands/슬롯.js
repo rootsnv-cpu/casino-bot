@@ -622,7 +622,7 @@ module.exports = {
 
     // 프리스핀 구매 — 진입 스캐터 추첨 (88% 기본 / 10% +1개 / 2% +2개 → 스핀 보너스)
     if (tag === 'slot_buy') {
-      const cost = st.bet * game.buyCost;
+      const cost = Math.floor(st.bet * game.buyCost); // buyCost 소수 지원 (정수 차감 보장)
       if (!chargeBet(uid, cost, `슬롯 프리스핀 구매 (${game.name}) x${game.buyCost}`)) {
         const u = queries.getUser.get(uid);
         return interaction.followUp({ content: `❌ 잔액 부족. 프리스핀 구매가: **${fmtP(cost)}** | 현재: ${fmtP(u ? u.balance : 0)}`, flags: 64 }).catch(() => {});

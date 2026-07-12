@@ -53,13 +53,13 @@ const GAMES = {
     bombs: { cellChance: 0.02, fsOnly: true,
              values:  [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 50, 100],
              weights: [40, 25, 15, 10, 8, 6, 5, 4, 3, 3, 2, 1, 0.5] },
-    buyCost: 74,
+    buyCost: 73.5, // 구매세션 8만회 직접실측 EV x70.6 기준 (RTP 96.0%)
   },
 
   thunder: {
     id: 'thunder', name: '갓 오브 썬더', emoji: '⚡', color: 0xf59e0b,
     cols: 6, rows: 5, payType: 'cluster', tumble: true,
-    calib: 0.4845, // v2 오브 상위 강화 + freespinsBy — FS 35만 세션 직접 캘리브
+    calib: 0.4818, // v3 비선형(누적멀티) 보정 — 자연/구매 세션 각 20만회 직접실측
     symbols: [
       { id: 'ring',    weight: 100, pays: [[12, 2],   [10, 0.75], [8, 0.25]] },
       { id: 'chalice', weight: 90,  pays: [[12, 4],   [10, 0.9],  [8, 0.4]] },
@@ -78,7 +78,7 @@ const GAMES = {
     orbs: { cellChance: 0.0035, fsCellChance: 0.010,
             values:  [2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 50, 100, 250, 500],
             weights: [50, 25, 12, 8, 5, 3, 2, 1.5, 1, 0.7, 0.3, 0.15, 0.06, 0.02] },
-    buyCost: 91,
+    buyCost: 94.2, // v3 구매 fsEV x187.65 직접실측 (RTP 96.0%)
   },
 
   wolfmoon: {
@@ -130,7 +130,7 @@ const GAMES = {
                freespinsBy: { 3: 10, 4: 12, 5: 15 },
                pays: { 3: 2, 4: 10, 5: 50 } },
     fsWinMult: 3, // 프리스핀 중 모든 승리 x3
-    buyCost: 30,
+    buyCost: 29.6, // 구매세션 직접실측 EV x28.4 기준 (RTP 96.0%)
   },
 
   gemrush: {
@@ -153,7 +153,7 @@ const GAMES = {
                freespinsBy: { 3: 8, 4: 10, 5: 12 },
                pays: { 3: 2, 4: 8, 5: 40 } },
     fsWildBoost: 2.2, // 프리스핀 중 와일드 가중치 배수
-    buyCost: 17,
+    buyCost: 17.4, // 구매세션 직접실측 EV x16.7 기준 (RTP 96.0%)
   },
 };
 
