@@ -25,7 +25,7 @@ module.exports = {
     if (interaction.user.id !== OWNER_ID) {
       return interaction.reply({ content: '🔒 봇 소유자 전용입니다.', flags: 64 }).catch(() => {});
     }
-    try { await interaction.deferReply({ flags: 64 }); } catch { return; }
+    try { await interaction.deferReply(); } catch { return; } // 채널 전체 공개
 
     const bank = queries.getUser.get(BANK_BOT_ID);
     if (!bank) return interaction.editReply('❌ 운영기금 계정을 찾을 수 없습니다.');
@@ -62,21 +62,21 @@ module.exports = {
 
     const embed = new EmbedBuilder()
       .setColor(0xf97316)
-      .setTitle('🔥 포인트 소각 현황')
-      .setDescription('운영기금(운영기금 봇 계정)에서 `/admin take` 로 소멸시킨 포인트 집계입니다.')
+      .setTitle('🔥🔥  포인트 소각 현황  🔥🔥')
+      .setDescription(
+        `### 📅 오늘 소각 (KST 자정~)\n` +
+        `# 🔥 ${fmt(bToday.s)}\n` +
+        `\`${bToday.n}건\` 소각  ·  최근 24h **${fmt(b24.s)}** (${b24.n}건)\n` +
+        `〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️`
+      )
       .addFields(
-        { name: '📅 오늘 소각 (KST)', value: `**${fmt(bToday.s)}** (${bToday.n}건)`, inline: true },
-        { name: '🕘 최근 24h 소각', value: `**${fmt(b24.s)}** (${b24.n}건)`, inline: true },
-        { name: '​', value: '​', inline: true },
-        { name: '💧 오늘 유입', value: fmt(inToday), inline: true },
-        { name: '💧 24h 유입', value: fmt(in24), inline: true },
-        { name: '♻️ 24h 소각률', value: `${rate24.toFixed(0)}% (유입 대비)`, inline: true },
-        { name: '🏦 현재 운영기금 잔액', value: `**${fmt(bank.balance)}**`, inline: true },
-        { name: '📊 누적 총 소각', value: `**${fmt(bAll.s)}** (${bAll.n}건)`, inline: true },
-        { name: '​', value: '​', inline: true },
+        { name: '💧 유입 (세금·손실)', value: `오늘 ${fmt(inToday)}\n24h ${fmt(in24)}`, inline: true },
+        { name: '♻️ 24h 소각률', value: `**${rate24.toFixed(0)}%**\n(유입 대비)`, inline: true },
+        { name: '🏦 현재 운영기금', value: `**${fmt(bank.balance)}**`, inline: true },
+        { name: '📊 누적 총 소각', value: `# ${fmt(bAll.s)}\n\`${bAll.n}건\` 누적 소멸`, inline: false },
         { name: '🧾 최근 소각 내역', value: recentText, inline: false },
       )
-      .setFooter({ text: '소각 = 운영기금에서 admin take로 차감한 포인트 · 유입 = 세금·손실 등 적립분' })
+      .setFooter({ text: '🔥 소각 = 운영기금에서 admin take로 영구 소멸시킨 포인트 (인플레 방지)' })
       .setTimestamp();
 
     await interaction.editReply({ embeds: [embed] });
