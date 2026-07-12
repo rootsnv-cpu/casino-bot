@@ -265,6 +265,24 @@ client.on('guildMemberUpdate', (oldMember, newMember) => {
   enterGuild(newMember.guild?.id);
   if (newMember.user && newMember.user.bot) return;
   require('./src/commands/환영메세지').onMemberUpdate(oldMember, newMember);
+
+  // 역할 회수 감지(수동/서버설정 불문) → 역할복권 인벤 기록 자동 삭제 (동기화)
+  try {
+    const removed = oldMember.roles.cache.filter(r => !newMember.roles.cache.has(r.id));
+    for (const [rid] of removed) {
+      const res = queries.deleteRoleGrantByUserRole.run(newMember.id, rid);
+      if (res.changes) console.log(`[RoleSync] 역할 회수 → 인벤 기록 삭제: ${newMember.user?.username || newMember.id} / ${rid}`);
+    }
+  } catch (e) { console.error('[RoleSync] guildMemberUpdate 오류:', e.message); }
+});
+
+// ─── 서버에서 역할 자체가 삭제됨 → 해당 역할 인벤 기록 전체 정리 ───
+client.on('guildRoleDelete', role => {
+  enterGuild(role.guild?.id);
+  try {
+    const res = queries.deleteRoleGrantsByRole.run(role.id);
+    if (res.changes) console.log(`[RoleSync] 역할 삭제됨 → 인벤 기록 ${res.changes}건 정리: ${role.name} (${role.id})`);
+  } catch (e) { console.error('[RoleSync] guildRoleDelete 오류:', e.message); }
 });
 
 // ─── 채팅 보상 + 범프 보상 ───

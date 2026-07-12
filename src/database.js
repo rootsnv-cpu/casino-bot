@@ -563,6 +563,8 @@ function buildGameQueries(db) {
     getUserActiveRoleGrants: db.prepare("SELECT * FROM role_grants WHERE discord_id = ? AND expires_at > ? ORDER BY expires_at"),
     getExpiredRoleGrants: db.prepare("SELECT * FROM role_grants WHERE expires_at <= ?"),
     deleteRoleGrantById:  db.prepare("DELETE FROM role_grants WHERE id = ?"),
+    deleteRoleGrantByUserRole: db.prepare("DELETE FROM role_grants WHERE discord_id = ? AND role_id = ?"),
+    deleteRoleGrantsByRole:    db.prepare("DELETE FROM role_grants WHERE role_id = ?"),
     // Giveaway (버튼 참가형 추첨)
     gawCreate:       db.prepare(`INSERT INTO giveaways
                        (channel_id, host_id, prize_text, prize_points, winners_count, require_role_id, entry_fee, image_url, end_at)
