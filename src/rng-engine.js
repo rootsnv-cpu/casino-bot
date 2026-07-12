@@ -7,8 +7,9 @@
 const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K'];
 const SUITS = ['H', 'D', 'C', 'S'];
 
-// 8덱 (416장) 생성 후 Fisher-Yates 셔플
-function createShoe() {
+// 8덱 (416장) 생성 후 Fisher-Yates 셔플 (rng 주입 시 provably fair 슈)
+function createShoe(rng) {
+  const r = rng || Math.random;
   const cards = [];
   for (let d = 0; d < 8; d++) {
     for (const suit of SUITS) {
@@ -18,14 +19,14 @@ function createShoe() {
     }
   }
   for (let i = cards.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(r() * (i + 1));
     [cards[i], cards[j]] = [cards[j], cards[i]];
   }
   return { cards, needsReshuffle: false };
 }
 
-function reshuffleShoe() {
-  return createShoe();
+function reshuffleShoe(rng) {
+  return createShoe(rng);
 }
 
 // A=1, 2~9=face, T/J/Q/K=0

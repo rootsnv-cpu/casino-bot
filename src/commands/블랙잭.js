@@ -118,6 +118,7 @@ function buildBJButtons(gameId, canDouble, canSplit) {
     new ButtonBuilder().setCustomId('bj_stand|' + gameId).setLabel('Stand \uBA48\uCDA4').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('bj_double|' + gameId).setLabel('Double 2\uBC30').setStyle(ButtonStyle.Danger).setDisabled(!canDouble),
     new ButtonBuilder().setCustomId('bj_split|' + gameId).setLabel('Split \uC2A4\uD50C\uB9BF').setStyle(ButtonStyle.Success).setDisabled(!canSplit),
+    new ButtonBuilder().setCustomId('fair_what').setLabel('\uD83D\uDD12 \uC774\uAC74 \uBB54\uAC00\uC694?').setStyle(ButtonStyle.Secondary),
   ];
   return [new ActionRowBuilder().addComponents(...btns)];
 }

@@ -43,6 +43,55 @@ function rows(uid) {
   )];
 }
 
+// 게임 임베드에 다는 "이건 뭔가요?" 버튼 (전역, 소유권 무관)
+function whatButton() {
+  return new ButtonBuilder().setCustomId('fair_what').setLabel('🔒 이건 뭔가요?').setStyle(ButtonStyle.Secondary);
+}
+
+// 초보자용 상세 설명 (fair_what 클릭 시)
+function whatEmbed() {
+  return new EmbedBuilder()
+    .setColor(0x22c55e)
+    .setTitle('🔒 이 시드가 뭔가요? (Provably Fair)')
+    .setDescription(
+      '게임 밑에 보이는 `🔒 Provably Fair · 서버해시 …` 한 줄은 **"이 게임은 조작이 불가능하다"는 수학적 증거**예요.\n' +
+      '카지노(서버)가 결과를 자기 유리하게 몰래 바꾸는 걸 막고, 원하면 **직접 계산해서 확인**할 수 있게 해줍니다.')
+    .addFields(
+      {
+        name: '📮 비유: 봉인된 편지',
+        value:
+          '게임 결과는 **봉인된 편지 안에 미리 적혀 있어요.** 서버는 게임 전에 그 편지를 **봉인(=서버해시 공개)**만 보여주고, 안의 내용은 못 바꿔요.\n' +
+          '게임이 끝나고 봉인을 뜯으면(=시드 공개), 처음 보여준 봉인과 똑같은지 확인할 수 있죠. 미리 정해둔 결과를 바꾸면 봉인이 안 맞아서 **바로 들통나요.**',
+        inline: false,
+      },
+      {
+        name: '🔑 서버 시드 해시',
+        value: '서버가 만든 비밀 값(서버 시드)을 SHA256으로 압축한 "지문"이에요. 결과가 나오기 **전에** 공개돼서, 서버가 나중에 시드를 못 바꿉니다. (=봉인)',
+        inline: false,
+      },
+      {
+        name: '🎲 클라이언트 시드',
+        value: '**당신이 정하는 값**이에요. `/공정성`에서 원하는 대로 바꿀 수 있어요. 결과 계산에 당신 값도 섞이기 때문에, 서버 혼자서는 결과를 미리 못 정합니다. (=편지에 뿌리는 나만의 소금)',
+        inline: false,
+      },
+      {
+        name: '🔢 판번호 (nonce)',
+        value: '같은 시드로 게임을 여러 판 할 때 몇 번째 판인지예요. 판마다 1씩 올라가고, 판번호가 다르면 결과도 완전히 달라집니다.',
+        inline: false,
+      },
+      {
+        name: '✅ 어떻게 검증하나요?',
+        value:
+          '1. `/공정성` → **🔄 시드 회전**을 누르면 지금까지 쓰던 서버 시드가 공개돼요.\n' +
+          '2. 공개된 시드를 `SHA256`으로 계산 → 게임할 때 봤던 서버해시와 **똑같으면** 서버가 안 바꾼 거예요.\n' +
+          '3. 시드 + 클라시드 + 판번호를 `HMAC-SHA256`으로 돌리면 게임의 난수가 그대로 재현돼요. (자세한 공식은 `/공정성` → ❓ 검증 방법)\n' +
+          '\n💡 바카라·경마처럼 여러 명이 함께하는 게임은 **한 판(슈/레이스) 단위로** 시드가 공개됩니다.',
+        inline: false,
+      },
+    )
+    .setFooter({ text: '더 자세히 보거나 시드를 바꾸려면 /공정성 을 입력하세요' });
+}
+
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('공정성')
@@ -55,6 +104,10 @@ module.exports = {
 
   // index.js: customId.startsWith('fair_') → 여기로
   async handleButton(interaction, customId) {
+    // "이건 뭔가요?" — 전역 버튼, 소유권 무관 (아무나 눌러 설명 확인)
+    if (customId === 'fair_what') {
+      return interaction.reply({ embeds: [whatEmbed()], flags: 64 }).catch(() => {});
+    }
     const [tag, ownerId] = customId.split('|');
     if (interaction.user.id !== ownerId) {
       return interaction.reply({ content: '❌ 본인 시드만 조작할 수 있습니다. `/공정성`으로 직접 확인하세요.', flags: 64 }).catch(() => {});
@@ -115,4 +168,6 @@ module.exports = {
       `🆕 새 서버시드가 커밋되고 nonce가 0부터 시작합니다.`;
     return interaction.reply({ embeds: [infoEmbed(uid, note)], components: rows(uid), flags: 64 }).catch(() => {});
   },
+
+  whatButton, // 게임 커맨드에서 "이건 뭔가요?" 버튼 재사용
 };

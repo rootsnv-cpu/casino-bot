@@ -14,7 +14,7 @@
 // ============================================================
 
 const crypto = require('crypto');
-const { db, queries } = require('./database');
+const { db, queries, globalDb } = require('./database');
 
 function sha256(s) {
   return crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -115,6 +115,63 @@ function reproduce(serverSeed, clientSeed, nonce, count = 5) {
   return out;
 }
 
+// ============================================================
+// 라운드 시드 (공유 게임: 바카라 슈 · 경마 레이스)
+//  개인 nonce 대신 "라운드 1개 = 시드 1개". 라운드 시작 시 해시 공개, 종료 후 시드 공개.
+//  바카라 슈는 전 길드 공유 → globalDb. 경마 레이스는 길드별 → 현재 컨텍스트 db.
+// ============================================================
+const _gRoundGet    = globalDb.prepare("SELECT * FROM fairness_rounds WHERE game_key = ? AND round_id = ?");
+const _gRoundSet    = globalDb.prepare("INSERT OR REPLACE INTO fairness_rounds (game_key, round_id, server_seed, server_seed_hash, revealed) VALUES (?, ?, ?, ?, 0)");
+const _gRoundReveal = globalDb.prepare("UPDATE fairness_rounds SET revealed = 1 WHERE game_key = ? AND round_id = ?");
+function roundStore(useGlobal) {
+  return useGlobal
+    ? { get: _gRoundGet, set: _gRoundSet, reveal: _gRoundReveal }
+    : { get: queries.getFairRound, set: queries.setFairRound, reveal: queries.revealFairRound };
+}
+
+// 라운드 시작: 시드 생성+커밋(idempotent). { rng, serverSeedHash, roundId } 반환.
+function roundCommit(gameKey, roundId, useGlobal) {
+  const st = roundStore(useGlobal);
+  let row = st.get.get(gameKey, String(roundId));
+  if (!row) {
+    const seed = randomSeed();
+    st.set.run(gameKey, String(roundId), seed, sha256(seed));
+    row = st.get.get(gameKey, String(roundId));
+  }
+  return { rng: makeRng(row.server_seed, gameKey, roundId), serverSeedHash: row.server_seed_hash, roundId: String(roundId) };
+}
+
+// 라운드 rng 재생성 (재시작/재개용 — 커밋 안 함, 없으면 null)
+function roundRng(gameKey, roundId, useGlobal) {
+  const row = roundStore(useGlobal).get.get(gameKey, String(roundId));
+  return row ? makeRng(row.server_seed, gameKey, roundId) : null;
+}
+
+// 라운드 종료: 시드 공개(reveal). { serverSeed, serverSeedHash } 반환.
+function roundReveal(gameKey, roundId, useGlobal) {
+  const st = roundStore(useGlobal);
+  const row = st.get.get(gameKey, String(roundId));
+  if (!row) return null;
+  st.reveal.run(gameKey, String(roundId));
+  return { serverSeed: row.server_seed, serverSeedHash: row.server_seed_hash, roundId: String(roundId) };
+}
+
+function roundInfo(gameKey, roundId, useGlobal) {
+  const row = roundStore(useGlobal).get.get(gameKey, String(roundId));
+  if (!row) return null;
+  return { serverSeedHash: row.server_seed_hash, serverSeed: row.revealed ? row.server_seed : null, revealed: !!row.revealed };
+}
+
+// 라운드용 임베드 한 줄 (진행 중 = 해시만, 종료 = 시드 공개)
+function roundFooter(gameKey, roundId, useGlobal) {
+  const i = roundInfo(gameKey, roundId, useGlobal);
+  if (!i) return '🔒 Provably Fair';
+  return i.revealed
+    ? `🔓 Provably Fair · 시드 공개됨 ${i.serverSeed.slice(0, 16)}… (SHA256=커밋해시 검증 가능)`
+    : `🔒 Provably Fair · 라운드 서버해시 ${i.serverSeedHash.slice(0, 16)}… (종료 후 시드 공개)`;
+}
+
 module.exports = {
   sha256, randomSeed, makeRng, draw, info, rotate, footer, reproduce, ensure,
+  roundCommit, roundRng, roundReveal, roundInfo, roundFooter,
 };

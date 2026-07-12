@@ -53,6 +53,7 @@ module.exports = {
         new ButtonBuilder().setCustomId('rps_choose|' + gameId + '|scissors').setLabel('✂️ 가위').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('rps_choose|' + gameId + '|rock').setLabel('🪨 바위').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('rps_choose|' + gameId + '|paper').setLabel('📄 보').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('fair_what').setLabel('🔒 이건 뭔가요?').setStyle(ButtonStyle.Secondary),
       );
       const playBuf = new AttachmentBuilder(
         drawRpsCanvas({ phase: 'playing', challengerName: challenger.username, opponentName: opponent.username, bet }),

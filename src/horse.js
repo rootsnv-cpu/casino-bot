@@ -1,6 +1,7 @@
 'use strict';
 
 const { chargeGameTax } = require('./bank');
+const fairness = require('./fairness');
 
 // ──────────────────────────────────────────────────────────────────────────────
 // 경마 게임 매니저 (연속 루프형)
@@ -60,11 +61,12 @@ class HorseManager {
   _getPanelInfo(channelId) { return this._loadPanels()[channelId] || null; }
 
   // ── 말 라인업 / 우승 ──
-  buildHorses(cfg) {
+  buildHorses(cfg, rng) {
+    const rnd = rng || Math.random;
     const n = clamp(parseInt(cfg.numHorses) || 5, 2, 8);
     const edge = clamp(Number(cfg.houseEdge) || 0.10, 0, 0.5);
-    const pool = [...NAME_POOL].sort(() => Math.random() - 0.5).slice(0, n);
-    const weights = pool.map(() => 0.6 + Math.random() * 1.4);
+    const pool = [...NAME_POOL].sort(() => rnd() - 0.5).slice(0, n);
+    const weights = pool.map(() => 0.6 + rnd() * 1.4);
     const sum = weights.reduce((a, b) => a + b, 0);
     return pool.map((name, i) => {
       const p = weights[i] / sum;
@@ -73,9 +75,10 @@ class HorseManager {
       return { num: i + 1, name, weight: weights[i], odds };
     });
   }
-  pickWinner(horses) {
+  pickWinner(horses, rng) {
+    const rnd = rng || Math.random;
     const sum = horses.reduce((a, h) => a + h.weight, 0);
-    let r = Math.random() * sum;
+    let r = rnd() * sum;
     for (const h of horses) { r -= h.weight; if (r <= 0) return h.num; }
     return horses[horses.length - 1].num;
   }
@@ -91,6 +94,9 @@ class HorseManager {
         .setLabel(`${h.num}번 ${h.name} ·x${Number(h.odds).toFixed(1)}`)
         .setStyle(ButtonStyle.Primary));
     });
+    rows.push(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('fair_what').setLabel('🔒 이건 뭔가요?').setStyle(ButtonStyle.Secondary),
+    ));
     return rows;
   }
 
@@ -156,14 +162,22 @@ class HorseManager {
   async _runOneRace(channelId, guildId) {
     return runWithGuild(guildId, async () => {
       const cfg = this.getConfig();
-      const horses = this.buildHorses(cfg);
       const closeAt = Math.floor(Date.now() / 1000) + cfg.betWindowSec;
-      const info = queries.hrCreate.run(guildId || null, channelId, 'betting', JSON.stringify(horses), 0, closeAt);
+      // 레이스 행 먼저 생성(raceId 확보) → 그 raceId를 시드 키로 커밋 → 시드로 말 라인업 생성
+      const info = queries.hrCreate.run(guildId || null, channelId, 'betting', '[]', 0, closeAt);
       const raceId = info.lastInsertRowid;
+
+      // provably fair: 레이스 시드 커밋. 말 라인업(오즈)+승자 추첨 모두 이 시드로 → 완전 재현.
+      let raceFair = null, raceHash = null;
+      try { raceFair = fairness.roundCommit('horse', raceId, false); raceHash = raceFair.serverSeedHash; }
+      catch (e) { console.error('[Horse] 시드 커밋 실패:', e.message); }
+      const horses = this.buildHorses(cfg, raceFair ? raceFair.rng : undefined);
+      queries.hrSetHorses.run(JSON.stringify(horses), raceId);
       const race = queries.hrGet.get(raceId);
+      const fairLine = raceHash ? `\n🔒 Provably Fair · 레이스 서버해시 \`${raceHash.slice(0, 20)}…\` (결과 후 시드 공개)` : '';
 
       // 베팅 패널 표시 (메시지 재사용/생성)
-      const firstPayload = { content: '🏇 **경마 베팅 오픈!** 말을 골라 베팅하세요.', files: [this._img({ phase: 'betting', raceNo: raceId, horses, timerRemain: cfg.betWindowSec, pot: 0 })], components: this.betRows(race, horses) };
+      const firstPayload = { content: '🏇 **경마 베팅 오픈!** 말을 골라 베팅하세요.' + fairLine, files: [this._img({ phase: 'betting', raceNo: raceId, horses, timerRemain: cfg.betWindowSec, pot: 0 })], components: this.betRows(race, horses) };
       const msg = await this._panelMsg(channelId, guildId, firstPayload);
       if (!msg) { queries.hrSetStatus.run('cancelled', raceId); this.running.delete(channelId); this._delPanel(channelId); return; }
       await msg.edit(firstPayload).catch(() => {});
@@ -178,7 +192,7 @@ class HorseManager {
         await msg.edit({
           content: firstPayload.content,
           files: [this._img({ phase: 'betting', raceNo: raceId, horses, timerRemain: r2, pot: this._pot(raceId) })],
-          components: this.betRows(race, horses),
+          components: this.betRows(race, horses, raceId),
         }).catch(() => {});
       }
 
@@ -190,7 +204,8 @@ class HorseManager {
       if (claim.changes === 0) return;
       const pot = this._pot(raceId);
       queries.hrSetPot.run(pot, raceId);
-      const winnerNum = this.pickWinner(horses);
+      // 커밋된 레이스 시드로 승자 추첨 (buildHorses가 소비한 rng를 이어서 → 시드 하나로 전체 재현)
+      const winnerNum = this.pickWinner(horses, raceFair ? raceFair.rng : undefined);
       const finals = horses.map(h => h.num === winnerNum ? 1.0 : 0.60 + Math.random() * 0.30);
       const easeOut = (t) => 1 - Math.pow(1 - t, 2);
 
@@ -212,8 +227,14 @@ class HorseManager {
       // 정산 + 결과
       const summary = this._settle(raceId, horses, winnerNum);
       queries.hrFinish.run(winnerNum, raceId);
+      // provably fair: 레이스 시드 공개 (베팅 때 본 해시로 검증 가능)
+      let revealLine = '';
+      try {
+        const rev = fairness.roundReveal('horse', raceId, false);
+        if (rev) revealLine = `\n🔓 레이스 시드 공개: \`${rev.serverSeed}\`\n→ SHA256 하면 베팅 때 본 서버해시와 같고, 이 시드로 승자를 재현할 수 있어요. (\`🔒 이건 뭔가요?\`)`;
+      } catch (_) {}
       const resImg = this._img({ phase: 'result', raceNo: raceId, horses, positions: finals.map((v, i) => horses[i].num === winnerNum ? 1 : v), winnerNum, pot });
-      await msg.edit({ content: summary.text, files: [resImg], components: [] }).catch(() => {});
+      await msg.edit({ content: summary.text + revealLine, files: [resImg], components: [] }).catch(() => {});
     });
   }
 

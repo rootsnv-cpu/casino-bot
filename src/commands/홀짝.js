@@ -17,6 +17,7 @@ function choiceRow(userId, bet) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`oe_h|${userId}|${bet}`).setLabel('🔴 홀').setStyle(ButtonStyle.Danger),
     new ButtonBuilder().setCustomId(`oe_e|${userId}|${bet}`).setLabel('🔵 짝').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('fair_what').setLabel('🔒 이건 뭔가요?').setStyle(ButtonStyle.Secondary),
   );
 }
 

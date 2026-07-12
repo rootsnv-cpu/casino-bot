@@ -56,6 +56,7 @@ function buttonsFor(userId, st) {
     new ButtonBuilder().setCustomId(`hl_cash|${userId}`)
       .setLabel(`💰 캐시아웃 ${payoutOf(st).toLocaleString()}P`)
       .setStyle(ButtonStyle.Secondary).setDisabled(st.steps < 1),
+    new ButtonBuilder().setCustomId('fair_what').setLabel('🔒 이건 뭔가요?').setStyle(ButtonStyle.Secondary),
   );
 }
 

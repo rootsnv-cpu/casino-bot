@@ -218,6 +218,15 @@ function initGameSchema(db) {
       prev_nonce            INTEGER,
       updated_at            INTEGER DEFAULT (unixepoch())
     );
+    CREATE TABLE IF NOT EXISTS fairness_rounds (
+      game_key         TEXT NOT NULL,
+      round_id         TEXT NOT NULL,
+      server_seed      TEXT NOT NULL,
+      server_seed_hash TEXT NOT NULL,
+      revealed         INTEGER NOT NULL DEFAULT 0,
+      created_at       INTEGER DEFAULT (unixepoch()),
+      PRIMARY KEY (game_key, round_id)
+    );
     CREATE TABLE IF NOT EXISTS slot_games (
       discord_id TEXT PRIMARY KEY,
       game_id    TEXT    NOT NULL,
@@ -585,6 +594,10 @@ function buildGameQueries(db) {
                           server_seed = ?, server_seed_hash = ?, client_seed = ?, nonce = 0,
                           prev_server_seed = ?, prev_server_seed_hash = ?, prev_client_seed = ?, prev_nonce = ?,
                           updated_at = unixepoch() WHERE discord_id = ?`),
+    // Provably Fair — 공유게임 라운드 시드 (프록시 쿼리는 현재 길드 DB; 글로벌은 fairness.js가 globalDb로 직접 처리)
+    getFairRound:      db.prepare("SELECT * FROM fairness_rounds WHERE game_key = ? AND round_id = ?"),
+    setFairRound:      db.prepare("INSERT OR REPLACE INTO fairness_rounds (game_key, round_id, server_seed, server_seed_hash, revealed) VALUES (?, ?, ?, ?, 0)"),
+    revealFairRound:   db.prepare("UPDATE fairness_rounds SET revealed = 1 WHERE game_key = ? AND round_id = ?"),
     // Giveaway (버튼 참가형 추첨)
     gawCreate:       db.prepare(`INSERT INTO giveaways
                        (channel_id, host_id, prize_text, prize_points, winners_count, require_role_id, entry_fee, image_url, end_at)
@@ -604,6 +617,7 @@ function buildGameQueries(db) {
     // Horse Racing (경마)
     hrCreate:       db.prepare("INSERT INTO horse_races (guild_id, channel_id, status, horses, pot, close_at) VALUES (?, ?, ?, ?, ?, ?)"),
     hrSetMessage:   db.prepare("UPDATE horse_races SET message_id = ? WHERE id = ?"),
+    hrSetHorses:    db.prepare("UPDATE horse_races SET horses = ? WHERE id = ?"),
     hrGet:          db.prepare("SELECT * FROM horse_races WHERE id = ?"),
     hrGetActive:    db.prepare("SELECT * FROM horse_races WHERE channel_id = ? AND status IN ('betting','racing') ORDER BY id DESC LIMIT 1"),
     hrGetAllActive: db.prepare("SELECT * FROM horse_races WHERE status IN ('betting','racing') ORDER BY id"),

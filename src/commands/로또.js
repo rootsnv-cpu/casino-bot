@@ -85,7 +85,8 @@ module.exports = {
       new ButtonBuilder()
         .setCustomId('scratch_reveal|' + userId)
         .setLabel(qty > 1 ? `🎟️ ${qty}장 한번에 긁기!` : '🎟️ 긁기!')
-        .setStyle(ButtonStyle.Primary)
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId('fair_what').setLabel('🔒 이건 뭔가요?').setStyle(ButtonStyle.Secondary),
     );
 
     const embed = new EmbedBuilder()

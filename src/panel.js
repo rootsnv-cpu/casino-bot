@@ -53,6 +53,7 @@ function makeRows(gameId, disabled) {
     ),
     new ActionRowBuilder().addComponents(
       util('util_info', '🧑 내 정보 조회', ButtonStyle.Secondary),
+      util('fair_what', '🔒 이건 뭔가요?', ButtonStyle.Secondary),
     ),
   ];
 }
@@ -232,7 +233,10 @@ class Panel {
       phase: 'betting', beadPlate: data.beadPlate,
       timerRemain: data.timeMs, timerTotal: data.timeMs, totals: { ...EMPTY_TOTALS }, grandTotal: 0,
     });
-    await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, false) }).catch(e => console.log(`[Panel:OPEN] edit FAIL: ${e.message}`));
+    const fairLine = data.shoeHash
+      ? `🔒 Provably Fair · 이번 슈(shoe) 서버해시 \`${data.shoeHash.slice(0, 24)}…\` — 슈 종료 시 시드 공개, 누구나 검증 가능`
+      : '';
+    await msg.edit({ content: fairLine, files: [attachment], embeds: [], components: makeRows(data.gameId, false) }).catch(e => console.log(`[Panel:OPEN] edit FAIL: ${e.message}`));
     this._startTimer(key, data.timeMs, Date.now());
   }
 

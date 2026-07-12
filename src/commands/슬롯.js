@@ -147,6 +147,7 @@ function lobbyRows(uid, game) {
       new ButtonBuilder().setCustomId(`slot_auto|${uid}|100`).setLabel('⏩ 오토 100회').setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId(`slot_speed|${uid}`)
         .setLabel(step ? '🎬 한장씩 보기 ON' : '⚡ 빠른 재생').setStyle(step ? ButtonStyle.Primary : ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId('fair_what').setLabel('🔒 이건 뭔가요?').setStyle(ButtonStyle.Secondary),
     ),
     new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`slot_betchg|${uid}`).setLabel('💰 베팅 변경').setStyle(ButtonStyle.Secondary),

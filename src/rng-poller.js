@@ -14,6 +14,7 @@ function getPayoutRate(betType, winner) {
   return 0;
 }
 const { createShoe, reshuffleShoe, dealGame } = require('./rng-engine');
+const fairness = require('./fairness');
 
 const RNG_GAME_ID   = 'rng-baccarat-1';
 const RNG_GAME_NAME = 'RNG 바카라';
@@ -25,11 +26,29 @@ const RESULT_DELAY   = 3_000;    // 결과 표시 후 다음 라운드까지
 class RngPoller extends EventEmitter {
   constructor() {
     super();
-    this._shoe         = createShoe();
+    this._shoeId       = null;
+    this._shoeHash     = null;
+    this._shoe         = this._makeShoe();
     this._running      = false;
     this._bettingOpen  = false;
     this._currentRound = null;
     this._beadPlate    = [];
+  }
+
+  // provably fair 슈 생성: 이전 슈 시드 공개(reveal) + 새 슈 시드 커밋(해시 공개)
+  _makeShoe() {
+    try {
+      if (this._shoeId) fairness.roundReveal('baccarat', this._shoeId, true);
+      this._shoeId = 'shoe-' + Date.now();
+      const commit = fairness.roundCommit('baccarat', this._shoeId, true);
+      this._shoeHash = commit.serverSeedHash;
+      console.log(`[RNG] 새 슈 커밋: ${this._shoeId} 해시=${this._shoeHash.slice(0, 16)}…`);
+      return createShoe(commit.rng);
+    } catch (e) {
+      console.error('[RNG] 슈 시드 생성 실패, 일반 셔플 폴백:', e.message);
+      this._shoeId = null; this._shoeHash = null;
+      return createShoe();
+    }
   }
 
   // ─── sleep 유틸 ───
@@ -87,9 +106,9 @@ class RngPoller extends EventEmitter {
   async _runRound() {
     if (!this._running) return;
 
-    // 슈 재셔플 필요 시
+    // 슈 재셔플 필요 시 (이전 슈 시드 공개 + 새 슈 커밋)
     if (this._shoe.needsReshuffle) {
-      this._shoe = reshuffleShoe();
+      this._shoe = this._makeShoe();
       console.log('[RNG] 슈 재셔플 완료');
     }
 
@@ -113,6 +132,8 @@ class RngPoller extends EventEmitter {
         players:   0,
         timeMs:    BETTING_DISP_MS,
         beadPlate: [...this._beadPlate],
+        shoeId:    this._shoeId,
+        shoeHash:  this._shoeHash,
         _onReady:  () => { clearTimeout(timeout); resolve(); },
       });
     });
