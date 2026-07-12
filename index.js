@@ -335,6 +335,7 @@ client.on('messageCreate', msg => {
         await msg.channel.send({ content: '<@' + victim.id + '>', embeds: [embed], files: [file], allowedMentions: { users: [victim.id] } }).catch(() => {});
 
       } else if (cmd === '!통묶') {
+        if (msg.author.id !== OWNER_ID) return; // 오너 전용
         if (!target) { await msg.reply('❌ `!통묶 @유저 [분]` — 분 생략 시 5분, `0`이면 영구'); return; }
         const { isFrozen, freeze, isPermanent } = require('./src/freeze');
         if (isFrozen(target.id)) { await msg.reply('⚠️ 이미 통묶 상태입니다. (`!소명`으로 해제 후 재설정)'); return; }
@@ -357,6 +358,7 @@ client.on('messageCreate', msg => {
         await msg.channel.send({ embeds: [embed] });
 
       } else if (cmd === '!소명') {
+        if (msg.author.id !== OWNER_ID) return; // 오너 전용
         if (!target) { await msg.reply('❌ !소명 @유저'); return; }
         const { isFrozen, unfreeze } = require('./src/freeze');
         if (!isFrozen(target.id)) { await msg.reply('⚠️ 통묶 상태가 아닙니다.'); return; }
