@@ -80,12 +80,62 @@ if (!notifier) console.warn('[Bot] NOTIFY_CHANNEL_ID 미설정 — 채널 알림
 // ─── Poller 이벤트 → Panel ───
 poller.on('betting_open',   data => panel.onBettingOpen(data));
 poller.on('betting_closed', data => panel.onBettingClosed(data));
+poller.on('lightning_reveal', data => panel.onLightningReveal(data));
 poller.on('card_reveal',   data => panel.onCardReveal(data));
-poller.on('game_result',    data => panel.onGameResult(data));
+poller.on('game_result',    data => { panel.onGameResult(data); baccJackpotAnnounce(data).catch(() => {}); });
 poller.on('bet_result',     data => panel.onBetResult(data));
 poller.on('bet_placed',     data => panel.onBetPlaced(data));
 poller.on('connected',      ()   => console.log('[RNG] 봇 연결됨'));
 poller.on('disconnected',   ()   => console.log('[RNG] 연결 끊김'));
+
+// ─── ⚡ 라이트닝 바카라 대박 공지 (라이트닝 배수 30x+ 시 채팅 채널에 캔버스+임베드) ───
+const { drawBaccaratCanvas }  = require('./src/baccarat-canvas');
+const { LEGACY_GUILD }        = require('./src/database');
+const BACC_JACKPOT_CHANNEL    = require('./src/attendance').ANNOUNCE_CHANNEL_ID;
+const BACC_JACKPOT_MIN_MULT   = 30;
+
+async function baccJackpotAnnounce(data) {
+  try {
+    const winner = data.winner;
+    const mult = data.mults ? (data.mults[winner] || 1) : 1;
+    if (mult < BACC_JACKPOT_MIN_MULT) return;
+    // 메인 길드 당첨자 집계
+    let winners = [];
+    runWithGuild(LEGACY_GUILD, () => {
+      const settled = queries.getSettledBets.all(data.gameId, data.roundId);
+      winners = settled.filter(b => b.result === 'win' && b.bet_type === winner).sort((a, b) => b.payout - a.payout);
+    });
+    const totalPaid = winners.reduce((s, b) => s + (b.payout - b.amount), 0);
+    const buf = drawBaccaratCanvas({
+      phase: 'result',
+      playerCards: data.cards.player, bankerCards: data.cards.banker,
+      playerScore: data.scores.player, bankerScore: data.scores.banker,
+      winner, playerPair: data.playerPair, bankerPair: data.bankerPair,
+      lightning: data.lightning, mults: data.mults,
+      winnerList: winners.length ? winners.map(b => `@${b.discord_id} +${(b.payout - b.amount).toLocaleString()}P`).join(', ') : '',
+      beadPlate: data.beadPlate,
+    });
+    const file = new AttachmentBuilder(buf, { name: 'baccarat.png' });
+    const wname = winner === 'player' ? '플레이어' : winner === 'banker' ? '뱅커' : '타이';
+    const embed = new EmbedBuilder()
+      .setColor(0xfbbf24)
+      .setTitle('⚡ 라이트닝 바카라 대박 발생!')
+      .setDescription(`**${wname}** 승리에서 **라이트닝 x${mult.toLocaleString()}** 폭발! 💥`)
+      .addFields(
+        { name: '🎴 결과', value: `${winner === 'tie' ? 'TIE' : wname + ' WIN'} · 배수 **x${mult.toLocaleString()}**`, inline: true },
+        { name: '🏆 당첨', value: winners.length ? `${winners.length}명 · **+${totalPaid.toLocaleString()}P**` : '—', inline: true },
+      )
+      .setImage('attachment://baccarat.png')
+      .setFooter({ text: '지금 /바카라 패널에서 참여! · 이긴 손패가 라이트닝 카드면 배수 폭발 ⚡' })
+      .setTimestamp();
+    const ch = await client.channels.fetch(BACC_JACKPOT_CHANNEL).catch(() => null);
+    if (ch && typeof ch.send === 'function') {
+      await ch.send({ embeds: [embed], files: [file], allowedMentions: { parse: [] } }).catch(e => console.error('[Bacc] 대박 공지 전송 실패:', e.message));
+    }
+  } catch (e) {
+    console.error('[Bacc] 대박 공지 실패:', e.message);
+  }
+}
 
 
 // ─── Poller 이벤트 → Notifier ───
@@ -1350,18 +1400,24 @@ client.on('interactionCreate', async interaction => {
         if (amount > maxPair) return interaction.editReply(`❌ 페어 배팅 한도: 본배팅의 30% (${maxPair.toLocaleString()}P) 이하`);
       }
 
+      // ⚡ 라이트닝 수수료 — 메인베팅(P/B/T) 총액의 50% 추가 (운영기금行), 저장은 원금
+      const isMainBet = (betType === 'player' || betType === 'banker' || betType === 'tie');
+      const fee   = isMainBet ? Math.floor(amount * 0.5) : 0;
+      const total = amount + fee;
       try {
         const newBalance = db.transaction(() => {
-          const r = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(amount, discordId, amount);
-          if (r.changes === 0) throw new Error('포인트가 부족합니다.');
+          const r = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(total, discordId, total);
+          if (r.changes === 0) throw new Error(`포인트가 부족합니다. (필요: ${total.toLocaleString()}P — 배팅 ${amount.toLocaleString()} + ⚡수수료 ${fee.toLocaleString()})`);
           const u = queries.getUser.get(discordId);
-          queries.logTransaction.run(user.id, 'prag_bet', -amount, u.balance, `바카라 배팅 (${betType})`, `prag_${roundId}`);
+          queries.logTransaction.run(user.id, 'prag_bet', -total, u.balance, `라이트닝 바카라 배팅 (${betType}${fee ? ` +⚡수수료${fee}` : ''})`, `prag_${roundId}`);
           queries.createBet.run(gameId, roundId, user.id, discordId, betType, amount);
+          if (fee > 0) require('./src/bank').bankDeposit(db, queries, fee, '라이트닝 수수료');
           return u.balance;
         })();
         poller.emit('bet_placed', { gameId, roundId });
         await interaction.editReply(
-          `✅ **${BET_TYPE_KO[betType] || betType}** ${amount.toLocaleString()}P 배팅 완료!\n` +
+          `✅ **${BET_TYPE_KO[betType] || betType}** ${amount.toLocaleString()}P 배팅 완료!` +
+          (fee > 0 ? ` (⚡수수료 ${fee.toLocaleString()}P 포함 · 총 ${total.toLocaleString()}P 차감)` : '') + '\n' +
           `라운드: \`${roundId}\` | 잔액: **${newBalance.toLocaleString()}P**`
         );
       } catch (e) {
@@ -1492,8 +1548,9 @@ async function handleProgButton(interaction, customId) {
       return;
     }
     const no = progressive.startRound();
+    await progressive.announceStart(interaction.client, interaction.guildId);
     await interaction.reply({
-      content: `▶️ **프로그레시브 라운드 #${no} 시작!**\n기간 **${gv('prog_period_days', '7')}일** · 시드 **${parseInt(gv('prog_seed', '100000')).toLocaleString()}P**\n기간 종료 시 자동 정산돼.`,
+      content: `▶️ **프로그레시브 라운드 #${no} 시작!**\n기간 **${gv('prog_period_days', '7')}일** · 시드 **${parseInt(gv('prog_seed', '100000')).toLocaleString()}P**\n기간 종료 시 자동 정산돼.\n📢 시작 공지를 채널에 전송했어.`,
       flags: 64,
     }).catch(() => {});
     return;
@@ -1510,7 +1567,7 @@ async function handleProgButton(interaction, customId) {
     }
     try { await interaction.deferReply({ flags: 64 }); } catch { return; }
     const s = progressive.settleRound();
-    await progressive.announce(interaction.client, s);
+    await progressive.announce(interaction.client, s, interaction.guildId);
     await interaction.editReply(
       `✅ 라운드 #${s.roundNo} 정산 완료 — **${s.count}명**에게 **${s.totalPaid.toLocaleString()}P** 지급 (풀 ${s.pool.toLocaleString()}P). 공지 전송됨.`
     );

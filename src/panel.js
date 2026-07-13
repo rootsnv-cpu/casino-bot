@@ -43,13 +43,13 @@ function makeRows(gameId, disabled) {
   };
   return [
     new ActionRowBuilder().addComponents(
-      bet('player',      'PLAYER 배팅 [1:1]',     ButtonStyle.Primary),
-      bet('banker',      'BANKER 배팅 [1:0.95]',   ButtonStyle.Danger),
-      bet('tie',         'TIE 배팅 [1:8]',         ButtonStyle.Success),
+      bet('player',      'PLAYER ⚡1:1',      ButtonStyle.Primary),
+      bet('banker',      'BANKER ⚡1:0.97',   ButtonStyle.Danger),
+      bet('tie',         'TIE ⚡1:2.85',      ButtonStyle.Success),
     ),
     new ActionRowBuilder().addComponents(
-      bet('player_pair', '🃏 P 페어 (11:1)', ButtonStyle.Secondary),
-      bet('banker_pair', '🃏 B 페어 (11:1)', ButtonStyle.Secondary),
+      bet('player_pair', '🃏 P 페어 11:1', ButtonStyle.Secondary),
+      bet('banker_pair', '🃏 B 페어 11:1', ButtonStyle.Secondary),
     ),
     new ActionRowBuilder().addComponents(
       util('util_info', '🧑 내 정보 조회', ButtonStyle.Secondary),
@@ -190,7 +190,7 @@ class Panel {
       totals = summary.totals;
       grandTotal = summary.grandTotal;
     }
-    const attachment = makeAttachment({ phase: 'betting', beadPlate, timerRemain: remainMs, timerTotal: totalMs, totals, grandTotal });
+    const attachment = makeAttachment({ phase: 'betting', beadPlate, lightningFee: true, timerRemain: remainMs, timerTotal: totalMs, totals, grandTotal });
     await msg.edit({ files: [attachment], embeds: [], components: makeRows(info.gameId, false) }).catch(() => {});
   }
 
@@ -229,12 +229,13 @@ class Panel {
       }
       if (!msg) return;
     }
+    if (info) info.lightning = null; // 새 라운드 — 이전 라이트닝 초기화
     const attachment = makeAttachment({
-      phase: 'betting', beadPlate: data.beadPlate,
+      phase: 'betting', beadPlate: data.beadPlate, lightningFee: true,
       timerRemain: data.timeMs, timerTotal: data.timeMs, totals: { ...EMPTY_TOTALS }, grandTotal: 0,
     });
     const fairLine = data.shoeHash
-      ? `🔒 Provably Fair · 이번 슈(shoe) 서버해시 \`${data.shoeHash.slice(0, 24)}…\` — 슈 종료 시 시드 공개, 누구나 검증 가능`
+      ? `⚡ **XXXtreme Lightning Baccarat** · 메인베팅(P/B/T) **50% 라이트닝 수수료** · 이긴 손패가 라이트닝 카드면 배수 폭발!\n🔒 Provably Fair · 슈 해시 \`${data.shoeHash.slice(0, 16)}…\`${data.lightningHash ? ` · ⚡시드 \`${data.lightningHash.slice(0, 16)}…\`` : ''} (종료 시 공개)`
       : '';
     await msg.edit({ content: fairLine, files: [attachment], embeds: [], components: makeRows(data.gameId, false) }).catch(e => console.log(`[Panel:OPEN] edit FAIL: ${e.message}`));
     this._startTimer(key, data.timeMs, Date.now());
@@ -259,6 +260,23 @@ class Panel {
     await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, true) }).catch(() => {});
   }
 
+  // ─── ⚡ 라이트닝 카드 공개 ───
+  async onLightningReveal(data) {
+    for (const [key, info] of this._targets(data.gameId)) {
+      await runWithGuild(info.guildId, () => this._lightningOne(key, data)).catch(() => {});
+    }
+  }
+
+  async _lightningOne(key, data) {
+    const info = this.panels.get(key);
+    if (info) info.lightning = data.lightning; // 이후 reveal/result에서 재사용
+    const msg = await this._fetchMsg(key);
+    if (!msg) return;
+    const beadPlate = info ? info.beadPlate : [];
+    const attachment = makeAttachment({ phase: 'lightning', beadPlate, lightning: data.lightning });
+    await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, true) }).catch(() => {});
+  }
+
   async onCardReveal(data) {
     for (const [key, info] of this._targets(data.gameId)) {
       await runWithGuild(info.guildId, () => this._revealOne(key, data)).catch(() => {});
@@ -275,6 +293,7 @@ class Panel {
       playerCards: data.cards.player, bankerCards: data.cards.banker,
       playerScore: data.scores.player, bankerScore: data.scores.banker,
       allCards: data.allCards, title: data.title,
+      lightning: data.lightning || (info ? info.lightning : null),
     });
     await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, true) }).catch(() => {});
   }
@@ -288,6 +307,7 @@ class Panel {
   async _resultOne(key, data) {
     const msg = await this._fetchMsg(key);
     if (!msg) return;
+    const info = this.panels.get(key);
     const settledBets = queries.getSettledBets.all(data.gameId, data.roundId);
     const wins = settledBets.filter(b => b.result === 'win');
     const winnerList = wins.length > 0
@@ -300,6 +320,8 @@ class Panel {
       winner: data.winner, playerPair: data.playerPair, bankerPair: data.bankerPair,
       winnerList,
       allCards: data.cards ? { player: data.cards.player, banker: data.cards.banker } : { player: [], banker: [] },
+      lightning: data.lightning || (info ? info.lightning : null),
+      mults: data.mults || null,
     });
     await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, true) }).catch(() => {});
   }
@@ -320,7 +342,7 @@ class Panel {
     let timerRemain = 0, timerTotal = 30000;
     if (timer) { timerRemain = Math.max(0, timer.totalMs - (Date.now() - timer.startMs)); timerTotal = timer.totalMs; }
     const beadPlate = info.beadPlate || [];
-    const attachment = makeAttachment({ phase: 'betting', beadPlate, timerRemain, timerTotal, totals, grandTotal });
+    const attachment = makeAttachment({ phase: 'betting', beadPlate, lightningFee: true, timerRemain, timerTotal, totals, grandTotal });
     await msg.edit({ files: [attachment], embeds: [], components: makeRows(data.gameId, false) }).catch(() => {});
   }
 }

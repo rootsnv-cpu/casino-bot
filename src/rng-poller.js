@@ -3,25 +3,19 @@
 const EventEmitter = require('events');
 const { db, queries, runWithGuild, listGuildDbIds } = require('./database');
 const { chargeGameTax, bankDeposit } = require('./bank');
-// ─── 배당률 (pragmatic parser 대체) ───
-function getPayoutRate(betType, winner) {
-  if (betType === winner) {
-    if (betType === 'player') return 2;
-    if (betType === 'banker') return 1.95;
-    if (betType === 'tie')   return 9;
-  }
-  if (winner === 'tie' && (betType === 'player' || betType === 'banker')) return 1;
-  return 0;
-}
-const { createShoe, reshuffleShoe, dealGame } = require('./rng-engine');
+const { createShoe, reshuffleShoe, dealGame, genLightning, lightningProduct, LIGHTNING } = require('./rng-engine');
 const fairness = require('./fairness');
 
 const RNG_GAME_ID   = 'rng-baccarat-1';
-const RNG_GAME_NAME = 'RNG 바카라';
+const RNG_GAME_NAME = '⚡ Lightning Baccarat';
 const BETTING_MS      = 35_000;   // 실제 배팅 수락 시간 (35초)
 const BETTING_DISP_MS = 30_000;   // 캔버스 표시용 카운트다운 (30초)
 const CARD_STEP_MS   = 3_000;    // 카드 한 장당 오픈 딜레이
+const LIGHTNING_MS   = 3_500;    // ⚡ 라이트닝 카드 공개 연출 시간
 const RESULT_DELAY   = 3_000;    // 결과 표시 후 다음 라운드까지
+
+// ⚡ Lightning 절대 지급 상한 (배수는 무제한이지만 단일 지급 캡 — 경제 보호)
+const MAX_PAYOUT = 500_000_000;
 
 class RngPoller extends EventEmitter {
   constructor() {
@@ -33,6 +27,21 @@ class RngPoller extends EventEmitter {
     this._bettingOpen  = false;
     this._currentRound = null;
     this._beadPlate    = [];
+    this._lightning    = [];   // ⚡ 이번 라운드 라이트닝 카드 [{card,mult}]
+    this._lightningHash = null; // ⚡ 라이트닝 커밋 해시 (provably fair)
+  }
+
+  // ⚡ 라운드별 라이트닝 생성 (fairness 시드로 결정론 — 검증 가능, 종료 시 시드 공개)
+  _genRoundLightning(roundId) {
+    try {
+      const c = fairness.roundCommit('bacc-lightning', roundId, true);
+      this._lightningHash = c.serverSeedHash;
+      return genLightning(c.rng);
+    } catch (e) {
+      console.error('[RNG] 라이트닝 시드 실패, 폴백:', e.message);
+      this._lightningHash = null;
+      return genLightning();
+    }
   }
 
   // provably fair 슈 생성: 이전 슈 시드 공개(reveal) + 새 슈 시드 커밋(해시 공개)
@@ -116,6 +125,9 @@ class RngPoller extends EventEmitter {
     this._currentRound = roundId;
     this._bettingOpen  = true;
 
+    // ⚡ 이번 라운드 라이트닝 카드 생성 (커밋 — 카드는 배팅 마감 후 공개)
+    this._lightning = this._genRoundLightning(roundId);
+
     // DB: 라운드 생성 (전체 길드 DB에 동일 라운드 — RNG 결과는 글로벌 공유)
     for (const gid of listGuildDbIds()) {
       runWithGuild(gid, () => queries.createRound.run(RNG_GAME_ID, roundId));
@@ -134,6 +146,7 @@ class RngPoller extends EventEmitter {
         beadPlate: [...this._beadPlate],
         shoeId:    this._shoeId,
         shoeHash:  this._shoeHash,
+        lightningHash: this._lightningHash,
         _onReady:  () => { clearTimeout(timeout); resolve(); },
       });
     });
@@ -151,6 +164,14 @@ class RngPoller extends EventEmitter {
     this._bettingOpen = false;
     console.log(`[RNG:EMIT ] betting_closed roundId=${roundId} at=${Date.now()} elapsed=${Date.now()-bettingStartedAt}ms`);
     this.emit('betting_closed', { gameId: RNG_GAME_ID, roundId });
+
+    // ── ⚡ 라이트닝 카드 공개 연출 ──
+    this.emit('lightning_reveal', {
+      gameId: RNG_GAME_ID, gameName: RNG_GAME_NAME, roundId,
+      lightning: this._lightning, beadPlate: [...this._beadPlate],
+    });
+    await this._sleep(LIGHTNING_MS);
+    if (!this._running) return;
 
     // 카드 배분
     const result = dealGame(this._shoe);
@@ -202,6 +223,7 @@ class RngPoller extends EventEmitter {
         cards:    { player: step.player, banker: step.banker },
         allCards: { player: pCards, banker: bCards },
         scores:   { player: result.playerTotal, banker: result.bankerTotal },
+        lightning: this._lightning,
       });
     }
 
@@ -220,6 +242,11 @@ class RngPoller extends EventEmitter {
       console.error('[RNG] 정산 오류:', e.message);
     }
 
+    // ⚡ 라이트닝 배수 결과 계산 (표시용)
+    const pMult = lightningProduct(result.playerCards, this._lightning);
+    const bMult = lightningProduct(result.bankerCards, this._lightning);
+    const tMult = lightningProduct([...result.playerCards, ...result.bankerCards], this._lightning);
+
     // ── 게임 결과 emit ──
     this.emit('game_result', {
       gameId:     RNG_GAME_ID,
@@ -232,7 +259,12 @@ class RngPoller extends EventEmitter {
       bankerPair: result.bankerPair,
       cards:      { player: result.playerCards, banker: result.bankerCards },
       beadPlate:  [...this._beadPlate],
+      lightning:  this._lightning,
+      mults:      { player: pMult, banker: bMult, tie: tMult },
     });
+
+    // ⚡ 라이트닝 시드 공개 (검증 가능)
+    try { fairness.roundReveal('bacc-lightning', roundId, true); } catch (e) { /* noop */ }
 
     // 다음 라운드 대기
     await this._sleep(RESULT_DELAY);
@@ -249,22 +281,34 @@ class RngPoller extends EventEmitter {
     const bets = queries.getUnsettledBets.all(RNG_GAME_ID, roundId);
     if (!bets.length) return;
 
+    const L = this._lightning || [];
+    const baseOdds = LIGHTNING.baseOdds;
+
     db.transaction(() => {
       for (const bet of bets) {
-        let betResult, payout;
+        let betResult, payout, mult = 1;
 
         if (bet.bet_type === 'player_pair') {
+          // 페어 = 사이드벳 (라이트닝/수수료 없음, 11:1 = 12x)
           betResult = result.playerPair ? 'win'  : 'lose';
           payout    = result.playerPair ? bet.amount * 12 : 0;
         } else if (bet.bet_type === 'banker_pair') {
           betResult = result.bankerPair ? 'win'  : 'lose';
           payout    = result.bankerPair ? bet.amount * 12 : 0;
+        } else if (bet.bet_type === result.winner) {
+          // ⚡ 승리 — 이긴 손패의 라이트닝 매칭 배수 곱해 지급 (타이는 양손 카드)
+          const hand = bet.bet_type === 'tie'
+            ? [...result.playerCards, ...result.bankerCards]
+            : (bet.bet_type === 'player' ? result.playerCards : result.bankerCards);
+          mult = lightningProduct(hand, L);
+          const winnings = Math.floor(bet.amount * baseOdds[bet.bet_type] * mult);
+          payout   = Math.min(bet.amount + winnings, MAX_PAYOUT); // 절대 지급 상한
+          betResult = 'win';
+        } else if (result.winner === 'tie' && (bet.bet_type === 'player' || bet.bet_type === 'banker')) {
+          // 타이 발생 시 P/B는 푸시(원금 반환)
+          payout = bet.amount; betResult = 'push';
         } else {
-          const rate = getPayoutRate(bet.bet_type, result.winner);
-          payout = Math.floor(bet.amount * rate);
-          if (payout > bet.amount)        betResult = 'win';
-          else if (payout === bet.amount) betResult = 'push';
-          else                            betResult = 'lose';
+          payout = 0; betResult = 'lose';
         }
 
         queries.settleBet.run(betResult, payout, bet.id);
@@ -283,7 +327,7 @@ class RngPoller extends EventEmitter {
         if (user) {
           queries.logTransaction.run(
             user.id, 'prag_settle', payout - bet.amount, user.balance,
-            `바카라 정산 (${bet.bet_type} → ${result.winner})`,
+            `라이트닝 바카라 정산 (${bet.bet_type} → ${result.winner}${mult > 1 ? ` ⚡x${mult}` : ''})`,
             `prag_${roundId}`
           );
         }
@@ -298,6 +342,7 @@ class RngPoller extends EventEmitter {
           amount:    bet.amount,
           result:    betResult,
           payout,
+          mult,
           winner:    result.winner,
           balance:   updatedUser ? updatedUser.balance : null,
         });

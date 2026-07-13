@@ -22,6 +22,11 @@ const MAX_PAYOUT = 500000000; // 유닛당 지급 상한 5억P
 const MAX_MULT = 5000;        // 유닛당 배당 캡 x5000
 const IDLE_SEC = 60;          // 스핀 종료 후 무조작 시 세션 자동 종료 (1분)
 
+// 대박 공개 채널 알림 — 배수 x50 이상 AND 순수익 50만P 이상일 때만
+const BRAG_CHANNEL_ID = '1513554970992181339';
+const BRAG_MIN_MULT   = 50;
+const BRAG_MIN_NET    = 500000;
+
 // 진행 중 루프 (스핀/오토/FS) — 유저당 1개
 const RUNNING = new Map();
 // 재생 모드 — uid → 'fast'(자동) | 'step'(한장씩 ▶) . 재시작 시 fast로 초기화
@@ -374,6 +379,7 @@ async function doSpin(msg, uid, row, game) {
     components: lobbyRows(uid, game),
     files: filesOf(game, r.frames[r.frames.length - 1], hudEnd, { bigWin: bigWinOf(totalP, row.bet) }),
   }).catch(() => {});
+  await bragBigWin(msg.client, uid, game, row.bet, totalP, r.frames[r.frames.length - 1], hudEnd, bigWinOf(totalP, row.bet));
   return totalP;
 }
 
@@ -416,6 +422,7 @@ async function runAuto(msg, uid, row, game, count) {
       components: stopRow(uid),
       files: filesOf(game, r.frames[r.frames.length - 1], hudAuto, { bigWin: bigWinOf(winP, row.bet) }),
     }).catch(() => {});
+    await bragBigWin(msg.client, uid, game, row.bet, winP, r.frames[r.frames.length - 1], hudAuto, bigWinOf(winP, row.bet));
     queries.updateSlotMode.run('auto', uid); // updated_at 갱신 (스위퍼 오인 방지)
     if (i < count - 1 && !flag.stop) await sleep(1150);
   }
@@ -677,12 +684,14 @@ module.exports = {
         const u = queries.getUser.get(uid);
         queries.updateSlotMode.run('idle', uid);
         const hudBuyEnd = { bet: st.bet, balance: u ? u.balance : 0, win: fsP, winMult: fsP / st.bet, mode: 'idle' };
+        const buyEndFrame = idleFrame(game.id, scale);
         await msg.edit({
           embeds: [gameEmbed(game,
             `🎁 **프리스핀 종료!** (스캐터 ${roll.scatters}개 · ${roll.spins}회 시작) 총 당첨 **+${fmtP(fsP)}** · 구매가 ${fmtP(cost)} → 순손익 **${net >= 0 ? '+' : ''}${fmtP(net)}**`, hudBuyEnd, nextFairLine(uid))],
           components: lobbyRows(uid, game),
-          files: filesOf(game, idleFrame(game.id, scale), hudBuyEnd, { bigWin: bigWinOf(fsP, st.bet) }),
+          files: filesOf(game, buyEndFrame, hudBuyEnd, { bigWin: bigWinOf(fsP, st.bet) }),
         }).catch(() => {});
+        await bragBigWin(msg.client, uid, game, cost, fsP, buyEndFrame, hudBuyEnd, bigWinOf(fsP, st.bet));
       } catch (e) { console.error('[Slot] 프리스핀 구매 오류:', e); queries.updateSlotMode.run('idle', uid); }
       finally { RUNNING.delete(uid); }
       return;
@@ -749,5 +758,39 @@ async function notifyExpired(client, st, text) {
   if (m) {
     const embed = new EmbedBuilder().setColor(0x94a3b8).setTitle('🎰 슬롯').setDescription(text).setTimestamp();
     await m.edit({ embeds: [embed], components: [], files: [] }).catch(() => {});
+  }
+}
+
+// 대박 공개 알림: 배수 x50↑ & 순수익 50만P↑ 이면 지정 채널에 캔버스(최종 결과 그대로)+임베드 전송
+// stake=실제 지출(스핀/오토=bet, 프리스핀 구매=cost), payoutP=획득, frame/hud/bigWin=유저가 본 최종 화면 그대로
+async function bragBigWin(client, uid, game, stake, payoutP, frame, hud, bigWin) {
+  try {
+    if (!stake || payoutP <= 0) return;
+    const mult = payoutP / stake;
+    const net  = payoutP - stake;
+    if (mult < BRAG_MIN_MULT || net < BRAG_MIN_NET) return;
+    const ch = await client.channels.fetch(BRAG_CHANNEL_ID).catch(() => null);
+    if (!ch || typeof ch.send !== 'function') return;
+    const buf  = drawSlotCanvas({ game, frame, hud, spinning: false, bigWin });
+    const file = new AttachmentBuilder(buf, { name: 'slot.png' });
+    const tier = mult >= 100 ? '🌈 EPIC WIN' : '🟡 MEGA WIN';
+    const multTxt = mult >= 10 ? Math.round(mult).toLocaleString() : mult.toFixed(1);
+    const embed = new EmbedBuilder()
+      .setColor(mult >= 100 ? 0xf472b6 : 0xfbbf24)
+      .setTitle(`🎰 슬롯 대박 터짐! ${tier}`)
+      .setDescription(`<@${uid}> 님이 **${game.emoji} ${game.name}**에서 크게 먹었어요! 🎉`)
+      .addFields(
+        { name: '💸 베팅', value: fmtP(stake), inline: true },
+        { name: '🎁 획득', value: `**${fmtP(payoutP)}**`, inline: true },
+        { name: '📈 배수', value: `**x${multTxt}**`, inline: true },
+        { name: '💰 순수익', value: `**+${fmtP(net)}**`, inline: true },
+      )
+      .setImage('attachment://slot.png')
+      .setFooter({ text: '/슬롯 으로 도전!' })
+      .setTimestamp();
+    await ch.send({ embeds: [embed], files: [file], allowedMentions: { parse: [] } })
+      .catch(e => console.error('[Slot] 대박 공지 전송 실패:', e.message));
+  } catch (e) {
+    console.error('[Slot] 대박 공지 실패:', e.message);
   }
 }

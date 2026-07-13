@@ -6,6 +6,8 @@ const {
 } = require('discord.js');
 const fairness = require('../fairness');
 
+const OWNER_ID = '1476855845454217399';
+
 function infoEmbed(uid, note) {
   const f = fairness.info(uid);
   const e = new EmbedBuilder()
@@ -95,9 +97,12 @@ function whatEmbed() {
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('공정성')
-    .setDescription('게임 공정성(Provably Fair) 확인 · 시드 조회/변경/회전'),
+    .setDescription('게임 공정성(Provably Fair) 시드 관리 · 회전 공개 — 봇 소유자 전용'),
 
   async execute(interaction) {
+    if (interaction.user.id !== OWNER_ID) {
+      return interaction.reply({ content: '🔒 봇 소유자 전용입니다.', flags: 64 }).catch(() => {});
+    }
     const uid = interaction.user.id;
     await interaction.reply({ embeds: [infoEmbed(uid)], components: rows(uid), flags: 64 }).catch(() => {});
   },
@@ -143,10 +148,25 @@ module.exports = {
 
     if (tag === 'fair_rotate') {
       const res = fairness.rotate(uid);
+      // 채널 공개 공지 (간략): 시드 전체 + 커밋해시 + 검증 판수
+      const pub = new EmbedBuilder()
+        .setColor(0x22c55e)
+        .setTitle('🔓 공정성 시드 공개')
+        .setDescription('그동안 게임에 사용된 서버 시드를 공개합니다. 아래 시드를 `SHA256` 하면 게임에 표시됐던 커밋 해시와 일치 — **조작 없음이 증명**됩니다.')
+        .addFields(
+          { name: '🔑 공개 서버시드', value: `\`${res.revealed.serverSeed}\``, inline: false },
+          { name: '🧾 커밋 해시', value: `\`${res.revealed.serverSeedHash}\``, inline: false },
+          { name: '🎲 클라 시드', value: `\`${res.revealed.clientSeed}\``, inline: true },
+          { name: '🔢 검증 가능 판수', value: `${res.revealed.rounds}판`, inline: true },
+          { name: '🆕 새 커밋 해시', value: `\`${res.next.serverSeedHash}\``, inline: false },
+        )
+        .setFooter({ text: '누구나 SHA256으로 직접 검증 가능 · /공정성 → ❓ 검증 방법' })
+        .setTimestamp();
+      if (interaction.channel && typeof interaction.channel.send === 'function') {
+        await interaction.channel.send({ embeds: [pub] }).catch(() => {});
+      }
       const note =
-        `🔓 이전 시드가 공개됐습니다!\n` +
-        `\`${res.revealed.serverSeed}\`\n` +
-        `→ \`SHA256\` 하면 이전에 보던 해시 \`${res.revealed.serverSeedHash.slice(0, 24)}…\` 와 같아야 합니다. (${res.revealed.rounds}판 검증 가능)\n\n` +
+        `🔓 이전 시드를 공개하고 이 채널에 공지했습니다.\n` +
         `🆕 새 시드가 커밋됐습니다. nonce가 0부터 다시 시작합니다.`;
       return interaction.update({ embeds: [infoEmbed(uid, note)], components: rows(uid) }).catch(() => {});
     }

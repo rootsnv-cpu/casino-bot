@@ -116,4 +116,56 @@ function dealGame(shoe) {
   };
 }
 
-module.exports = { createShoe, reshuffleShoe, cardValue, handTotal, dealGame };
+// ─────────────────────────────────────────────────────────────
+//  ⚡ Lightning (XXXtreme Lightning Baccarat)
+//  매 라운드 4~8장 랜덤 카드면(rank+suit)에 배수(2/3/4/5/8/10x) 부여.
+//  이긴 손패에 라이트닝 카드가 있으면 배수를 곱해서 지급.
+//  파라미터는 scripts/calib_lightning.js 8M 시뮬로 확정 (2026-07-13):
+//    RTP 플레이어 93.6% / 뱅커 92.9% / 타이 82.1% (수수료 50% 포함, 배수 무제한)
+// ─────────────────────────────────────────────────────────────
+const LIGHTNING = {
+  cardCountWeights: { 4: 19, 5: 22, 6: 23, 7: 20, 8: 16 },
+  multWeights:      { 2: 40, 3: 23, 4: 15, 5: 10, 8: 7, 10: 5 },
+  baseOdds:         { player: 1.0, banker: 0.97, tie: 2.85 },
+  fee:              0.5, // 메인베팅(P/B/T) 50% 라이트닝 수수료
+};
+
+// 52장 카드면 (rank+suit) — 라이트닝은 "면" 단위 (8덱이라 같은 면 8장 존재)
+const FACES = [];
+for (const _r of RANKS) for (const _s of SUITS) FACES.push(_r + _s);
+
+function _weightedPick(weights, rng) {
+  let tot = 0;
+  for (const k in weights) tot += weights[k];
+  let x = rng() * tot;
+  for (const k in weights) { x -= weights[k]; if (x < 0) return parseInt(k, 10); }
+  return parseInt(Object.keys(weights)[0], 10);
+}
+
+// 라이트닝 카드 생성: 서로 다른 카드면 count장 + 각자 배수 → [{ card, mult }]
+function genLightning(rng) {
+  const r = rng || Math.random;
+  const count = _weightedPick(LIGHTNING.cardCountWeights, r);
+  const pool = FACES.slice();
+  const out = [];
+  for (let i = 0; i < count && pool.length; i++) {
+    const j = Math.floor(r() * pool.length);
+    const card = pool.splice(j, 1)[0];
+    out.push({ card, mult: _weightedPick(LIGHTNING.multWeights, r) });
+  }
+  return out;
+}
+
+// 손패 카드들 중 라이트닝 매칭 배수 곱 (매칭 없으면 1). lightning=[{card,mult}]
+function lightningProduct(cards, lightning) {
+  if (!lightning || !lightning.length) return 1;
+  const map = new Map(lightning.map(l => [l.card, l.mult]));
+  let m = 1;
+  for (const c of cards) { const lm = map.get(c); if (lm) m *= lm; }
+  return m;
+}
+
+module.exports = {
+  createShoe, reshuffleShoe, cardValue, handTotal, dealGame,
+  genLightning, lightningProduct, LIGHTNING,
+};

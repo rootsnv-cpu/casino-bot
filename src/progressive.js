@@ -327,6 +327,49 @@ async function announce(client, s, guildId) {
   }
 }
 
+// ── 라운드 시작 공지 ──
+async function announceStart(client, guildId) {
+  try {
+    const ch = await resolveChannel(client, guildId, 'prog_channel', ANNOUNCE_CHANNEL_ID);
+    if (!ch) { console.error('[Prog] 시작 공지 채널 없음:', guildId); return; }
+    const roundNo = gi('prog_round_no', '1');
+    const pool    = getPool();
+    const end     = roundEnd();
+    const dist    = gv('prog_dist', DEFAULTS.dist);
+    const minBet  = gi('prog_min_bet', DEFAULTS.min_bet);
+    const rates =
+        `🃏 블랙잭 **${gv('prog_rate_blackjack', DEFAULTS.rate_blackjack)}%**\n`
+      + `✌️ 가위바위보 **${gv('prog_rate_rps', DEFAULTS.rate_rps)}%**\n`
+      + `🎴 바카라 **${gv('prog_rate_baccarat', DEFAULTS.rate_baccarat)}%**\n`
+      + `🎟️ 로또 **${gv('prog_rate_lotto', DEFAULTS.rate_lotto)}%**\n`
+      + `🎲 홀짝 **${gv('prog_rate_oddeven', DEFAULTS.rate_oddeven)}%**\n`
+      + `🪜 하이로우 **${gv('prog_rate_highlow', DEFAULTS.rate_highlow)}%**`;
+    const embed = new EmbedBuilder()
+      .setColor(0xf59e0b)
+      .setTitle(`🎰 프로그레시브 잭팟 #${roundNo} 시작!`)
+      .setDescription(
+          `새 라운드가 시작됐어요! 🎉\n`
+        + `게임을 즐길 때마다 베팅 금액의 일부가 아래 비율로 **상금 풀**에 차곡차곡 쌓입니다.\n`
+        + `기간이 끝나면 **누적 베팅액(턴오버) 랭킹**대로 상금 풀을 나눠 지급해요.\n\n`
+        + `💪 **모두 건승하세요!**`
+      )
+      .addFields(
+        { name: '💰 시작 상금 풀', value: `**${pool.toLocaleString()}P**`, inline: true },
+        { name: '📅 기간', value: `${gi('prog_period_days', DEFAULTS.period_days)}일`, inline: true },
+        { name: '⏳ 종료 예정', value: end ? `<t:${end}:R>` : '-', inline: true },
+        { name: '📊 게임별 상금 풀 기여율', value: rates, inline: false },
+        { name: '🏆 등수 분배', value: `\`${dist}\``, inline: true },
+        { name: '🎯 최소 베팅(랭크 자격)', value: `${minBet.toLocaleString()}P`, inline: true },
+      )
+      .setFooter({ text: '등수 = 라운드 누적 베팅액 순 · /등수 로 실시간 순위 확인 · 슬롯은 풀 적립 제외' })
+      .setTimestamp();
+    brand.applyBrand(embed);
+    await ch.send({ embeds: [embed] }).catch(e => console.error('[Prog] 시작 공지 전송 실패:', e.message));
+  } catch (e) {
+    console.error('[Prog] 시작 공지 실패:', e.message);
+  }
+}
+
 // ── 스케줄러 (1분 주기, 기간 종료 시 자동 정산) ──
 function startScheduler(client) {
   const tickGuild = async (guildId) => {
@@ -352,7 +395,7 @@ function startScheduler(client) {
 }
 
 module.exports = {
-  startScheduler, startRound, settleRound, announce,
+  startScheduler, startRound, settleRound, announce, announceStart,
   getPool, ranking, parseDist, distSum, computePayouts,
   statusEmbed, userRankEmbed, isRunning, gv, sv, gi,
 };
