@@ -296,6 +296,35 @@ function userRankEmbed(discordId) {
   ).setFooter({ text: '등수=라운드 누적 베팅액 순 · 게임별 적립률로 풀이 쌓여요' }).setTimestamp();
 }
 
+// ── /등수 캔버스용 raw 데이터 ──
+function rankData(discordId) {
+  if (!isRunning()) return { running: false };
+  const since    = gi('prog_round_start', '0');
+  const minBet   = gi('prog_min_bet', DEFAULTS.min_bet);
+  const pool     = getPool();
+  const rank     = ranking(since, minBet);
+  const brackets = parseDist(gv('prog_dist', DEFAULTS.dist));
+  const payouts  = computePayouts(rank, pool, brackets);
+  const payMap   = new Map(payouts.map(p => [p.did, p]));
+  const end      = roundEnd();
+  const remainSec = end ? Math.max(0, end - now()) : 0;
+  const TOPN = 10;
+  const top = rank.slice(0, TOPN).map((r, i) => ({
+    did: r.did, pos: i + 1, turnover: r.turnover, payout: (payMap.get(r.did) || {}).payout || 0,
+  }));
+  const myIdx = rank.findIndex(r => r.did === discordId);
+  let me = null;
+  if (myIdx >= 0) {
+    const myP = payMap.get(discordId);
+    me = {
+      rank: myIdx + 1, turnover: rank[myIdx].turnover,
+      payout: myP ? myP.payout : 0, inRange: !!myP,
+      need: myIdx > 0 ? (rank[myIdx - 1].turnover - rank[myIdx].turnover + 1) : 0,
+    };
+  }
+  return { running: true, pool, remainSec, minBet, top, me };
+}
+
 // ── 정산 결과 공지 ──
 async function announce(client, s, guildId) {
   try {
@@ -397,5 +426,5 @@ function startScheduler(client) {
 module.exports = {
   startScheduler, startRound, settleRound, announce, announceStart,
   getPool, ranking, parseDist, distSum, computePayouts,
-  statusEmbed, userRankEmbed, isRunning, gv, sv, gi,
+  statusEmbed, userRankEmbed, rankData, isRunning, gv, sv, gi,
 };

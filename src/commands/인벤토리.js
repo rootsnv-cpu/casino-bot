@@ -1,13 +1,10 @@
 'use strict';
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { SlashCommandBuilder, AttachmentBuilder } = require('discord.js');
 const { queries } = require('../database');
+const { drawInventory } = require('../ui-canvas');
 
-const TYPE_LABEL = {
-  general: '일반',
-  timeout: '⏱️ 타임아웃',
-  defense: '🛡️ 방어',
-};
+const TYPE_LABEL = { general: '일반', timeout: '타임아웃', defense: '방어' };
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -22,32 +19,37 @@ module.exports = {
   async execute(interaction) {
     try { await interaction.deferReply(); } catch { return; }
 
-    const target    = interaction.options.getUser('유저') || interaction.user;
-    const items     = queries.getInventory.all(target.id);
-    const now       = Math.floor(Date.now() / 1000);
-    const roles     = queries.getUserActiveRoleGrants.all(target.id, now);
+    const target = interaction.options.getUser('유저') || interaction.user;
+    const member = interaction.options.getMember('유저') || interaction.member;
+    const nick   = (member && member.displayName) || target.username;
+    const items  = queries.getInventory.all(target.id);
+    const now    = Math.floor(Date.now() / 1000);
+    const roles  = queries.getUserActiveRoleGrants.all(target.id, now);
 
     if (!items.length && !roles.length) {
-      return interaction.editReply(`📦 **${target.username}** 의 인벤토리가 비어있습니다.`);
+      return interaction.editReply(`📦 **${nick}** 의 인벤토리가 비어있습니다.`);
     }
 
-    const lines = items.map(item => {
-      const typeLabel = TYPE_LABEL[item.item_type] || item.item_type;
-      const durText   = item.item_type === 'timeout' ? ` (${item.duration_minutes}분)` : '';
-      return `• **${item.name}**${durText} — ${typeLabel} | **${item.quantity}개**`;
-    });
-
-    for (const g of roles) {
-      lines.push(`• <@&${g.role_id}> — 🎭 역할 | 만료 <t:${g.expires_at}:R>`);
+    try {
+      const guild = interaction.guild;
+      const roleData = roles.map(g => {
+        const r = guild ? guild.roles.cache.get(g.role_id) : null;
+        return { name: r ? r.name : '역할', color: (r && r.color) ? r.hexColor : null, expiresSec: g.expires_at };
+      });
+      const itemData = items.map(it => ({
+        name: it.name, typeLabel: TYPE_LABEL[it.item_type] || it.item_type,
+        dur: it.item_type === 'timeout' ? it.duration_minutes : null, qty: it.quantity,
+      }));
+      const avatarUrl = (member && member.displayAvatarURL)
+        ? member.displayAvatarURL({ extension: 'png', size: 128 })
+        : target.displayAvatarURL({ extension: 'png', size: 128 });
+      const buf = await drawInventory({ username: nick, avatarUrl, items: itemData, roles: roleData });
+      return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'inventory.png' })] });
+    } catch (e) {
+      console.error('[인벤토리] 캔버스 실패:', e.message);
+      const lines = items.map(it => `• **${it.name}** — ${TYPE_LABEL[it.item_type] || it.item_type} | ${it.quantity}개`);
+      for (const g of roles) lines.push(`• <@&${g.role_id}> — 역할 | 만료 <t:${g.expires_at}:R>`);
+      return interaction.editReply(`📦 **${nick}** 의 인벤토리\n${lines.join('\n')}`);
     }
-
-    const embed = new EmbedBuilder()
-      .setColor(0xf59e0b)
-      .setTitle(`📦 ${target.username} 의 인벤토리`)
-      .setDescription(lines.join('\n'))
-      .setThumbnail(target.displayAvatarURL())
-      .setTimestamp();
-
-    return interaction.editReply({ embeds: [embed] });
   },
 };

@@ -57,6 +57,7 @@ function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 function glowText(ctx, text, x, y, font, color, blur, align, baseline) {
+  text = String(text).replace(/\*\*/g, ''); // 캔버스 마크다운 미지원 → ** 제거
   ctx.save();
   ctx.font = font; ctx.fillStyle = color;
   ctx.textAlign = align || 'left'; ctx.textBaseline = baseline || 'alphabetic';
@@ -134,9 +135,10 @@ function drawHeader(ctx, phase, winner) {
   ctx.fillStyle = lg;
   ctx.fillRect(0, HEADER_H-3, W, 3);
 
-  bolt(ctx, PAD+18, HEADER_H/2, 46, C.gold, 14);
-  glowText(ctx, 'XXXtreme', PAD+40, HEADER_H/2-8, f(21, 'bold'), C.gold, 12, 'left', 'middle');
-  glowText(ctx, 'LIGHTNING BACCARAT', PAD+40, HEADER_H/2+15, f(19, 'bold'), C.white, 6, 'left', 'middle');
+  bolt(ctx, PAD+18, HEADER_H/2+2, 48, C.gold, 14);
+  glowText(ctx, 'N F L   E X C L U S I V E', PAD+40, HEADER_H/2-20, f(11, 'bold'), C.cyan, 6, 'left', 'middle');
+  glowText(ctx, 'XXXtreme', PAD+40, HEADER_H/2-2, f(20, 'bold'), C.gold, 12, 'left', 'middle');
+  glowText(ctx, 'LIGHTNING BACCARAT', PAD+40, HEADER_H/2+18, f(18, 'bold'), C.white, 6, 'left', 'middle');
 
   const badge = {
     betting:'BETTING OPEN', closed:'BETTING CLOSED', lightning:'LIGHTNING',

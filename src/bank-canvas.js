@@ -2,95 +2,66 @@
 
 const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
 
-// ── 한글 폰트 등록 (Noto CJK) ──
-try { GlobalFonts.registerFromPath('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 'NotoKR'); } catch (_) {}
-try { GlobalFonts.registerFromPath('/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc', 'NotoKRB'); } catch (_) {}
+let KR = 'sans-serif';
+try {
+  const fsMod = require('fs');
+  const cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc','C:\\Windows\\Fonts\\malgunbd.ttf','C:\\Windows\\Fonts\\malgun.ttf'];
+  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'BkKR'); KR = 'BkKR, sans-serif'; break; } }
+} catch (_) {}
 
-const C = {
-  bg1:    '#0d1a0d',
-  bg2:    '#0a140a',
-  border: '#2d5a2d',
-  gold:   '#f5c518',
-  white:  '#ffffff',
-  muted:  'rgba(255,255,255,0.55)',
-  line:   'rgba(255,255,255,0.10)',
-};
+// ============================================================
+//  ₩ 서버 운영기금 현황 — 캔버스 (프리미엄 재디자인)
+//  s: { balance, timeStr }
+// ============================================================
+const W = 900, H = 300, PAD = 30, HEADER_H = 68;
+const C = { gold:'#fbbf24', cyan:'#22d3ee', green:'#22c55e', purple:'#a855f7', white:'#f8fafc', dim:'rgba(248,250,252,0.5)' };
+const fmt = (n) => Math.round(n || 0).toLocaleString();
 
-const fmt = (n) => Math.round(n).toLocaleString();
+function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
+function rr(ctx, x, y, w, h, r) { if (w<=0||h<=0) return; r=Math.min(r,w/2,h/2); ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+function gtext(ctx,t,x,y,font,color,blur,align,base){t=String(t).replace(/\*\*/g,'');ctx.save();ctx.font=font;ctx.fillStyle=color;ctx.textAlign=align||'left';ctx.textBaseline=base||'alphabetic';if(blur){ctx.shadowColor=color;ctx.shadowBlur=blur;}ctx.fillText(t,x,y);ctx.restore();}
+function bolt(ctx,cx,cy,h,color,glow){const u=h/100;ctx.save();ctx.translate(cx,cy);ctx.beginPath();ctx.moveTo(6*u,-50*u);ctx.lineTo(-14*u,8*u);ctx.lineTo(-2*u,8*u);ctx.lineTo(-10*u,50*u);ctx.lineTo(16*u,-10*u);ctx.lineTo(2*u,-10*u);ctx.lineTo(12*u,-50*u);ctx.closePath();if(glow){ctx.shadowColor=color;ctx.shadowBlur=glow;}ctx.fillStyle=color;ctx.fill();ctx.restore();}
 
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
-/**
- * s: { balance, timeStr }
- */
 function drawBankCanvas(s) {
-  const W = 900, H = 300;
-  const cv = createCanvas(W, H);
-  const ctx = cv.getContext('2d');
-  const PADX = 44;
-  const CX = W / 2;
+  const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
+  const CX = W/2;
 
   // 배경
-  const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, C.bg1);
-  bg.addColorStop(1, C.bg2);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
+  const bg = ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#141026'); bg.addColorStop(0.5,'#0a1220'); bg.addColorStop(1,'#06080f');
+  ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
+  const rg = ctx.createRadialGradient(CX,H/2+20,30,CX,H/2+20,W*0.6);
+  rg.addColorStop(0,'rgba(251,191,36,0.12)'); rg.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle = rg; ctx.fillRect(0,0,W,H);
 
-  // 외곽 패널
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = C.border;
-  roundRect(ctx, 14, 14, W - 28, H - 28, 22);
-  ctx.stroke();
+  // 헤더
+  const hg = ctx.createLinearGradient(0,0,W,0);
+  hg.addColorStop(0,'#1a0f2e'); hg.addColorStop(0.5,'#241236'); hg.addColorStop(1,'#1a0f2e');
+  ctx.fillStyle = hg; ctx.fillRect(0,0,W,HEADER_H);
+  const lg = ctx.createLinearGradient(0,0,W,0);
+  lg.addColorStop(0,'rgba(251,191,36,0)'); lg.addColorStop(0.5,C.gold); lg.addColorStop(1,'rgba(251,191,36,0)');
+  ctx.fillStyle = lg; ctx.fillRect(0,HEADER_H-3,W,3);
 
-  // ── 헤더 ──
-  ctx.fillStyle = C.gold;
-  ctx.beginPath();
-  ctx.arc(PADX + 16, 54, 16, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = C.bg1;
-  ctx.font = '20px NotoKRB';
-  ctx.textAlign = 'center';
-  ctx.fillText('₩', PADX + 16, 61);
+  // ₩ 골드 코인 배지
+  ctx.save(); ctx.shadowColor=C.gold; ctx.shadowBlur=14;
+  ctx.beginPath(); ctx.arc(PAD+18, HEADER_H/2, 17, 0, Math.PI*2); ctx.fillStyle=C.gold; ctx.fill(); ctx.restore();
+  gtext(ctx,'₩', PAD+18, HEADER_H/2+1, f(20,'bold'), '#1a1000', 0, 'center','middle');
+  gtext(ctx,'O P E R A T I N G   F U N D', PAD+46, HEADER_H/2-14, f(11,'bold'), C.cyan, 6, 'left','middle');
+  gtext(ctx,'서버 운영기금', PAD+46, HEADER_H/2+10, f(22,'bold'), C.gold, 12, 'left','middle');
+  gtext(ctx,'LIVE', W-PAD, HEADER_H/2, f(14,'bold'), C.green, 8, 'right','middle');
 
-  ctx.textAlign = 'left';
-  ctx.fillStyle = C.white;
-  ctx.font = '28px NotoKRB';
-  ctx.fillText('서버 운영기금 현황', PADX + 44, 63);
+  // 장식 볼트
+  ctx.globalAlpha = 0.06; bolt(ctx, W-120, H-40, 220, C.purple, 0); ctx.globalAlpha = 1;
 
-  // 구분선
-  ctx.strokeStyle = C.line;
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(PADX, 92); ctx.lineTo(W - PADX, 92); ctx.stroke();
+  // 중앙 잔액
+  gtext(ctx,'현재 운영기금 잔액', CX, HEADER_H+52, f(18,'bold'), C.dim, 0, 'center','middle');
+  gtext(ctx, fmt(s.balance) + ' P', CX, HEADER_H+120, f(70,'bold'), C.gold, 22, 'center','middle');
 
-  // ── 잔액 (가운데 크게) ──
-  ctx.textAlign = 'center';
-  ctx.fillStyle = C.muted;
-  ctx.font = '22px NotoKR';
-  ctx.fillText('현재 운영기금 잔액', CX, 150);
+  // 푸터
+  gtext(ctx,'게임 · 송금 수수료 5% 자동 적립  ·  매일 자정 소각', PAD, H-22, f(13,'bold'), C.dim, 0, 'left','middle');
+  gtext(ctx,'KST ' + (s.timeStr || '') + '  ·  30초마다 자동 갱신', W-PAD, H-22, f(13), 'rgba(248,250,252,0.35)', 0, 'right','middle');
 
-  ctx.fillStyle = C.gold;
-  ctx.font = '76px NotoKRB';
-  ctx.fillText(fmt(s.balance) + ' P', CX, 228);
-
-  // ── 푸터 ──
-  ctx.textAlign = 'left';
-  ctx.fillStyle = C.muted;
-  ctx.font = '15px NotoKR';
-  ctx.fillText('게임 · 송금 수수료 5% 자동 적립', PADX, H - 26);
-  ctx.textAlign = 'right';
-  ctx.fillText('KST ' + s.timeStr + ' · 30초마다 자동 갱신', W - PADX, H - 26);
-  ctx.textAlign = 'left';
-
-  return cv.toBuffer('image/png');
+  return canvas.toBuffer('image/png');
 }
 
 module.exports = { drawBankCanvas };

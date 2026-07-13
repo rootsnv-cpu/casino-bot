@@ -1,8 +1,9 @@
 'use strict';
 
-const { EmbedBuilder } = require('discord.js');
+const { EmbedBuilder, AttachmentBuilder } = require('discord.js');
 const { db, queries, runWithGuild, currentGuild } = require('./database');
 const { boostBreakdown } = require('./boost-format');
+const { drawChatWin } = require('./ui-canvas');
 const { chargeGameTax, BANK_BOT_ID } = require('./bank');
 
 // ─── 포인트 적립 제외 채널 (블랙리스트) ───
@@ -131,24 +132,30 @@ class RewardManager {
       const loanRepay = bankLoanMod.autoRepay(discordId, amount, '채팅 잭팟');
 
       const hasBonus = jackpotMult > 1; // 서버태그 또는 부스트
-      const tax = Math.floor(amount * 0.05);
-      const embed = new EmbedBuilder()
-        .setColor(hasBonus ? 0xa855f7 : 0xfbbf24)
-        .setTitle('🎉 채팅포인트 당첨!')
-        .setDescription(
-          `<@${discordId}> 님 **+${amount.toLocaleString()} P** 지급! 🎰` +
-          (hasBonus
-            ? `\n\n⚡ **적립 보너스 적용!**\n${boostBreakdown(tagMult, boostMult)}\n기본 ${baseAmount.toLocaleString()}P → **${amount.toLocaleString()}P**`
-            : '') +
-          bankLoanMod.autoRepayLine(loanRepay)
-        )
-        .setFooter({ text: `💼 5% (${tax.toLocaleString()}P)는 서버 운영기금 에 적립됩니다.` })
-        .setTimestamp();
-
-      message.channel.send({
-        embeds: [embed],
-        allowedMentions: { users: [discordId] },
-      }).catch(() => {});
+      const nick = (message.member && message.member.displayName) || message.author.username;
+      const avatarUrl = (message.member && message.member.displayAvatarURL)
+        ? message.member.displayAvatarURL({ extension: 'png', size: 128 })
+        : message.author.displayAvatarURL({ extension: 'png', size: 128 });
+      try {
+        const buf = await drawChatWin({
+          username:  nick,
+          avatarUrl,
+          amount, baseAmount, hasBonus,
+          bonusText: hasBonus ? boostBreakdown(tagMult, boostMult) : '',
+          loan: loanRepay, // 대출 자동상환 캔버스에 표시
+        });
+        await message.channel.send({
+          content: `<@${discordId}>`,
+          files: [new AttachmentBuilder(buf, { name: 'chatwin.png' })],
+          allowedMentions: { users: [discordId] },
+        }).catch(() => {});
+      } catch (e) {
+        console.error('[Jackpot] 캔버스 실패, 텍스트 폴백:', e.message);
+        await message.channel.send({
+          content: `🎉 <@${discordId}> 채팅포인트 **+${amount.toLocaleString()}P** 당첨!`,
+          allowedMentions: { users: [discordId] },
+        }).catch(() => {});
+      }
 
       console.log(`[Jackpot] ${message.author.username} (${discordId}) +${amount}P 당첨`);
     } catch (e) {

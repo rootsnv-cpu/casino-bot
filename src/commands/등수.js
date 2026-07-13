@@ -1,7 +1,8 @@
 'use strict';
 
-const { SlashCommandBuilder } = require('discord.js');
+const { SlashCommandBuilder, AttachmentBuilder } = require('discord.js');
 const progressive = require('../progressive');
+const { drawProgRank } = require('../ui-canvas');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -11,6 +12,32 @@ module.exports = {
   helpCategory: '게임',
 
   async execute(interaction) {
-    return interaction.reply({ embeds: [progressive.userRankEmbed(interaction.user.id)] }).catch(() => {});
+    try { await interaction.deferReply(); } catch { return; }
+    const uid = interaction.user.id;
+    const data = progressive.rankData(uid);
+
+    try {
+      let top = [];
+      if (data.running && Array.isArray(data.top)) {
+        const guild = interaction.guild;
+        for (const r of data.top) {
+          let name = r.did;
+          if (guild) {
+            try {
+              const m = guild.members.cache.get(r.did) || await guild.members.fetch(r.did);
+              if (m && m.displayName) name = m.displayName;
+            } catch (_) { /* 이탈 등 → id 유지 */ }
+          }
+          top.push({ name, turnover: r.turnover, payout: r.payout, pos: r.pos, isMe: r.did === uid });
+        }
+      }
+      const buf = await drawProgRank({
+        running: data.running, pool: data.pool, remainSec: data.remainSec, me: data.me, top,
+      });
+      return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'rank.png' })] });
+    } catch (e) {
+      console.error('[등수] 캔버스 실패:', e.message);
+      return interaction.editReply({ embeds: [progressive.userRankEmbed(uid)] });
+    }
   },
 };

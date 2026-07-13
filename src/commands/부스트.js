@@ -1,8 +1,9 @@
 'use strict';
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { SlashCommandBuilder, EmbedBuilder, AttachmentBuilder } = require('discord.js');
 const { db, queries } = require('../database');
 const { fmt, boostBreakdown } = require('../boost-format');
+const { drawBoost } = require('../ui-canvas');
 
 // ─── 부스트 기본값 (관리자 패널 '⚡ 부스트 설정'으로 bot_settings 조정 가능) ───
 const DEFAULT_COST  = 10000; // 기본 사용 비용 (P)
@@ -106,27 +107,22 @@ module.exports = {
 
     const after = queries.getUser.get(discordId);
 
-    const embed = new EmbedBuilder()
-      .setColor(0xa855f7)
-      .setTitle('⚡ 적립률 부스트 발동!')
-      .setDescription(
-        `<@${discordId}> 님이 **${BOOST_COST.toLocaleString()}P**를 사용해 부스트를 켰어요! 🔥\n` +
-        `앞으로 **${BOOST_HOURS}시간** 동안 채팅·보이스·잭팟 포인트가 빵빵하게 적립돼요!\n` +
-        `▸ ${boostBreakdown(tagMult, BOOST_MULTIPLIER)}` +
-        (tagMult > 1
-          ? ` 적용! 개꿀 😎`
-          : (tagBonusEnabled
-              ? `\n\n🏷️ 부스트가 켜진 동안 **서버태그**를 달면 즉시 **${potLabel}배**로 올라가요! 배율은 적립할 때마다 실시간 계산돼서, 태그를 떼면 다시 ${BOOST_MULTIPLIER}배가 돼요.`
-              : ''))
-      )
-      .addFields(
-        { name: '적립 배율', value: `**${multLabel}배**`, inline: true },
-        { name: '만료',     value: `<t:${expiresAt}:R>`, inline: true },
-        { name: '남은 잔액', value: `${after.balance.toLocaleString()}P`, inline: true },
-      )
-      .setThumbnail(interaction.user.displayAvatarURL())
-      .setTimestamp();
-
-    return interaction.editReply({ embeds: [embed] }).catch(() => {});
+    const nick = (interaction.member && interaction.member.displayName) || username;
+    const avatarUrl = (interaction.member && interaction.member.displayAvatarURL)
+      ? interaction.member.displayAvatarURL({ extension: 'png', size: 128 })
+      : interaction.user.displayAvatarURL({ extension: 'png', size: 128 });
+    try {
+      const buf = await drawBoost({
+        username: nick, avatarUrl,
+        cost: BOOST_COST, hours: BOOST_HOURS, multLabel,
+        breakdown: boostBreakdown(tagMult, BOOST_MULTIPLIER),
+        expiresSec: expiresAt, balance: after.balance,
+        hasTag: tagMult > 1, potLabel,
+      });
+      return interaction.editReply({ content: `<@${discordId}>`, files: [new AttachmentBuilder(buf, { name: 'boost.png' })], allowedMentions: { users: [discordId] } }).catch(() => {});
+    } catch (e) {
+      console.error('[Boost] 캔버스 실패:', e.message);
+      return interaction.editReply({ content: `⚡ <@${discordId}> 적립률 부스트 발동! **${multLabel}배** · ${BOOST_HOURS}시간` }).catch(() => {});
+    }
   },
 };

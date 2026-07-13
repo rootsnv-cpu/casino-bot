@@ -1,8 +1,11 @@
 'use strict';
 
-const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder } = require('discord.js');
 const { db, queries } = require('../database');
 const { calcInterest, totalOwed, loanStatusText, repayLoan } = require('../loans');
+const { drawLoanStatus } = require('../ui-canvas');
+
+const LOAN_ST = { pending: '승인대기', active: '진행중', overdue: '연체', repaid: '상환완료', rejected: '거절', declined: '거절', cancelled: '취소' };
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -174,26 +177,28 @@ module.exports = {
       if (loans.length === 0 && asLender.length === 0)
         return interaction.editReply('📭 활성 대출이 없습니다.');
 
-      const embed = new EmbedBuilder().setColor(0x6366f1).setTitle('💳 내 대출 현황').setTimestamp();
-
-      if (loans.length > 0) {
-        const lines = loans.map(l => {
+      try {
+        const guild = interaction.guild;
+        const nameOf = async (id) => {
+          if (!guild) return id;
+          try { const m = guild.members.cache.get(id) || await guild.members.fetch(id); return (m && m.displayName) || id; } catch { return id; }
+        };
+        const nick = (interaction.member && interaction.member.displayName) || interaction.user.username;
+        const borrowed = loans.map(l => {
           const interest = calcInterest(l.principal, l.interest_rate, l.created_at, l.due_date);
-          const owed     = l.remaining + interest;
-          return `**#${l.id}** ${loanStatusText(l)} | 원금 ${l.principal.toLocaleString()}P | 이자 ${interest.toLocaleString()}P | **총 ${owed.toLocaleString()}P** | ${(l.interest_rate * 100).toFixed(1)}%/일`;
+          return { id: l.id, statusText: LOAN_ST[l.status] || l.status, principal: l.principal, interest, owed: l.remaining + interest };
         });
-        embed.addFields({ name: '📥 내 빌린 대출', value: lines.join('\n'), inline: false });
+        const lent = [];
+        for (const l of asLender) lent.push({ id: l.id, borrowerName: await nameOf(l.borrower_id), statusText: LOAN_ST[l.status] || l.status, owed: totalOwed(l) });
+        const buf = await drawLoanStatus({ username: nick, borrowed, lent });
+        return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'loans.png' })] });
+      } catch (e) {
+        console.error('[대출목록] 캔버스 실패:', e.message);
+        const embed = new EmbedBuilder().setColor(0x6366f1).setTitle('💳 내 대출 현황').setTimestamp();
+        if (loans.length) embed.addFields({ name: '📥 내 빌린 대출', value: loans.map(l => `**#${l.id}** ${loanStatusText(l)} | 원금 ${l.principal.toLocaleString()}P`).join('\n'), inline: false });
+        if (asLender.length) embed.addFields({ name: '📤 내가 빌려준 대출', value: asLender.map(l => `**#${l.id}** <@${l.borrower_id}> | 회수 **${totalOwed(l).toLocaleString()}P**`).join('\n'), inline: false });
+        return interaction.editReply({ embeds: [embed] });
       }
-
-      if (asLender.length > 0) {
-        const lines = asLender.map(l => {
-          const owed = totalOwed(l);
-          return `**#${l.id}** <@${l.borrower_id}> | ${loanStatusText(l)} | 회수 예정 **${owed.toLocaleString()}P**`;
-        });
-        embed.addFields({ name: '📤 내가 빌려준 대출', value: lines.join('\n'), inline: false });
-      }
-
-      return interaction.editReply({ embeds: [embed] });
     }
 
     // ─── 상환 ───

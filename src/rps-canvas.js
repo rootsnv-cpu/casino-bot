@@ -1,273 +1,148 @@
 'use strict';
 
-const { createCanvas } = require('@napi-rs/canvas');
+const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
 
-const W = 860, H = 400;
-const PAD = 20;
-const HEADER_H = 65;
+let KR = 'sans-serif';
+try {
+  const fsMod = require('fs');
+  const cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc','C:\\Windows\\Fonts\\malgunbd.ttf','C:\\Windows\\Fonts\\malgun.ttf'];
+  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'RpsKR'); KR = 'RpsKR, sans-serif'; break; } }
+} catch (_) {}
 
-const COLORS = {
-  bg:     '#0d0d1a',
-  header: '#07071a',
-  border: '#3b3b7a',
-  gold:   '#f59e0b',
-  green:  '#22c55e',
-  red:    '#ef4444',
-  white:  '#ffffff',
-  muted:  'rgba(255,255,255,0.5)',
-  dimmed: 'rgba(255,255,255,0.12)',
-};
+// ============================================================
+//  ✊✌✋ NFL Exclusive 가위바위보 — 캔버스 (프리미엄 재디자인)
+//  opts: phase(invite|playing|waiting|countdown|result), challengerName, opponentName,
+//        bet, challengerChoice, opponentChoice, challengerReady, opponentReady,
+//        winner(challenger|opponent|draw), countdown, timerRemain
+// ============================================================
+const W = 860, H = 400, PAD = 22, HEADER_H = 66;
+const C = { gold:'#fbbf24', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purple:'#a855f7', white:'#f8fafc', dim:'rgba(248,250,252,0.5)' };
+const CH_COL = { scissors:'#fbbf24', rock:'#94a3b8', paper:'#22c55e' };
+const CH_KO  = { scissors:'가위', rock:'바위', paper:'보' };
 
-const CHOICE_COLOR = { scissors: '#f59e0b', rock: '#94a3b8', paper: '#22c55e' };
-const CHOICE_EN    = { scissors: 'SCIS', rock: 'ROCK', paper: 'PAPR' };
-
-function roundRect(ctx, x, y, w, h, r) {
-  if (w <= 0 || h <= 0) return;
-  r = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
+function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
+function rr(ctx, x, y, w, h, r) { if (w<=0||h<=0) return; r=Math.min(r,w/2,h/2); ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+function gtext(ctx,t,x,y,font,color,blur,align,base){t=String(t).replace(/\*\*/g,'');ctx.save();ctx.font=font;ctx.fillStyle=color;ctx.textAlign=align||'left';ctx.textBaseline=base||'alphabetic';if(blur){ctx.shadowColor=color;ctx.shadowBlur=blur;}ctx.fillText(t,x,y);ctx.restore();}
+function bolt(ctx,cx,cy,h,color,glow){const u=h/100;ctx.save();ctx.translate(cx,cy);ctx.beginPath();ctx.moveTo(6*u,-50*u);ctx.lineTo(-14*u,8*u);ctx.lineTo(-2*u,8*u);ctx.lineTo(-10*u,50*u);ctx.lineTo(16*u,-10*u);ctx.lineTo(2*u,-10*u);ctx.lineTo(12*u,-50*u);ctx.closePath();if(glow){ctx.shadowColor=color;ctx.shadowBlur=glow;}ctx.fillStyle=color;ctx.fill();ctx.restore();}
+function check(ctx, cx, cy, s, color) {
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = s*0.22; ctx.lineCap='round'; ctx.shadowColor=color; ctx.shadowBlur=8;
+  ctx.beginPath(); ctx.moveTo(cx-s*0.5, cy); ctx.lineTo(cx-s*0.1, cy+s*0.42); ctx.lineTo(cx+s*0.55, cy-s*0.45); ctx.stroke(); ctx.restore();
 }
 
-function drawPlayerPanel(ctx, x, y, w, h, opts) {
-  var name     = opts.name     || '?';
-  var choice   = opts.choice   || null;
-  var isReady  = opts.isReady  || false;
-  var phase    = opts.phase    || 'invite';
-  var isWinner = opts.isWinner; // true / false / null(draw) / undefined(non-result)
-  var bet      = opts.bet      || 0;
+function playerPanel(ctx, x, y, w, h, o) {
+  const win = o.phase==='result' && o.isWinner===true;
+  const lose = o.phase==='result' && o.isWinner===false;
+  const bg = win ? 'rgba(34,197,94,0.12)' : lose ? 'rgba(239,68,68,0.08)' : 'rgba(255,255,255,0.03)';
+  ctx.fillStyle = bg; rr(ctx,x,y,w,h,14); ctx.fill();
+  ctx.save();
+  const bcol = win ? C.green : lose ? 'rgba(239,68,68,0.4)' : 'rgba(255,255,255,0.12)';
+  if (win) { ctx.shadowColor = C.green; ctx.shadowBlur = 16; }
+  ctx.strokeStyle = bcol; ctx.lineWidth = win?2.5:1.2; rr(ctx,x,y,w,h,14); ctx.stroke(); ctx.restore();
 
-  // Panel background
-  var panelBg = (phase === 'result' && isWinner === true)  ? 'rgba(34,197,94,0.12)'
-              : (phase === 'result' && isWinner === false) ? 'rgba(239,68,68,0.08)'
-              : 'rgba(255,255,255,0.04)';
-  ctx.fillStyle = panelBg;
-  roundRect(ctx, x, y, w, h, 12);
-  ctx.fill();
+  const cx = x+w/2;
+  const nm = (o.name||'?').length>16 ? o.name.slice(0,15)+'…' : (o.name||'?');
+  gtext(ctx, nm, cx, y+24, f(17,'bold'), win?C.green:C.white, win?6:0, 'center','middle');
 
-  var panelBorder = (phase === 'result' && isWinner === true)  ? COLORS.green
-                  : (phase === 'result' && isWinner === false) ? 'rgba(239,68,68,0.35)'
-                  : COLORS.border;
-  ctx.strokeStyle = panelBorder;
-  ctx.lineWidth   = (phase === 'result' && isWinner === true) ? 2 : 1;
-  roundRect(ctx, x, y, w, h, 12);
-  ctx.stroke();
-
-  var cx = x + w / 2;
-  var ry = y + 18;
-
-  // Name
-  var displayName = name.length > 16 ? name.slice(0, 15) + '\u2026' : name;
-  ctx.fillStyle = COLORS.white;
-  ctx.font = 'bold 17px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillText(displayName, cx, ry);
-  ry += 30;
-
-  // Choice bubble
-  var bubbleR = 44;
-  var bubbleCY = ry + bubbleR;
-
-  if (phase === 'result' && choice) {
-    var cc = CHOICE_COLOR[choice] || COLORS.gold;
-    ctx.fillStyle = cc + '33';
-    ctx.beginPath();
-    ctx.arc(cx, bubbleCY, bubbleR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = cc;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = cc;
-    ctx.font = 'bold 28px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(CHOICE_EN[choice] || choice.toUpperCase(), cx, bubbleCY);
-  } else if (isReady) {
-    ctx.fillStyle = 'rgba(34,197,94,0.2)';
-    ctx.beginPath();
-    ctx.arc(cx, bubbleCY, bubbleR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = COLORS.green;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = COLORS.green;
-    ctx.font = 'bold 42px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('V', cx, bubbleCY);
+  const bR = 46, bCY = y+24+22+bR;
+  const showChoice = (o.phase==='result') && o.choice;
+  if (showChoice) {
+    const cc = CH_COL[o.choice] || C.gold;
+    ctx.beginPath(); ctx.arc(cx,bCY,bR,0,Math.PI*2); ctx.fillStyle='rgba(10,12,20,0.85)'; ctx.fill();
+    ctx.save(); ctx.shadowColor=cc; ctx.shadowBlur=16; ctx.strokeStyle=cc; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.arc(cx,bCY,bR,0,Math.PI*2); ctx.stroke(); ctx.restore();
+    gtext(ctx, CH_KO[o.choice]||o.choice, cx, bCY, f(28,'bold'), cc, 8, 'center','middle');
+  } else if (o.isReady) {
+    ctx.beginPath(); ctx.arc(cx,bCY,bR,0,Math.PI*2); ctx.fillStyle='rgba(34,197,94,0.16)'; ctx.fill();
+    ctx.strokeStyle=C.green; ctx.lineWidth=2.5; ctx.beginPath(); ctx.arc(cx,bCY,bR,0,Math.PI*2); ctx.stroke();
+    check(ctx, cx, bCY, 40, C.green);
   } else {
-    ctx.fillStyle = COLORS.dimmed;
-    ctx.beginPath();
-    ctx.arc(cx, bubbleCY, bubbleR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.15)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = COLORS.muted;
-    ctx.font = 'bold 44px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('?', cx, bubbleCY);
+    ctx.beginPath(); ctx.arc(cx,bCY,bR,0,Math.PI*2); ctx.fillStyle='rgba(255,255,255,0.05)'; ctx.fill();
+    ctx.strokeStyle='rgba(255,255,255,0.15)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.arc(cx,bCY,bR,0,Math.PI*2); ctx.stroke();
+    gtext(ctx, '?', cx, bCY, f(44,'bold'), C.dim, 0, 'center','middle');
   }
-  ry = bubbleCY + bubbleR + 12;
 
-  // Status text
-  var statusText, statusColor;
-  if (phase === 'result') {
-    if (isWinner === true)       { statusText = '+' + bet.toLocaleString() + 'P WIN!'; statusColor = COLORS.green; }
-    else if (isWinner === false) { statusText = '-' + bet.toLocaleString() + 'P LOSE'; statusColor = COLORS.red; }
-    else                         { statusText = 'DRAW · REFUND';                        statusColor = '#94a3b8'; }
-  } else if (isReady) {
-    statusText  = 'Ready!';
-    statusColor = COLORS.green;
-  } else {
-    statusText  = 'Waiting...';
-    statusColor = COLORS.muted;
-  }
-  ctx.fillStyle = statusColor;
-  ctx.font = 'bold 15px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillText(statusText, cx, ry);
+  const sy = bCY+bR+18;
+  let st, sc;
+  if (o.phase==='result') {
+    if (o.isWinner===true) { st = '+'+(o.bet||0).toLocaleString()+'P 승리!'; sc = C.green; }
+    else if (o.isWinner===false) { st = '-'+(o.bet||0).toLocaleString()+'P 패배'; sc = C.red; }
+    else { st = '무승부 · 환불'; sc = '#94a3b8'; }
+  } else if (o.isReady) { st = '준비 완료!'; sc = C.green; }
+  else { st = '선택 대기중...'; sc = C.dim; }
+  gtext(ctx, st, cx, sy, f(15,'bold'), sc, 0, 'center','middle');
 }
 
 function drawRpsCanvas(opts) {
-  var phase            = opts.phase            || 'invite';
-  var challengerName   = opts.challengerName   || 'Challenger';
-  var opponentName     = opts.opponentName     || 'Opponent';
-  var bet              = opts.bet              || 0;
-  var challengerChoice = opts.challengerChoice || null;
-  var opponentChoice   = opts.opponentChoice   || null;
-  var challengerReady  = opts.challengerReady  || false;
-  var opponentReady    = opts.opponentReady    || false;
-  var winner           = opts.winner           || null; // 'challenger'|'opponent'|'draw'
-  var countdown        = (opts.countdown != null) ? opts.countdown : null;
-  var timerRemain      = (opts.timerRemain != null) ? opts.timerRemain : null;
+  const phase = opts.phase || 'invite';
+  const bet = opts.bet || 0;
+  const winner = opts.winner || null;
+  const countdown = (opts.countdown != null) ? opts.countdown : null;
+  const timerRemain = (opts.timerRemain != null) ? opts.timerRemain : null;
 
-  var canvas = createCanvas(W, H);
-  var ctx    = canvas.getContext('2d');
+  const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
+  // 배경
+  const bg = ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#141026'); bg.addColorStop(0.5,'#0a1020'); bg.addColorStop(1,'#05070f');
+  ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
+  const rg = ctx.createRadialGradient(W/2,30,20,W/2,30,W*0.7);
+  rg.addColorStop(0,'rgba(168,85,247,0.18)'); rg.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle = rg; ctx.fillRect(0,0,W,240);
 
-  // Background
-  ctx.fillStyle = COLORS.bg;
-  ctx.fillRect(0, 0, W, H);
+  // 헤더
+  const hg = ctx.createLinearGradient(0,0,W,0);
+  hg.addColorStop(0,'#1a0f2e'); hg.addColorStop(0.5,'#241236'); hg.addColorStop(1,'#1a0f2e');
+  ctx.fillStyle = hg; ctx.fillRect(0,0,W,HEADER_H);
+  const lg = ctx.createLinearGradient(0,0,W,0);
+  lg.addColorStop(0,'rgba(251,191,36,0)'); lg.addColorStop(0.5,C.gold); lg.addColorStop(1,'rgba(251,191,36,0)');
+  ctx.fillStyle = lg; ctx.fillRect(0,HEADER_H-3,W,3);
+  bolt(ctx, PAD+14, HEADER_H/2+2, 42, C.gold, 12);
+  gtext(ctx,'N F L   E X C L U S I V E', PAD+34, HEADER_H/2-14, f(10,'bold'), C.cyan, 6, 'left','middle');
+  gtext(ctx,'가위바위보', PAD+34, HEADER_H/2+9, f(21,'bold'), C.gold, 12, 'left','middle');
+  const sub = { invite:'CHALLENGE', playing:'CHOOSE', waiting:'SELECTING', countdown:'REVEAL', result:'RESULT' }[phase] || 'RPS';
+  const scol = phase==='result'?C.gold:phase==='countdown'||phase==='waiting'?C.gold:C.green;
+  ctx.font = f(14,'bold'); const bw = ctx.measureText(sub).width+26;
+  ctx.save(); ctx.shadowColor=scol; ctx.shadowBlur=12; ctx.strokeStyle=scol; ctx.lineWidth=1.5; rr(ctx,W-PAD-bw,HEADER_H/2-15,bw,30,15); ctx.stroke(); ctx.restore();
+  gtext(ctx, sub, W-PAD-bw/2, HEADER_H/2, f(14,'bold'), scol, 0, 'center','middle');
 
-  // Header
-  ctx.fillStyle = COLORS.header;
-  ctx.fillRect(0, 0, W, HEADER_H);
-  ctx.strokeStyle = COLORS.gold;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(0, HEADER_H); ctx.lineTo(W, HEADER_H); ctx.stroke();
+  // 패널
+  const contentY = HEADER_H + PAD;
+  const panelH = H - contentY - 56;
+  const panelW = Math.floor((W - PAD*3 - 76)/2);
+  const leftX = PAD, rightX = W - PAD - panelW;
+  const centerX = leftX + panelW, centerW = W - panelW*2 - PAD*2;
+  const centerMY = contentY + panelH/2;
 
-  var titles = {
-    invite:    'NFL Exclusive RPS \u2014 CHALLENGE',
-    playing:   'NFL Exclusive RPS \u2014 CHOOSE!',
-    waiting:   'NFL Exclusive RPS \u2014 SELECTING...',
-    countdown: 'NFL Exclusive RPS \u2014 REVEALING RESULT',
-    result:    'NFL Exclusive RPS \u2014 RESULT',
-  };
-  var badges  = { invite:'OPEN', playing:'OPEN', waiting:'OPEN', countdown:'SOON', result:'END' };
-  var bColors = { invite:COLORS.green, playing:COLORS.green, waiting:COLORS.gold, countdown:COLORS.gold, result:COLORS.red };
+  const cWin = phase==='result' ? (winner==='challenger'?true:winner==='draw'?null:false) : undefined;
+  const oWin = phase==='result' ? (winner==='opponent'?true:winner==='draw'?null:false) : undefined;
+  playerPanel(ctx, leftX, contentY, panelW, panelH, { name:opts.challengerName||'Challenger', choice:opts.challengerChoice, isReady:opts.challengerReady, phase, isWinner:cWin, bet });
+  playerPanel(ctx, rightX, contentY, panelW, panelH, { name:opts.opponentName||'Opponent', choice:opts.opponentChoice, isReady:opts.opponentReady, phase, isWinner:oWin, bet });
 
-  ctx.fillStyle = COLORS.gold;
-  ctx.font = 'bold 20px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(titles[phase] || titles.invite, PAD + 4, HEADER_H / 2);
-  ctx.fillStyle = bColors[phase] || COLORS.green;
-  ctx.font = 'bold 15px sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(badges[phase] || 'OPEN', W - PAD, HEADER_H / 2);
-
-  // Content
-  var contentY = HEADER_H + PAD;
-  var panelH   = H - contentY - 52;
-  var panelW   = Math.floor((W - PAD * 3 - 70) / 2);
-  var leftX    = PAD;
-  var rightX   = W - PAD - panelW;
-  var centerX  = leftX + panelW + 10;
-  var centerW  = 70;
-  var centerMY = contentY + panelH / 2;
-
-  var cIsWinner = phase === 'result' ? (winner === 'challenger' ? true  : winner === 'draw' ? null : false) : undefined;
-  var oIsWinner = phase === 'result' ? (winner === 'opponent'   ? true  : winner === 'draw' ? null : false) : undefined;
-
-  drawPlayerPanel(ctx, leftX, contentY, panelW, panelH, {
-    name: challengerName, choice: challengerChoice,
-    isReady: challengerReady, phase, isWinner: cIsWinner, bet,
-  });
-  drawPlayerPanel(ctx, rightX, contentY, panelW, panelH, {
-    name: opponentName, choice: opponentChoice,
-    isReady: opponentReady, phase, isWinner: oIsWinner, bet,
-  });
-
-  // Center VS / countdown
+  // 중앙 VS / 카운트다운
   if (countdown !== null) {
-    ctx.fillStyle = COLORS.gold;
-    ctx.font = 'bold 54px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.shadowColor = COLORS.gold;
-    ctx.shadowBlur = 22;
-    ctx.fillText(String(countdown), centerX + centerW / 2, centerMY);
-    ctx.shadowBlur = 0;
+    gtext(ctx, String(countdown), centerX+centerW/2, centerMY, f(56,'bold'), C.gold, 24, 'center','middle');
   } else {
-    ctx.fillStyle = COLORS.muted;
-    ctx.font = 'bold 30px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('VS', centerX + centerW / 2, centerMY);
+    ctx.save(); ctx.globalAlpha=0.9;
+    gtext(ctx, 'VS', centerX+centerW/2, centerMY, f(30,'bold'), C.dim, 0, 'center','middle');
+    ctx.restore();
   }
 
-  // Footer
-  var footerY = H - 40;
-  ctx.strokeStyle = COLORS.border;
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(PAD, footerY - 6); ctx.lineTo(W - PAD, footerY - 6); ctx.stroke();
+  // 푸터
+  const footerY = H - 42;
+  ctx.fillStyle = 'rgba(255,255,255,0.03)'; rr(ctx, PAD, footerY, W-PAD*2, 34, 10); ctx.fill();
+  ctx.strokeStyle = 'rgba(251,191,36,0.18)'; ctx.lineWidth=1; rr(ctx, PAD, footerY, W-PAD*2, 34, 10); ctx.stroke();
+  const fcy = footerY+17;
+  gtext(ctx,'베팅', PAD+16, fcy, f(12,'bold'), C.dim, 0, 'left','middle');
+  gtext(ctx, bet.toLocaleString()+'P', PAD+50, fcy, f(17,'bold'), C.gold, 6, 'left','middle');
 
-  ctx.fillStyle = COLORS.muted;
-  ctx.font = '13px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('BET', PAD, footerY + 10);
-  ctx.fillStyle = COLORS.gold;
-  ctx.font = 'bold 18px sans-serif';
-  ctx.fillText(bet.toLocaleString() + 'P each', PAD + 40, footerY + 10);
-
-  if (phase === 'invite' && timerRemain !== null) {
-    var tColor = timerRemain <= 10 ? COLORS.red : timerRemain <= 30 ? COLORS.gold : COLORS.muted;
-    ctx.fillStyle = tColor;
-    ctx.font = 'bold 15px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('\u23F1 ' + timerRemain + 's', W / 2, footerY + 10);
+  if (phase==='invite' && timerRemain !== null) {
+    const tc = timerRemain<=10?C.red:timerRemain<=30?C.gold:C.dim;
+    gtext(ctx, timerRemain+'s', W/2, fcy, f(15,'bold'), tc, 0, 'center','middle');
+  } else if (phase==='result') {
+    const wn = winner==='challenger'?(opts.challengerName||'Challenger'):winner==='opponent'?(opts.opponentName||'Opponent'):null;
+    const txt = winner==='draw' ? '무승부 — 베팅 환불' : `${wn} 승리 · +${bet.toLocaleString()}P`;
+    gtext(ctx, txt, W/2, fcy, f(16,'bold'), winner==='draw'?'#94a3b8':C.green, winner==='draw'?0:8, 'center','middle');
   }
-
-  if (phase === 'result') {
-    var winnerName = winner === 'challenger' ? challengerName : winner === 'opponent' ? opponentName : null;
-    var prizeStr   = winner === 'draw'
-      ? '\u21A9 DRAW \u2014 BET REFUNDED'
-      : (winnerName ? winnerName + ' WON \u00B7 +' : '+') + bet.toLocaleString() + 'P';
-    var prizeColor = winner === 'draw' ? '#94a3b8' : COLORS.green;
-    ctx.fillStyle = prizeColor;
-    ctx.font = 'bold 17px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(prizeStr, W / 2, footerY + 10);
-  }
-
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
-  ctx.font = '11px sans-serif';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('BACCARAT MULTI-SERVER | NFL Exclusive', W - PAD, footerY + 10);
+  gtext(ctx, '가위 > 보 > 바위 > 가위', W-PAD-16, fcy, f(12,'bold'), C.dim, 0, 'right','middle');
 
   return canvas.toBuffer('image/png');
 }

@@ -1,266 +1,143 @@
 'use strict';
 
-// ──────────────────────────────────────────────────────────────────────────────
-// 경마 캔버스 렌더러 (@napi-rs/canvas)
-//   phase: 'betting' | 'racing' | 'result'
-//   drawHorseCanvas({ phase, raceNo, horses, positions, timerRemain, pot, winnerNum })
-//     horses    : [{ num, name, odds, color }]
-//     positions : [0..1] 말별 진행도 (racing/result)
-// ──────────────────────────────────────────────────────────────────────────────
+// ──────────────────────────────────────────────────────────────
+// NFL Exclusive 경마 캔버스 (프리미엄 재디자인)
+//   opts: { phase:'betting'|'racing'|'result', raceNo, horses:[{num,name,odds}],
+//           positions:[0..1], timerRemain, pot, winnerNum, frame }
+// ──────────────────────────────────────────────────────────────
+const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
 
-const { createCanvas } = require('@napi-rs/canvas');
+let KR = 'sans-serif';
+try {
+  const fsMod = require('fs');
+  const cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc','C:\\Windows\\Fonts\\malgunbd.ttf','C:\\Windows\\Fonts\\malgun.ttf'];
+  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'HrKR'); KR = 'HrKR, sans-serif'; break; } }
+} catch (_) {}
 
-const W = 900;
-const PAD = 22;
-const HEADER_H = 80;
-const LANE_H = 64;
-const FOOT_H = 46;
-
-const COLORS = {
-  bg:     '#0d0d1a',
-  header: '#07071a',
-  border: '#3b3b7a',
-  track:  '#10101f',
-  trackB: '#161628',
-  gold:   '#f59e0b',
-  green:  '#22c55e',
-  red:    '#ef4444',
-  white:  '#ffffff',
-  muted:  'rgba(255,255,255,0.55)',
-  dimmed: 'rgba(255,255,255,0.10)',
-};
-
-// 레인(기수 저지) 색 팔레트
+const W = 900, PAD = 22, HEADER_H = 78, LANE_H = 64, FOOT_H = 46;
+const C = { gold:'#fbbf24', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purple:'#a855f7', white:'#f8fafc', dim:'rgba(248,250,252,0.55)' };
 const LANE_COLORS = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#ec4899', '#14b8a6', '#eab308'];
-
 function laneColor(i) { return LANE_COLORS[i % LANE_COLORS.length]; }
 
-function roundRect(ctx, x, y, w, h, r) {
-  if (w <= 0 || h <= 0) return;
-  r = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
+function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
+function rr(ctx, x, y, w, h, r) { if (w<=0||h<=0) return; r=Math.min(r,w/2,h/2); ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+function gtext(ctx,t,x,y,font,color,blur,align,base){t=String(t).replace(/\*\*/g,'');ctx.save();ctx.font=font;ctx.fillStyle=color;ctx.textAlign=align||'left';ctx.textBaseline=base||'alphabetic';if(blur){ctx.shadowColor=color;ctx.shadowBlur=blur;}ctx.fillText(t,x,y);ctx.restore();}
+function bolt(ctx,cx,cy,h,color,glow){const u=h/100;ctx.save();ctx.translate(cx,cy);ctx.beginPath();ctx.moveTo(6*u,-50*u);ctx.lineTo(-14*u,8*u);ctx.lineTo(-2*u,8*u);ctx.lineTo(-10*u,50*u);ctx.lineTo(16*u,-10*u);ctx.lineTo(2*u,-10*u);ctx.lineTo(12*u,-50*u);ctx.closePath();if(glow){ctx.shadowColor=color;ctx.shadowBlur=glow;}ctx.fillStyle=color;ctx.fill();ctx.restore();}
 
-// 단순화한 말 실루엣 (기하 도형). x,y = 코끝(앞쪽) 기준, color = 저지/말 색
+// 말 실루엣 (기하)
 function drawHorse(ctx, x, y, s, color, running, frame) {
-  ctx.save();
-  ctx.translate(x, y);
-  // 몸통
+  ctx.save(); ctx.translate(x, y);
   ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.ellipse(-18 * s, 0, 20 * s, 11 * s, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // 엉덩이
-  ctx.beginPath();
-  ctx.ellipse(-34 * s, -1 * s, 11 * s, 12 * s, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // 목
-  ctx.beginPath();
-  ctx.moveTo(-4 * s, -3 * s);
-  ctx.lineTo(8 * s, -20 * s);
-  ctx.lineTo(14 * s, -18 * s);
-  ctx.lineTo(2 * s, 2 * s);
-  ctx.closePath();
-  ctx.fill();
-  // 머리
-  ctx.beginPath();
-  ctx.ellipse(13 * s, -20 * s, 7 * s, 4.5 * s, -0.5, 0, Math.PI * 2);
-  ctx.fill();
-  // 갈기
+  ctx.beginPath(); ctx.ellipse(-18*s, 0, 20*s, 11*s, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-34*s, -1*s, 11*s, 12*s, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-4*s,-3*s); ctx.lineTo(8*s,-20*s); ctx.lineTo(14*s,-18*s); ctx.lineTo(2*s,2*s); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(13*s,-20*s, 7*s, 4.5*s, -0.5, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.beginPath();
-  ctx.moveTo(6 * s, -19 * s);
-  ctx.lineTo(-6 * s, -6 * s);
-  ctx.lineTo(-2 * s, -4 * s);
-  ctx.lineTo(10 * s, -16 * s);
-  ctx.closePath();
-  ctx.fill();
-  // 꼬리
-  ctx.strokeStyle = 'rgba(0,0,0,0.4)';
-  ctx.lineWidth = 3 * s;
-  ctx.beginPath();
-  ctx.moveTo(-44 * s, -2 * s);
-  ctx.quadraticCurveTo(-54 * s, 2 * s, -50 * s, 14 * s);
-  ctx.stroke();
-  // 다리 (달릴 때 frame에 따라 위상)
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 3.2 * s;
-  const ph = running ? Math.sin((frame || 0) * 1.6) * 6 * s : 0;
-  const legs = [[-8, ph], [-16, -ph], [-30, -ph], [-38, ph]];
-  for (const [lx, sw] of legs) {
-    ctx.beginPath();
-    ctx.moveTo(lx * s, 8 * s);
-    ctx.lineTo(lx * s + sw, 20 * s);
-    ctx.stroke();
-  }
+  ctx.beginPath(); ctx.moveTo(6*s,-19*s); ctx.lineTo(-6*s,-6*s); ctx.lineTo(-2*s,-4*s); ctx.lineTo(10*s,-16*s); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 3*s;
+  ctx.beginPath(); ctx.moveTo(-44*s,-2*s); ctx.quadraticCurveTo(-54*s,2*s,-50*s,14*s); ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = 3.2*s;
+  const ph = running ? Math.sin((frame||0)*1.6)*6*s : 0;
+  const legs = [[-8, ph],[-16,-ph],[-30,-ph],[-38, ph]];
+  for (const [lx, sw] of legs) { ctx.beginPath(); ctx.moveTo(lx*s, 8*s); ctx.lineTo(lx*s+sw, 20*s); ctx.stroke(); }
   ctx.restore();
 }
 
 function drawHorseCanvas(opts) {
-  const phase   = opts.phase || 'betting';
-  const horses  = opts.horses || [];
-  const n       = horses.length || 1;
+  const phase = opts.phase || 'betting';
+  const horses = opts.horses || [];
+  const n = horses.length || 1;
   const positions = opts.positions || horses.map(() => 0);
   const winnerNum = opts.winnerNum;
   const H = HEADER_H + n * LANE_H + FOOT_H + PAD;
 
-  const canvas = createCanvas(W, H);
-  const ctx = canvas.getContext('2d');
+  const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
 
   // 배경
-  ctx.fillStyle = COLORS.bg;
-  ctx.fillRect(0, 0, W, H);
+  const bg = ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#12112a'); bg.addColorStop(0.5,'#0a1020'); bg.addColorStop(1,'#06060f');
+  ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
 
-  // ── 헤더 ──
-  ctx.fillStyle = COLORS.header;
-  ctx.fillRect(0, 0, W, HEADER_H);
-  // 브랜딩
-  const brand = (opts.brand || 'NFL EXCLUSIVE').toString().toUpperCase();
-  ctx.fillStyle = COLORS.gold;
-  ctx.font = 'bold 14px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(brand, PAD, 18);
-  // 타이틀
-  ctx.fillStyle = COLORS.white;
-  ctx.font = 'bold 27px sans-serif';
-  const title = phase === 'betting' ? `HORSE RACING #${opts.raceNo || ''} - BETTING`
-              : phase === 'racing'  ? `HORSE RACING #${opts.raceNo || ''} - RACING!`
-              : `HORSE RACING #${opts.raceNo || ''} - RESULT`;
-  ctx.fillText(title, PAD, 52);
+  // 헤더
+  const hg = ctx.createLinearGradient(0,0,W,0);
+  hg.addColorStop(0,'#1a1030'); hg.addColorStop(0.5,'#231442'); hg.addColorStop(1,'#1a1030');
+  ctx.fillStyle = hg; ctx.fillRect(0,0,W,HEADER_H);
+  const lg = ctx.createLinearGradient(0,0,W,0);
+  lg.addColorStop(0,'rgba(251,191,36,0)'); lg.addColorStop(0.5,C.gold); lg.addColorStop(1,'rgba(251,191,36,0)');
+  ctx.fillStyle = lg; ctx.fillRect(0,HEADER_H-3,W,3);
+  bolt(ctx, PAD+14, HEADER_H/2, 46, C.gold, 12);
+  gtext(ctx,'N F L   E X C L U S I V E', PAD+34, 24, f(11,'bold'), C.cyan, 6, 'left','middle');
+  const sub = phase==='betting'?'BETTING':phase==='racing'?'RACING!':'RESULT';
+  gtext(ctx,`HORSE RACING #${opts.raceNo||''}`, PAD+34, 50, f(24,'bold'), C.gold, 12, 'left','middle');
+  gtext(ctx, sub, PAD+34, 68, f(13,'bold'), phase==='racing'?C.green:phase==='result'?C.gold:C.white, 4, 'left','middle');
 
-  // 헤더 우측: 타이머 / 베팅풀
-  ctx.textAlign = 'right';
   if (phase === 'betting') {
     const t = Math.max(0, opts.timerRemain || 0);
-    ctx.fillStyle = t <= 10 ? COLORS.red : COLORS.white;
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillText(`${t}s`, W - PAD, 40);
-    ctx.fillStyle = COLORS.muted;
-    ctx.font = 'bold 15px sans-serif';
-    ctx.fillText(`POOL ${(opts.pot || 0).toLocaleString()}P`, W - PAD, 63);
+    gtext(ctx, `${t}s`, W-PAD, 38, f(26,'bold'), t<=10?C.red:C.white, t<=10?10:0, 'right','middle');
+    gtext(ctx, `POOL ${(opts.pot||0).toLocaleString()}P`, W-PAD, 62, f(15,'bold'), C.dim, 0, 'right','middle');
   } else {
-    ctx.fillStyle = COLORS.muted;
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(`POOL ${(opts.pot || 0).toLocaleString()}P`, W - PAD, 52);
+    gtext(ctx, `POOL ${(opts.pot||0).toLocaleString()}P`, W-PAD, HEADER_H/2, f(16,'bold'), C.dim, 0, 'right','middle');
   }
 
-  // ── 트랙 영역 ──
-  const trackX0 = PAD + 188;            // 좌측 정보패널 폭만큼 띄움
-  const trackX1 = W - PAD - 30;         // 결승선 여백
-  const startX  = trackX0 + 36;
-  const finishX = trackX1 - 10;
+  // 트랙 영역
+  const trackX0 = PAD + 188, trackX1 = W - PAD - 30;
+  const startX = trackX0 + 36, finishX = trackX1 - 10;
 
   for (let i = 0; i < n; i++) {
     const h = horses[i];
-    const top = HEADER_H + i * LANE_H;
-    const midY = top + LANE_H / 2;
+    const top = HEADER_H + i * LANE_H, midY = top + LANE_H/2;
     const isWin = winnerNum != null && h.num === winnerNum;
 
-    // 레인 배경 (교차 음영)
-    ctx.fillStyle = i % 2 === 0 ? COLORS.track : COLORS.trackB;
-    ctx.fillRect(PAD, top, W - PAD * 2, LANE_H);
+    // 레인 배경
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.02)' : 'rgba(255,255,255,0.04)';
+    ctx.fillRect(PAD, top, W - PAD*2, LANE_H);
     if (phase === 'result') {
-      ctx.fillStyle = isWin ? 'rgba(245,158,11,0.16)' : 'rgba(0,0,0,0.28)';
-      ctx.fillRect(PAD, top, W - PAD * 2, LANE_H);
+      ctx.fillStyle = isWin ? 'rgba(251,191,36,0.14)' : 'rgba(0,0,0,0.3)';
+      ctx.fillRect(PAD, top, W - PAD*2, LANE_H);
+      if (isWin) { ctx.strokeStyle = C.gold; ctx.lineWidth=2; ctx.strokeRect(PAD+1, top+1, W-PAD*2-2, LANE_H-2); }
     }
 
-    // 좌측 정보패널: 번호배지 + 이름 + 배당
-    const badgeX = PAD + 24, badgeY = midY;
-    ctx.fillStyle = laneColor(i);
-    ctx.beginPath();
-    ctx.arc(badgeX, badgeY, 16, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = COLORS.white;
-    ctx.font = 'bold 18px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(h.num), badgeX, badgeY + 1);
+    // 번호 배지
+    const badgeX = PAD+26, badgeY = midY;
+    ctx.save(); ctx.shadowColor = laneColor(i); ctx.shadowBlur = 8;
+    ctx.beginPath(); ctx.arc(badgeX, badgeY, 16, 0, Math.PI*2); ctx.fillStyle = laneColor(i); ctx.fill(); ctx.restore();
+    gtext(ctx, String(h.num), badgeX, badgeY+1, f(18,'bold'), C.white, 0, 'center','middle');
 
-    ctx.textAlign = 'left';
-    ctx.fillStyle = isWin ? COLORS.gold : COLORS.white;
-    ctx.font = 'bold 19px sans-serif';
-    const nm = (h.name || '').length > 9 ? h.name.slice(0, 9) : h.name;
-    ctx.fillText(nm, PAD + 48, midY - 9);
-    ctx.fillStyle = COLORS.muted;
-    ctx.font = 'bold 15px sans-serif';
-    ctx.fillText(`x${Number(h.odds).toFixed(1)}`, PAD + 48, midY + 12);
+    const nm = (h.name || '').length > 9 ? h.name.slice(0, 9) : (h.name || '');
+    gtext(ctx, nm, PAD+50, midY-9, f(18,'bold'), isWin?C.gold:C.white, isWin?6:0, 'left','middle');
+    gtext(ctx, `x${Number(h.odds).toFixed(1)}`, PAD+50, midY+13, f(15,'bold'), C.dim, 0, 'left','middle');
 
     // 트랙 점선
-    ctx.strokeStyle = COLORS.dimmed;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 7]);
-    ctx.beginPath();
-    ctx.moveTo(startX, midY + 18);
-    ctx.lineTo(finishX, midY + 18);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)'; ctx.lineWidth = 2; ctx.setLineDash([6,7]);
+    ctx.beginPath(); ctx.moveTo(startX, midY+18); ctx.lineTo(finishX, midY+18); ctx.stroke(); ctx.setLineDash([]);
 
-    // 진행도 → 위치
     const pos = Math.max(0, Math.min(1, positions[i] != null ? positions[i] : 0));
     const hx = startX + (finishX - startX) * pos;
-
-    // 달릴 때 먼지
     if (phase === 'racing' && pos > 0.02) {
-      ctx.fillStyle = 'rgba(255,255,255,0.10)';
-      for (let d = 0; d < 3; d++) {
-        ctx.beginPath();
-        ctx.arc(hx - 44 - d * 9, midY + 8 + (d % 2) * 4, 4 - d, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      for (let d = 0; d < 3; d++) { ctx.beginPath(); ctx.arc(hx-44-d*9, midY+8+(d%2)*4, 4-d, 0, Math.PI*2); ctx.fill(); }
     }
-
-    drawHorse(ctx, hx, midY + 2, 0.92, laneColor(i), phase === 'racing', (opts.frame || 0) + i);
-
-    if (phase === 'result' && isWin) {
-      ctx.fillStyle = COLORS.gold;
-      ctx.font = 'bold 18px sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText('WIN', hx - 30, midY - 14);
-      ctx.textAlign = 'left';
-    }
+    drawHorse(ctx, hx, midY+2, 0.92, laneColor(i), phase === 'racing', (opts.frame||0)+i);
+    if (phase === 'result' && isWin) gtext(ctx, 'WIN', hx-30, midY-14, f(18,'bold'), C.gold, 8, 'right','middle');
   }
 
-  // ── 결승선 (체커) ──
-  const fy0 = HEADER_H, fy1 = HEADER_H + n * LANE_H;
-  const cell = 9;
+  // 결승선 체커
+  const fy0 = HEADER_H, fy1 = HEADER_H + n*LANE_H, cell = 9;
   for (let yy = fy0; yy < fy1; yy += cell) {
     for (let k = 0; k < 2; k++) {
-      ctx.fillStyle = ((Math.floor((yy - fy0) / cell) + k) % 2 === 0) ? COLORS.white : '#222';
-      ctx.fillRect(finishX + 6 + k * cell, yy, cell, cell);
+      ctx.fillStyle = ((Math.floor((yy-fy0)/cell)+k) % 2 === 0) ? C.white : '#222';
+      ctx.fillRect(finishX+6+k*cell, yy, cell, cell);
     }
   }
 
-  // ── 푸터 ──
-  const footY = HEADER_H + n * LANE_H + 8;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  // 푸터
+  const footY = HEADER_H + n*LANE_H + 8;
   if (phase === 'betting') {
-    ctx.fillStyle = COLORS.muted;
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText('Pick a horse below and place your bet  ·  Winners are paid at the odds multiplier', W / 2, footY + 14);
+    gtext(ctx, '아래에서 말을 골라 베팅하세요  ·  승리 시 배당 배수로 지급', W/2, footY+16, f(15,'bold'), C.dim, 0, 'center','middle');
   } else if (phase === 'result' && winnerNum != null) {
     const wh = horses.find(h => h.num === winnerNum);
-    ctx.fillStyle = COLORS.gold;
-    ctx.font = 'bold 22px sans-serif';
-    ctx.fillText(`WINNER:  #${winnerNum} ${wh ? wh.name : ''}  (x${wh ? Number(wh.odds).toFixed(1) : '?'})`, W / 2, footY + 16);
+    gtext(ctx, `WINNER  #${winnerNum} ${wh?wh.name:''}  (x${wh?Number(wh.odds).toFixed(1):'?'})`, W/2, footY+16, f(22,'bold'), C.gold, 16, 'center','middle');
   }
-
-  // 외곽선
-  ctx.strokeStyle = COLORS.border;
-  ctx.lineWidth = 2;
-  roundRect(ctx, 1, 1, W - 2, H - 2, 14);
-  ctx.stroke();
 
   return canvas.toBuffer('image/png');
 }
