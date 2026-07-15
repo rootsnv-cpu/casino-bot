@@ -184,8 +184,9 @@ module.exports = {
               .run(target.id, item_id);
           }
           if (excessMinutes > 0) {
+            // 잉여 방어시간은 1분 "방어권"으로 거슬러줌 (이전 버그: timeout권으로 잘못 지급)
             const oneMin = db.prepare(
-              "SELECT id FROM shop_items WHERE item_type = 'timeout' AND duration_minutes = 1 AND is_enabled = 1 LIMIT 1"
+              "SELECT id FROM shop_items WHERE item_type = 'defense' AND duration_minutes = 1 AND is_enabled = 1 LIMIT 1"
             ).get();
             if (oneMin) {
               const existing = queries.getInventoryItem.get(target.id, oneMin.id);
@@ -201,7 +202,7 @@ module.exports = {
         })();
 
         const totalConsumed = toConsume.reduce((s, c) => s + c.qty, 0);
-        const bonusText = excessMinutes > 0 ? ` | ⚡ 1분권 ${excessMinutes}개 획득` : '';
+        const bonusText = excessMinutes > 0 ? ` | 🛡️ 1분 방어권 ${excessMinutes}개 거슬러받음` : '';
         const att   = new AttachmentBuilder(IMG_DEFENSE, { name: '방어.jpg' });
         const embed = new EmbedBuilder()
           .setColor(0x5865f2)

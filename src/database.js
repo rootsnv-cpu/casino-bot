@@ -315,6 +315,22 @@ function initGameSchema(db) {
       discord_id  TEXT PRIMARY KEY,
       count       INTEGER DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS invites (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      inviter_id   TEXT    NOT NULL,
+      invitee_id   TEXT    NOT NULL,
+      guild_id     TEXT    NOT NULL,
+      code         TEXT,
+      chat_count   INTEGER DEFAULT 0,
+      qualified    INTEGER DEFAULT 0,
+      rewarded     INTEGER DEFAULT 0,
+      disqualified INTEGER DEFAULT 0,
+      joined_at    INTEGER DEFAULT (unixepoch()),
+      left_at      INTEGER,
+      rewarded_at  INTEGER,
+      UNIQUE(invitee_id, guild_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_invites_inviter ON invites(inviter_id, guild_id);
   `);
 
   // ALTER (없을 때만)
@@ -633,6 +649,13 @@ function buildGameQueries(db) {
     // 신규 멤버 채팅 카운트
     incrNewMemberChat: db.prepare("INSERT INTO new_member_chat (discord_id, count) VALUES (?, 1) ON CONFLICT(discord_id) DO UPDATE SET count = count + 1"),
     getNewMemberChat:  db.prepare("SELECT count FROM new_member_chat WHERE discord_id = ?"),
+    // 초대 보상
+    addInvite:         db.prepare("INSERT OR IGNORE INTO invites (inviter_id, invitee_id, guild_id, code, disqualified) VALUES (?, ?, ?, ?, ?)"),
+    getInviteByInvitee: db.prepare("SELECT * FROM invites WHERE invitee_id = ? AND guild_id = ?"),
+    setInviteChat:     db.prepare("UPDATE invites SET chat_count = ? WHERE id = ?"),
+    markInviteRewarded: db.prepare("UPDATE invites SET qualified = 1, rewarded = 1, rewarded_at = unixepoch() WHERE id = ?"),
+    markInviteLeft:    db.prepare("UPDATE invites SET left_at = unixepoch(), disqualified = 1 WHERE invitee_id = ? AND guild_id = ? AND rewarded = 0"),
+    countInvitesByInviter: db.prepare("SELECT COUNT(*) AS cnt FROM invites WHERE inviter_id = ? AND guild_id = ? AND rewarded = 1"),
   };
 }
 

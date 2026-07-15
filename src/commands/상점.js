@@ -222,14 +222,21 @@ module.exports = {
         return interaction.editReply({ components: [] });
       }
 
-      // 당첨 시 실제 역할 부여
+      // 당첨 시 실제 역할 부여 (재시도 3회 — 사람 몰릴 때 일시적 실패 대비.
+      // 그래도 실패하면 3분 주기 리컨실러(index.js)가 자동 재부여하므로 수동지급 불필요)
       if (res.won) {
-        try {
-          const member = await interaction.guild.members.fetch(interaction.user.id);
-          await member.roles.add(res.roleId, '역할복권 당첨');
-        } catch (e) {
-          console.error('[RoleLottery] 역할 부여 실패:', e.message);
+        let granted = false;
+        for (let attempt = 1; attempt <= 3 && !granted; attempt++) {
+          try {
+            const member = await interaction.guild.members.fetch(interaction.user.id);
+            await member.roles.add(res.roleId, '역할복권 당첨');
+            granted = true;
+          } catch (e) {
+            console.error(`[RoleLottery] 역할 부여 실패(시도 ${attempt}/3):`, e.code || e.message);
+            if (attempt < 3) await new Promise(r => setTimeout(r, 800 * attempt));
+          }
         }
+        if (!granted) console.error('[RoleLottery] 역할 부여 최종 실패 → 리컨실러가 자동 재부여 예정:', interaction.user.id, res.roleId);
       }
 
       const selfEmbed = new EmbedBuilder()

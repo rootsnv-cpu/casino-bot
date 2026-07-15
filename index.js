@@ -55,6 +55,7 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.GuildPresences,
+    GatewayIntentBits.GuildInvites,
   ],
 });
 
@@ -182,6 +183,7 @@ client.once('ready', async () => {
   progressive.startScheduler(client); // 프로그레시브 잭팟 라운드 자동 정산
   giveaway.startScheduler(client); // 경품(버튼 추첨) 마감 자동 추첨
   licenseNotifier.startScheduler(client); // 라이센스 만료 D-7/3/1/만료 알림 (KST 10:00)
+  require('./src/invites').initCache(client); // 초대 보상: 초대코드 사용횟수 캐시 초기화
   adminPanel.resync().catch(() => {}); // 저장된 관리자 패널을 최신 버튼으로 자동 동기화
   horse.recover().catch(() => {}); // 재시작 시 진행중 경마 환불·취소
   startBridge(); // 마인팜 브릿지 HTTP API 기동 (마크 플러그인 ↔ 카지노 경제 연동)
@@ -211,6 +213,37 @@ client.once('ready', async () => {
     }
   }, 60000);
   console.log('[RoleExpiry] 역할 만료 회수 타이머 시작');
+
+  // ─── 역할복권 자동지급 리컨실러 (3분 주기) ───
+  // DB(role_grants)엔 당첨 기록이 있는데 실제 디스코드 역할이 없는 유저를 찾아 자동 재부여.
+  // 사람이 몰려 roles.add가 일시적으로 실패해도 여기서 자가치유되므로 수동 지급이 필요 없다.
+  setInterval(async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const gid of listGuildDbIds()) {
+      await runWithGuild(gid, async () => {
+        try {
+          const active = queries.getActiveRoleGrants.all(nowSec);
+          let fixed = 0;
+          for (const g of active) {
+            try {
+              const guild = client.guilds.cache.get(g.guild_id);
+              if (!guild) continue;
+              const role = guild.roles.cache.get(g.role_id);
+              if (!role) continue; // 삭제된 역할은 만료 스위퍼/역할삭제 훅이 처리
+              const member = await guild.members.fetch(g.discord_id).catch(() => null);
+              if (!member) continue; // 서버 이탈자는 건드리지 않음
+              if (!member.roles.cache.has(g.role_id)) {
+                await member.roles.add(g.role_id, '역할복권 당첨(리컨실러 자동지급)');
+                fixed++;
+              }
+            } catch (e) { console.error('[RoleReconcile] 재부여 실패:', g.discord_id, e.code || e.message); }
+          }
+          if (fixed) console.log(`[RoleReconcile] ${gid} 누락 역할 ${fixed}개 자동 재부여`);
+        } catch (e) { console.error('[RoleReconcile] 타이머 오류:', e.message); }
+      });
+    }
+  }, 180000);
+  console.log('[RoleReconcile] 역할 자동지급 리컨실러 시작 (3분 주기)');
 
   // ─── 봇 시작 시 음성방 세션 복구 ───
   let voiceRecoveryCount = 0;
@@ -309,7 +342,18 @@ client.on('guildMemberAdd', member => {
     console.log(`[Bot] 자동 가입: ${member.user.username}`);
   }
   require('./src/commands/환영메세지').onMemberAdd(member);
+  require('./src/invites').onMemberAdd(member); // 초대 보상: 초대자 판별 + 기록
 });
+
+// ─── 서버 이탈 → 조기 이탈 초대 무효화 ───
+client.on('guildMemberRemove', member => {
+  enterGuild(member.guild?.id);
+  require('./src/invites').onMemberRemove(member);
+});
+
+// ─── 초대코드 생성/삭제 → 초대 캐시 동기화 ───
+client.on('inviteCreate', inv => { require('./src/invites').onInviteCreate(inv); });
+client.on('inviteDelete', inv => { require('./src/invites').onInviteDelete(inv); });
 
 // ─── 역할 변경 감지 → 인증 역할 획득 시 환영 메시지 ───
 client.on('guildMemberUpdate', (oldMember, newMember) => {
@@ -345,6 +389,7 @@ client.on('messageCreate', msg => {
   handleBumpMessage(client, msg);
   airdrop.addActivity(msg);
   handleStickyMessage(msg);
+  require('./src/invites').onMessage(msg); // 초대 보상: 초대된 사람 채팅 카운트 → 조건 달성 시 지급
 
   // ─── prefix 커맨드 (!해 !통묶 !소명) ───
   if (!msg.author.bot && msg.content.startsWith('!')) {

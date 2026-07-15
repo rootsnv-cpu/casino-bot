@@ -1,0 +1,763 @@
+'use strict';
+
+const Database = require('better-sqlite3');
+const path = require('path');
+const fs = require('fs');
+const { AsyncLocalStorage } = require('async_hooks');
+
+const dataDir = path.join(__dirname, '../data');
+const guildsDir = path.join(dataDir, 'guilds');
+if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+if (!fs.existsSync(guildsDir)) fs.mkdirSync(guildsDir, { recursive: true });
+
+// 운영(레거시) 길드 — 기존 casino.db를 그대로 사용 (무중단, 데이터 이동 없음).
+// 컨텍스트가 없는 경로(스케줄러/게임루프)도 이 길드로 귀결 → 운영 봇 동작 불변.
+const LEGACY_GUILD = '1513554970304319528';
+
+// ─────────────────────────────────────────────────────────────
+//  게임/경제 스키마 (길드별 DB에 적용) — 라이센스 테이블 제외
+// ─────────────────────────────────────────────────────────────
+function initGameSchema(db) {
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      discord_id TEXT UNIQUE NOT NULL,
+      username TEXT,
+      balance INTEGER DEFAULT 0,
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS transactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      balance INTEGER NOT NULL,
+      description TEXT,
+      ref TEXT,
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS prag_games (
+      game_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      table_key TEXT NOT NULL,
+      game_type TEXT DEFAULT 'baccarat',
+      min_bet INTEGER DEFAULT 1000,
+      max_bet INTEGER DEFAULT 5000000,
+      is_enabled INTEGER DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS prag_rounds (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id TEXT NOT NULL,
+      round_id TEXT NOT NULL,
+      winner TEXT DEFAULT '',
+      cards TEXT DEFAULT '',
+      payout INTEGER DEFAULT 0,
+      created_at INTEGER DEFAULT (unixepoch()),
+      UNIQUE(game_id, round_id)
+    );
+    CREATE TABLE IF NOT EXISTS prag_bets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id TEXT NOT NULL,
+      round_id TEXT NOT NULL,
+      user_id INTEGER NOT NULL,
+      discord_id TEXT NOT NULL,
+      bet_type TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      result TEXT DEFAULT 'pending',
+      payout INTEGER DEFAULT 0,
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS bot_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+    CREATE TABLE IF NOT EXISTS allowed_channels (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id TEXT UNIQUE NOT NULL,
+      channel_name TEXT,
+      channel_type TEXT NOT NULL DEFAULT 'both',
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS blackjack_games (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      discord_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      message_id TEXT,
+      bet INTEGER NOT NULL,
+      player_hand TEXT NOT NULL DEFAULT '[]',
+      dealer_hand TEXT NOT NULL DEFAULT '[]',
+      deck TEXT NOT NULL DEFAULT '[]',
+      status TEXT DEFAULT 'playing',
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS rps_games (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      challenger_id TEXT NOT NULL,
+      opponent_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      message_id TEXT,
+      bet INTEGER NOT NULL,
+      challenger_choice TEXT,
+      opponent_choice TEXT,
+      status TEXT DEFAULT 'pending',
+      winner_id TEXT,
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS loans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      borrower_id TEXT NOT NULL,
+      lender_id TEXT,
+      principal INTEGER NOT NULL,
+      remaining INTEGER NOT NULL,
+      interest_rate REAL NOT NULL DEFAULT 0.05,
+      interest_period INTEGER NOT NULL DEFAULT 1,
+      due_date INTEGER,
+      status TEXT DEFAULT 'pending',
+      note TEXT,
+      created_at INTEGER DEFAULT (unixepoch()),
+      updated_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS loan_payments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      loan_id INTEGER NOT NULL,
+      payer_id TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS economy_resets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reset_type TEXT NOT NULL DEFAULT 'manual',
+      keep_amount INTEGER DEFAULT 0,
+      next_reset INTEGER,
+      last_reset INTEGER,
+      created_by TEXT,
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS game_stats (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      discord_id TEXT NOT NULL,
+      game_type TEXT NOT NULL,
+      result TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      payout INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS prog_history (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      round_no    INTEGER NOT NULL,
+      started_at  INTEGER NOT NULL,
+      ended_at    INTEGER NOT NULL,
+      pool        INTEGER NOT NULL,
+      total_paid  INTEGER NOT NULL DEFAULT 0,
+      winners     TEXT    DEFAULT '[]',
+      created_at  INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS shop_items (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      name             TEXT    NOT NULL,
+      description      TEXT    DEFAULT '',
+      price            INTEGER NOT NULL,
+      item_type        TEXT    DEFAULT 'general',
+      duration_minutes INTEGER DEFAULT 0,
+      stock            INTEGER DEFAULT -1,
+      is_enabled       INTEGER DEFAULT 1,
+      created_at       INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS user_inventory (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      discord_id  TEXT    NOT NULL,
+      item_id     INTEGER NOT NULL REFERENCES shop_items(id),
+      quantity    INTEGER DEFAULT 1,
+      acquired_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS lottery_sales (
+      item_id   INTEGER NOT NULL,
+      date_key  TEXT    NOT NULL,
+      sold      INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (item_id, date_key)
+    );
+    CREATE TABLE IF NOT EXISTS role_grants (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      discord_id  TEXT    NOT NULL,
+      role_id     TEXT    NOT NULL,
+      guild_id    TEXT    NOT NULL,
+      expires_at  INTEGER NOT NULL,
+      created_at  INTEGER DEFAULT (unixepoch()),
+      UNIQUE(discord_id, role_id)
+    );
+    CREATE TABLE IF NOT EXISTS scratch_tickets (
+      discord_id TEXT PRIMARY KEY,
+      bet        INTEGER NOT NULL,
+      symbols    TEXT    NOT NULL,
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS highlow_games (
+      discord_id TEXT PRIMARY KEY,
+      bet        INTEGER NOT NULL,
+      card       TEXT    NOT NULL,
+      rank       INTEGER NOT NULL,
+      mult       REAL    NOT NULL DEFAULT 1,
+      steps      INTEGER NOT NULL DEFAULT 0,
+      history    TEXT    NOT NULL DEFAULT '[]',
+      channel_id TEXT,
+      message_id TEXT,
+      created_at INTEGER DEFAULT (unixepoch()),
+      updated_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS fairness_seeds (
+      discord_id            TEXT PRIMARY KEY,
+      server_seed           TEXT NOT NULL,
+      server_seed_hash      TEXT NOT NULL,
+      client_seed           TEXT NOT NULL,
+      nonce                 INTEGER NOT NULL DEFAULT 0,
+      prev_server_seed      TEXT,
+      prev_server_seed_hash TEXT,
+      prev_client_seed      TEXT,
+      prev_nonce            INTEGER,
+      updated_at            INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS fairness_rounds (
+      game_key         TEXT NOT NULL,
+      round_id         TEXT NOT NULL,
+      server_seed      TEXT NOT NULL,
+      server_seed_hash TEXT NOT NULL,
+      revealed         INTEGER NOT NULL DEFAULT 0,
+      created_at       INTEGER DEFAULT (unixepoch()),
+      PRIMARY KEY (game_key, round_id)
+    );
+    CREATE TABLE IF NOT EXISTS slot_games (
+      discord_id TEXT PRIMARY KEY,
+      game_id    TEXT    NOT NULL,
+      bet        INTEGER NOT NULL,
+      mode       TEXT    NOT NULL DEFAULT 'idle',
+      fs_left    INTEGER NOT NULL DEFAULT 0,
+      fs_total   INTEGER NOT NULL DEFAULT 0,
+      fs_win     INTEGER NOT NULL DEFAULT 0,
+      fs_accum   REAL    NOT NULL DEFAULT 0,
+      fs_scale   REAL    NOT NULL DEFAULT 1,
+      fs_paid    INTEGER NOT NULL DEFAULT 0,
+      channel_id TEXT,
+      message_id TEXT,
+      created_at INTEGER DEFAULT (unixepoch()),
+      updated_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS attendance (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      discord_id  TEXT    NOT NULL,
+      date_key    TEXT    NOT NULL,
+      rank        INTEGER NOT NULL DEFAULT 0,
+      reward      INTEGER NOT NULL DEFAULT 0,
+      created_at  INTEGER DEFAULT (unixepoch()),
+      UNIQUE(discord_id, date_key)
+    );
+    CREATE TABLE IF NOT EXISTS bump_log (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      discord_id  TEXT    NOT NULL,
+      message_id  TEXT    UNIQUE,
+      source      TEXT    DEFAULT 'disboard',
+      reward      INTEGER NOT NULL DEFAULT 0,
+      created_at  INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS boosts (
+      discord_id  TEXT    PRIMARY KEY,
+      expires_at  INTEGER NOT NULL,
+      multiplier  REAL    NOT NULL DEFAULT 3,
+      created_at  INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS giveaways (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id      TEXT    NOT NULL,
+      message_id      TEXT,
+      host_id         TEXT    NOT NULL,
+      prize_text      TEXT    NOT NULL,
+      prize_points    INTEGER NOT NULL DEFAULT 0,   -- 0=텍스트상품, >0=당첨자별 자동 P지급
+      winners_count   INTEGER NOT NULL DEFAULT 1,
+      require_role_id TEXT    DEFAULT NULL,          -- NULL=조건없음
+      entry_fee       INTEGER NOT NULL DEFAULT 0,    -- 참여비 P (봇 운영기금 적립)
+      image_url       TEXT    DEFAULT NULL,
+      status          TEXT    NOT NULL DEFAULT 'active', -- active/ended/cancelled
+      winner_ids      TEXT    DEFAULT '[]',
+      created_at      INTEGER DEFAULT (unixepoch()),
+      end_at          INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS giveaway_entries (
+      giveaway_id INTEGER NOT NULL,
+      discord_id  TEXT    NOT NULL,
+      fee_paid    INTEGER NOT NULL DEFAULT 0,
+      joined_at   INTEGER DEFAULT (unixepoch()),
+      PRIMARY KEY (giveaway_id, discord_id)
+    );
+    CREATE TABLE IF NOT EXISTS horse_races (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id    TEXT,
+      channel_id  TEXT    NOT NULL,
+      message_id  TEXT,
+      status      TEXT    DEFAULT 'betting',
+      horses      TEXT    NOT NULL,
+      winner_num  INTEGER,
+      pot         INTEGER DEFAULT 0,
+      close_at    INTEGER,
+      created_at  INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS horse_bets (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      race_id     INTEGER NOT NULL,
+      discord_id  TEXT    NOT NULL,
+      horse_num   INTEGER NOT NULL,
+      amount      INTEGER NOT NULL,
+      payout      INTEGER DEFAULT 0,
+      result      TEXT    DEFAULT 'pending',
+      created_at  INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS new_member_chat (
+      discord_id  TEXT PRIMARY KEY,
+      count       INTEGER DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS invites (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      inviter_id   TEXT    NOT NULL,
+      invitee_id   TEXT    NOT NULL,
+      guild_id     TEXT    NOT NULL,
+      code         TEXT,
+      chat_count   INTEGER DEFAULT 0,
+      qualified    INTEGER DEFAULT 0,
+      rewarded     INTEGER DEFAULT 0,
+      disqualified INTEGER DEFAULT 0,
+      joined_at    INTEGER DEFAULT (unixepoch()),
+      left_at      INTEGER,
+      rewarded_at  INTEGER,
+      UNIQUE(invitee_id, guild_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_invites_inviter ON invites(inviter_id, guild_id);
+  `);
+
+  // ALTER (없을 때만)
+  const alterSafe = (sql) => { try { db.exec(sql); } catch (e) { /* 이미 있으면 무시 */ } };
+  alterSafe('ALTER TABLE prag_games  ADD COLUMN commission   REAL    DEFAULT 0.05');
+  alterSafe("ALTER TABLE prag_rounds ADD COLUMN bead_plate   TEXT    DEFAULT ''");
+  alterSafe("ALTER TABLE prag_games  ADD COLUMN game_type2   TEXT    DEFAULT 'baccarat'");
+  alterSafe('ALTER TABLE shop_items  ADD COLUMN duration_seconds INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE blackjack_games ADD COLUMN split_hand TEXT DEFAULT NULL');
+  alterSafe('ALTER TABLE blackjack_games ADD COLUMN active_hand INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_timeout_chance REAL    DEFAULT 0');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_defense_chance REAL    DEFAULT 0');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_timeout_item   INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_defense_item   INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN lotto_daily_limit    INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN role_id         TEXT    DEFAULT NULL');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN role_win_chance REAL    DEFAULT 0');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN role_days       INTEGER DEFAULT 7');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN role_max_stack  INTEGER DEFAULT 2');
+  alterSafe('ALTER TABLE shop_items ADD COLUMN role_max_holders INTEGER DEFAULT 0');
+  // payback/comp 등이 사용하는 추가 컬럼 (운영 DB엔 이미 존재할 수 있음)
+  alterSafe('ALTER TABLE users ADD COLUMN payback_last_at INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE loans       ADD COLUMN front_fee     INTEGER DEFAULT 0');
+  db.exec(`CREATE TABLE IF NOT EXISTS user_freezes (
+    discord_id TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at INTEGER DEFAULT (unixepoch())
+  )`);
+
+  // 신용도 시스템 (셀프대출)
+  alterSafe('ALTER TABLE users ADD COLUMN credit_score INTEGER DEFAULT 500');
+  db.exec(`CREATE TABLE IF NOT EXISTS credit_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    discord_id  TEXT    NOT NULL,
+    delta       INTEGER NOT NULL,
+    score_after INTEGER NOT NULL,
+    reason      TEXT,
+    created_at  INTEGER DEFAULT (unixepoch())
+  )`);
+
+  // RNG 바카라 게임 row 초기 삽입
+  db.prepare(`
+    INSERT OR IGNORE INTO prag_games (game_id, name, table_key, game_type, min_bet, max_bet, commission)
+    VALUES ('rng-baccarat-1', 'RNG 바카라', 'rng-1', 'baccarat', 1000, 5000000, 0.05)
+  `).run();
+}
+
+// 운영 길드(globalDb) 전용 시드 — 기존 하드코딩 적립제외 채널
+function seedLegacyChannels(db) {
+  db.prepare("INSERT OR IGNORE INTO allowed_channels (channel_id, channel_name, channel_type) VALUES ('1513554971222872109', '잠수방', 'blacklist')").run();
+  db.prepare("INSERT OR IGNORE INTO allowed_channels (channel_id, channel_name, channel_type) VALUES ('1501216584830816387', '적립제외', 'blacklist')").run();
+}
+
+// ─────────────────────────────────────────────────────────────
+//  라이센스 스키마 (글로벌 DB 전용) — 길드를 가로지르는 관리 데이터
+// ─────────────────────────────────────────────────────────────
+function initLicenseSchema(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS licenses (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      key_hash        TEXT    UNIQUE NOT NULL,
+      key_prefix      TEXT,
+      plan            TEXT    DEFAULT 'monthly',
+      max_guilds      INTEGER DEFAULT 1,
+      status          TEXT    DEFAULT 'active',
+      duration_days   INTEGER DEFAULT 30,
+      expires_at      INTEGER,
+      created_at      INTEGER DEFAULT (unixepoch()),
+      activated_at    INTEGER,
+      last_checked_at INTEGER,
+      customer_memo   TEXT    DEFAULT '',
+      notes           TEXT    DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS license_bindings (
+      id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+      license_id           INTEGER NOT NULL,
+      guild_id             TEXT    NOT NULL UNIQUE,
+      guild_name           TEXT    DEFAULT '',
+      activated_by_user_id TEXT,
+      bound_at             INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS license_whitelist (
+      guild_id   TEXT PRIMARY KEY,
+      reason     TEXT DEFAULT '',
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS license_notices (
+      license_id INTEGER NOT NULL,
+      guild_id   TEXT    NOT NULL,
+      milestone  TEXT    NOT NULL,
+      sent_at    INTEGER DEFAULT (unixepoch()),
+      PRIMARY KEY (license_id, guild_id, milestone)
+    );
+    CREATE TABLE IF NOT EXISTS license_audit (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      license_id INTEGER,
+      guild_id   TEXT,
+      action     TEXT,
+      actor_id   TEXT,
+      detail     TEXT,
+      created_at INTEGER DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS global_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+  `);
+  db.prepare("INSERT OR IGNORE INTO license_whitelist (guild_id, reason) VALUES ('1513554970304319528', '운영 길드 영구무료')").run();
+  // 게이트 kill switch — 글로벌 설정 (모든 길드 공통). '1'일 때만 차단.
+  db.prepare("INSERT OR IGNORE INTO global_settings (key, value) VALUES ('license_gate_enabled', '0')").run();
+}
+
+// ─────────────────────────────────────────────────────────────
+//  게임 queries 빌드 (db 인자) — 라이센스 제외
+// ─────────────────────────────────────────────────────────────
+function buildGameQueries(db) {
+  return {
+    // Users
+    getUser:         db.prepare('SELECT * FROM users WHERE discord_id = ?'),
+    getUserByName:   db.prepare('SELECT * FROM users WHERE username = ? LIMIT 1'),
+    createUser:      db.prepare('INSERT OR IGNORE INTO users (discord_id, username) VALUES (?, ?)'),
+    getBalance:        db.prepare('SELECT balance FROM users WHERE discord_id = ?'),
+    getBalanceRank:    db.prepare('SELECT discord_id, username, balance FROM users ORDER BY balance DESC LIMIT 10'),
+    // Transactions
+    logTransaction: db.prepare('INSERT INTO transactions (user_id, type, amount, balance, description, ref) VALUES (?, ?, ?, ?, ?, ?)'),
+    getUserHistory: db.prepare(`
+      SELECT pb.*, pg.name as game_name, pr.winner as round_winner
+      FROM prag_bets pb
+      JOIN prag_games pg ON pb.game_id = pg.game_id
+      LEFT JOIN prag_rounds pr ON pb.game_id = pr.game_id AND pb.round_id = pr.round_id
+      WHERE pb.discord_id = ?
+      ORDER BY pb.created_at DESC
+      LIMIT ?
+    `),
+    // Games
+    getPragGames: db.prepare('SELECT * FROM prag_games WHERE is_enabled = 1'),
+    getPragGame:  db.prepare('SELECT * FROM prag_games WHERE game_id = ? AND is_enabled = 1'),
+    // Rounds
+    createRound:       db.prepare('INSERT OR IGNORE INTO prag_rounds (game_id, round_id) VALUES (?, ?)'),
+    updateRoundResult: db.prepare('UPDATE prag_rounds SET winner = ?, cards = ? WHERE game_id = ? AND round_id = ?'),
+    // Bets
+    createBet:       db.prepare('INSERT INTO prag_bets (game_id, round_id, user_id, discord_id, bet_type, amount) VALUES (?, ?, ?, ?, ?, ?)'),
+    getBetByType:    db.prepare('SELECT * FROM prag_bets WHERE game_id = ? AND round_id = ? AND discord_id = ? AND bet_type = ?'),
+    getUnsettledBets: db.prepare("SELECT * FROM prag_bets WHERE game_id = ? AND round_id = ? AND result = 'pending'"),
+    getSettledBets:  db.prepare("SELECT * FROM prag_bets WHERE game_id = ? AND round_id = ? AND result != 'pending'"),
+    settleBet:       db.prepare('UPDATE prag_bets SET result = ?, payout = ? WHERE id = ?'),
+    // Settings (길드별)
+    getSetting: db.prepare('SELECT value FROM bot_settings WHERE key = ?'),
+    setSetting: db.prepare('INSERT OR REPLACE INTO bot_settings (key, value) VALUES (?, ?)'),
+    // Allowed Channels
+    getAllowedChannels:    db.prepare('SELECT * FROM allowed_channels'),
+    getChannel:           db.prepare('SELECT * FROM allowed_channels WHERE channel_id = ?'),
+    addChannel:           db.prepare('INSERT OR REPLACE INTO allowed_channels (channel_id, channel_name, channel_type) VALUES (?, ?, ?)'),
+    removeChannel:        db.prepare('DELETE FROM allowed_channels WHERE channel_id = ?'),
+    // Blackjack
+    createBJGame:    db.prepare('INSERT INTO blackjack_games (discord_id, channel_id, bet, player_hand, dealer_hand, deck) VALUES (?, ?, ?, ?, ?, ?)'),
+    getBJGame:       db.prepare("SELECT * FROM blackjack_games WHERE discord_id = ? AND status = 'playing' ORDER BY created_at DESC LIMIT 1"),
+    getBJGameById:   db.prepare('SELECT * FROM blackjack_games WHERE id = ?'),
+    updateBJGame:    db.prepare('UPDATE blackjack_games SET player_hand = ?, dealer_hand = ?, deck = ?, status = ?, message_id = ? WHERE id = ?'),
+    updateBJGameSplit: db.prepare('UPDATE blackjack_games SET player_hand=?, dealer_hand=?, deck=?, status=?, message_id=?, split_hand=?, active_hand=? WHERE id=?'),
+    // RPS
+    createRPSGame:   db.prepare('INSERT INTO rps_games (challenger_id, opponent_id, channel_id, bet) VALUES (?, ?, ?, ?)'),
+    getRPSGame:      db.prepare('SELECT * FROM rps_games WHERE id = ?'),
+    getRPSByMsg:     db.prepare('SELECT * FROM rps_games WHERE message_id = ?'),
+    updateRPSGame:   db.prepare('UPDATE rps_games SET challenger_choice = ?, opponent_choice = ?, status = ?, winner_id = ?, message_id = ? WHERE id = ?'),
+    // Loans
+    createLoan:      db.prepare('INSERT INTO loans (borrower_id, lender_id, principal, remaining, interest_rate, interest_period, due_date, status, note, front_fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    getLoan:         db.prepare('SELECT * FROM loans WHERE id = ?'),
+    getLoansBy:      db.prepare("SELECT * FROM loans WHERE borrower_id = ? AND status IN ('pending','active','overdue') ORDER BY created_at DESC"),
+    getLoansByLender:db.prepare("SELECT * FROM loans WHERE lender_id = ? AND status IN ('pending','active','overdue') ORDER BY created_at DESC"),
+    getAllActiveLoans:db.prepare("SELECT * FROM loans WHERE status IN ('active','overdue','pending') ORDER BY created_at DESC"),
+    updateLoan:      db.prepare('UPDATE loans SET remaining = ?, status = ?, updated_at = unixepoch() WHERE id = ?'),
+    updateLoanStatus:db.prepare('UPDATE loans SET status = ?, updated_at = unixepoch() WHERE id = ?'),
+    logLoanPayment:  db.prepare('INSERT INTO loan_payments (loan_id, payer_id, amount) VALUES (?, ?, ?)'),
+    // Scratch
+    getScratchTicket:    db.prepare('SELECT * FROM scratch_tickets WHERE discord_id = ? AND created_at > unixepoch() - 60'),
+    hasScratchTicket:    db.prepare('SELECT 1 FROM scratch_tickets WHERE discord_id = ? AND created_at > unixepoch() - 60'),
+    setScratchTicket:    db.prepare('INSERT OR REPLACE INTO scratch_tickets (discord_id, bet, symbols) VALUES (?, ?, ?)'),
+    deleteScratchTicket: db.prepare('DELETE FROM scratch_tickets WHERE discord_id = ?'),
+    // HighLow
+    getHighlow:      db.prepare('SELECT * FROM highlow_games WHERE discord_id = ?'),
+    setHighlow:      db.prepare('INSERT OR REPLACE INTO highlow_games (discord_id, bet, card, rank, mult, steps, history, channel_id, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    updateHighlow:   db.prepare('UPDATE highlow_games SET card = ?, rank = ?, mult = ?, steps = ?, history = ?, updated_at = unixepoch() WHERE discord_id = ?'),
+    touchHighlowMsg: db.prepare('UPDATE highlow_games SET channel_id = ?, message_id = ? WHERE discord_id = ?'),
+    deleteHighlow:   db.prepare('DELETE FROM highlow_games WHERE discord_id = ?'),
+    getStaleHighlow: db.prepare('SELECT * FROM highlow_games WHERE updated_at <= ?'),
+    // Slot
+    getSlot:         db.prepare('SELECT * FROM slot_games WHERE discord_id = ?'),
+    setSlot:         db.prepare('INSERT OR REPLACE INTO slot_games (discord_id, game_id, bet, mode, channel_id, message_id) VALUES (?, ?, ?, ?, ?, ?)'),
+    updateSlotMode:  db.prepare('UPDATE slot_games SET mode = ?, updated_at = unixepoch() WHERE discord_id = ?'),
+    updateSlotBet:   db.prepare('UPDATE slot_games SET bet = ?, updated_at = unixepoch() WHERE discord_id = ?'),
+    startSlotFs:     db.prepare("UPDATE slot_games SET fs_left = ?, fs_total = ?, fs_win = 0, fs_accum = 0, fs_scale = ?, fs_paid = ?, mode = 'fs', updated_at = unixepoch() WHERE discord_id = ?"),
+    updateSlotFs:    db.prepare("UPDATE slot_games SET fs_left = ?, fs_total = ?, fs_win = ?, fs_accum = ?, mode = 'fs', updated_at = unixepoch() WHERE discord_id = ?"),
+    clearSlotFs:     db.prepare("UPDATE slot_games SET fs_left = 0, fs_total = 0, fs_win = 0, fs_accum = 0, fs_paid = 0, mode = 'idle', updated_at = unixepoch() WHERE discord_id = ?"),
+    touchSlotMsg:    db.prepare('UPDATE slot_games SET channel_id = ?, message_id = ?, updated_at = unixepoch() WHERE discord_id = ?'),
+    deleteSlot:      db.prepare('DELETE FROM slot_games WHERE discord_id = ?'),
+    getStaleSlot:    db.prepare('SELECT * FROM slot_games WHERE updated_at <= ?'),
+    // Game Stats
+    logGameStat:     db.prepare('INSERT INTO game_stats (discord_id, game_type, result, amount, payout) VALUES (?, ?, ?, ?, ?)'),
+    getStatsByGame:  db.prepare('SELECT game_type, result, COUNT(*) as cnt, SUM(amount) as total_bet, SUM(payout) as total_payout FROM game_stats WHERE discord_id = ? GROUP BY game_type, result'),
+    getGameLeaderboard: db.prepare("SELECT discord_id, COUNT(*) as games, SUM(CASE WHEN result='win' THEN 1 ELSE 0 END) as wins FROM game_stats WHERE game_type = ? GROUP BY discord_id ORDER BY wins DESC LIMIT 10"),
+    // Progressive
+    logProgHistory:  db.prepare('INSERT INTO prog_history (round_no, started_at, ended_at, pool, total_paid, winners) VALUES (?, ?, ?, ?, ?, ?)'),
+    getProgHistory:  db.prepare('SELECT * FROM prog_history ORDER BY id DESC LIMIT ?'),
+    // Economy Reset
+    createReset:     db.prepare('INSERT INTO economy_resets (reset_type, keep_amount, next_reset, created_by) VALUES (?, ?, ?, ?)'),
+    getResetSchedule:db.prepare('SELECT * FROM economy_resets ORDER BY created_at DESC LIMIT 1'),
+    updateReset:     db.prepare('UPDATE economy_resets SET last_reset = unixepoch(), next_reset = ? WHERE id = ?'),
+    // Shop Items
+    getShopItems:      db.prepare("SELECT * FROM shop_items WHERE is_enabled = 1 ORDER BY id"),
+    getShopItem:       db.prepare("SELECT * FROM shop_items WHERE id = ? AND is_enabled = 1"),
+    getAllShopItems:    db.prepare("SELECT * FROM shop_items ORDER BY id"),
+    addShopItem:       db.prepare("INSERT INTO shop_items (name, description, price, item_type, duration_minutes, stock, duration_seconds) VALUES (?, ?, ?, ?, ?, ?, ?)"),
+    updateShopItem:    db.prepare("UPDATE shop_items SET name=?, description=?, price=?, item_type=?, duration_minutes=?, duration_seconds=?, stock=?, is_enabled=? WHERE id=?"),
+    deleteShopItem:    db.prepare("DELETE FROM shop_items WHERE id=?"),
+    decreaseStock:     db.prepare("UPDATE shop_items SET stock = stock - 1 WHERE id = ? AND stock > 0"),
+    // Inventory
+    getInventory:      db.prepare("SELECT ui.*, si.name, si.item_type, si.duration_minutes, si.duration_seconds FROM user_inventory ui JOIN shop_items si ON ui.item_id = si.id WHERE ui.discord_id = ? ORDER BY ui.acquired_at DESC"),
+    getInventoryItem:  db.prepare("SELECT * FROM user_inventory WHERE discord_id = ? AND item_id = ?"),
+    addInventoryItem:  db.prepare("INSERT INTO user_inventory (discord_id, item_id, quantity) VALUES (?, ?, 1)"),
+    increaseInventory: db.prepare("UPDATE user_inventory SET quantity = quantity + 1 WHERE discord_id = ? AND item_id = ?"),
+    getTimeoutInventory: db.prepare("SELECT ui.item_id, ui.quantity, si.name, si.duration_minutes, si.duration_seconds, si.item_type FROM user_inventory ui JOIN shop_items si ON ui.item_id = si.id WHERE ui.discord_id = ? AND si.item_type = 'timeout' AND ui.quantity > 0"),
+    getAdminTimeoutInventory: db.prepare("SELECT ui.item_id, ui.quantity, si.name, si.duration_minutes, si.duration_seconds, si.item_type FROM user_inventory ui JOIN shop_items si ON ui.item_id = si.id WHERE ui.discord_id = ? AND si.item_type = 'admin' AND (si.duration_minutes > 0 OR si.duration_seconds > 0) AND ui.quantity > 0"),
+    getDefenseInventory: db.prepare("SELECT ui.item_id, ui.quantity, si.name, si.duration_minutes FROM user_inventory ui JOIN shop_items si ON ui.item_id = si.id WHERE ui.discord_id = ? AND si.item_type = 'defense' AND ui.quantity > 0"),
+    decreaseInventory:   db.prepare("UPDATE user_inventory SET quantity = quantity - 1 WHERE discord_id = ? AND item_id = ? AND quantity > 0"),
+    cleanInventory:      db.prepare("DELETE FROM user_inventory WHERE discord_id = ? AND item_id = ? AND quantity <= 0"),
+    // Attendance
+    getAttendanceToday:   db.prepare("SELECT * FROM attendance WHERE discord_id = ? AND date_key = ?"),
+    countAttendanceToday: db.prepare("SELECT COUNT(*) AS cnt FROM attendance WHERE date_key = ?"),
+    addAttendance:        db.prepare("INSERT INTO attendance (discord_id, date_key, rank, reward) VALUES (?, ?, ?, ?)"),
+    // Bump
+    getBumpByMsg:         db.prepare("SELECT 1 FROM bump_log WHERE message_id = ?"),
+    addBump:              db.prepare("INSERT OR IGNORE INTO bump_log (discord_id, message_id, source, reward) VALUES (?, ?, ?, ?)"),
+    // Boost
+    getBoost:             db.prepare("SELECT * FROM boosts WHERE discord_id = ?"),
+    setBoost:             db.prepare("INSERT OR REPLACE INTO boosts (discord_id, expires_at, multiplier) VALUES (?, ?, ?)"),
+    deleteBoost:          db.prepare("DELETE FROM boosts WHERE discord_id = ?"),
+    // Lottery
+    getLotteryItems:      db.prepare("SELECT * FROM shop_items WHERE item_type = 'lottery' ORDER BY id"),
+    addLotteryItem:       db.prepare(`INSERT INTO shop_items
+                            (name, description, price, item_type, stock, is_enabled,
+                             lotto_timeout_chance, lotto_defense_chance, lotto_timeout_item, lotto_defense_item, lotto_daily_limit)
+                            VALUES (?, ?, ?, 'lottery', -1, 1, ?, ?, ?, ?, ?)`),
+    updateLotteryMeta:    db.prepare(`UPDATE shop_items SET
+                            lotto_timeout_chance = ?, lotto_defense_chance = ?,
+                            lotto_timeout_item = ?, lotto_defense_item = ?, lotto_daily_limit = ?
+                            WHERE id = ?`),
+    getLotterySold:       db.prepare("SELECT sold FROM lottery_sales WHERE item_id = ? AND date_key = ?"),
+    addLotterySold:       db.prepare(`INSERT INTO lottery_sales (item_id, date_key, sold) VALUES (?, ?, ?)
+                            ON CONFLICT(item_id, date_key) DO UPDATE SET sold = sold + excluded.sold`),
+    // Role Lottery
+    getRoleLotteryItems:  db.prepare("SELECT * FROM shop_items WHERE item_type = 'role_lottery' ORDER BY id"),
+    addRoleLotteryItem:   db.prepare(`INSERT INTO shop_items
+                            (name, description, price, item_type, stock, is_enabled,
+                             role_id, role_win_chance, role_days, role_max_stack, lotto_daily_limit, role_max_holders)
+                            VALUES (?, ?, ?, 'role_lottery', -1, 1, ?, ?, ?, ?, ?, ?)`),
+    updateRoleLotteryMeta: db.prepare(`UPDATE shop_items SET
+                            role_id = ?, role_win_chance = ?, role_days = ?, role_max_stack = ?, lotto_daily_limit = ?, role_max_holders = ?
+                            WHERE id = ?`),
+    countActiveRoleHolders: db.prepare("SELECT COUNT(*) AS cnt FROM role_grants WHERE role_id = ? AND expires_at > ?"),
+    // Role Grants
+    getRoleGrant:         db.prepare("SELECT * FROM role_grants WHERE discord_id = ? AND role_id = ?"),
+    upsertRoleGrant:      db.prepare(`INSERT INTO role_grants (discord_id, role_id, guild_id, expires_at) VALUES (?, ?, ?, ?)
+                            ON CONFLICT(discord_id, role_id) DO UPDATE SET expires_at = excluded.expires_at, guild_id = excluded.guild_id`),
+    getActiveRoleGrants:  db.prepare("SELECT * FROM role_grants WHERE expires_at > ? ORDER BY expires_at"),
+    getUserActiveRoleGrants: db.prepare("SELECT * FROM role_grants WHERE discord_id = ? AND expires_at > ? ORDER BY expires_at"),
+    getExpiredRoleGrants: db.prepare("SELECT * FROM role_grants WHERE expires_at <= ?"),
+    deleteRoleGrantById:  db.prepare("DELETE FROM role_grants WHERE id = ?"),
+    deleteRoleGrantByUserRole: db.prepare("DELETE FROM role_grants WHERE discord_id = ? AND role_id = ?"),
+    deleteRoleGrantsByRole:    db.prepare("DELETE FROM role_grants WHERE role_id = ?"),
+    // Provably Fair
+    getFairness:       db.prepare("SELECT * FROM fairness_seeds WHERE discord_id = ?"),
+    setFairness:       db.prepare("INSERT OR REPLACE INTO fairness_seeds (discord_id, server_seed, server_seed_hash, client_seed, nonce) VALUES (?, ?, ?, ?, 0)"),
+    bumpFairnessNonce: db.prepare("UPDATE fairness_seeds SET nonce = nonce + 1, updated_at = unixepoch() WHERE discord_id = ?"),
+    rotateFairness:    db.prepare(`UPDATE fairness_seeds SET
+                          server_seed = ?, server_seed_hash = ?, client_seed = ?, nonce = 0,
+                          prev_server_seed = ?, prev_server_seed_hash = ?, prev_client_seed = ?, prev_nonce = ?,
+                          updated_at = unixepoch() WHERE discord_id = ?`),
+    // Provably Fair — 공유게임 라운드 시드 (프록시 쿼리는 현재 길드 DB; 글로벌은 fairness.js가 globalDb로 직접 처리)
+    getFairRound:      db.prepare("SELECT * FROM fairness_rounds WHERE game_key = ? AND round_id = ?"),
+    setFairRound:      db.prepare("INSERT OR REPLACE INTO fairness_rounds (game_key, round_id, server_seed, server_seed_hash, revealed) VALUES (?, ?, ?, ?, 0)"),
+    revealFairRound:   db.prepare("UPDATE fairness_rounds SET revealed = 1 WHERE game_key = ? AND round_id = ?"),
+    // Giveaway (버튼 참가형 추첨)
+    gawCreate:       db.prepare(`INSERT INTO giveaways
+                       (channel_id, host_id, prize_text, prize_points, winners_count, require_role_id, entry_fee, image_url, end_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    gawSetMessage:   db.prepare("UPDATE giveaways SET message_id = ? WHERE id = ?"),
+    gawGet:          db.prepare("SELECT * FROM giveaways WHERE id = ?"),
+    gawGetByMsg:     db.prepare("SELECT * FROM giveaways WHERE message_id = ?"),
+    gawGetActive:    db.prepare("SELECT * FROM giveaways WHERE status = 'active' ORDER BY id"),
+    gawGetDue:       db.prepare("SELECT * FROM giveaways WHERE status = 'active' AND end_at <= ?"),
+    gawSetStatus:    db.prepare("UPDATE giveaways SET status = ? WHERE id = ?"),
+    gawSetResult:    db.prepare("UPDATE giveaways SET status = 'ended', winner_ids = ? WHERE id = ?"),
+    gawAddEntry:     db.prepare("INSERT OR IGNORE INTO giveaway_entries (giveaway_id, discord_id, fee_paid) VALUES (?, ?, ?)"),
+    gawRemoveEntry:  db.prepare("DELETE FROM giveaway_entries WHERE giveaway_id = ? AND discord_id = ?"),
+    gawGetEntry:     db.prepare("SELECT * FROM giveaway_entries WHERE giveaway_id = ? AND discord_id = ?"),
+    gawListEntries:  db.prepare("SELECT discord_id, fee_paid FROM giveaway_entries WHERE giveaway_id = ? ORDER BY joined_at"),
+    gawCountEntries: db.prepare("SELECT COUNT(*) AS cnt FROM giveaway_entries WHERE giveaway_id = ?"),
+    // Horse Racing (경마)
+    hrCreate:       db.prepare("INSERT INTO horse_races (guild_id, channel_id, status, horses, pot, close_at) VALUES (?, ?, ?, ?, ?, ?)"),
+    hrSetMessage:   db.prepare("UPDATE horse_races SET message_id = ? WHERE id = ?"),
+    hrSetHorses:    db.prepare("UPDATE horse_races SET horses = ? WHERE id = ?"),
+    hrGet:          db.prepare("SELECT * FROM horse_races WHERE id = ?"),
+    hrGetActive:    db.prepare("SELECT * FROM horse_races WHERE channel_id = ? AND status IN ('betting','racing') ORDER BY id DESC LIMIT 1"),
+    hrGetAllActive: db.prepare("SELECT * FROM horse_races WHERE status IN ('betting','racing') ORDER BY id"),
+    hrClaimRacing:  db.prepare("UPDATE horse_races SET status = 'racing' WHERE id = ? AND status = 'betting'"),
+    hrSetStatus:    db.prepare("UPDATE horse_races SET status = ? WHERE id = ?"),
+    hrSetPot:       db.prepare("UPDATE horse_races SET pot = ? WHERE id = ?"),
+    hrFinish:       db.prepare("UPDATE horse_races SET status = 'done', winner_num = ? WHERE id = ?"),
+    hbCreate:       db.prepare("INSERT INTO horse_bets (race_id, discord_id, horse_num, amount) VALUES (?, ?, ?, ?)"),
+    hbGetUserHorse: db.prepare("SELECT * FROM horse_bets WHERE race_id = ? AND discord_id = ? AND horse_num = ?"),
+    hbByRace:       db.prepare("SELECT * FROM horse_bets WHERE race_id = ?"),
+    hbSettle:       db.prepare("UPDATE horse_bets SET result = ?, payout = ? WHERE id = ?"),
+    hbPotSum:       db.prepare("SELECT COALESCE(SUM(amount),0) AS pot FROM horse_bets WHERE race_id = ?"),
+    // 신규 멤버 채팅 카운트
+    incrNewMemberChat: db.prepare("INSERT INTO new_member_chat (discord_id, count) VALUES (?, 1) ON CONFLICT(discord_id) DO UPDATE SET count = count + 1"),
+    getNewMemberChat:  db.prepare("SELECT count FROM new_member_chat WHERE discord_id = ?"),
+    // 초대 보상
+    addInvite:         db.prepare("INSERT OR IGNORE INTO invites (inviter_id, invitee_id, guild_id, code, disqualified) VALUES (?, ?, ?, ?, ?)"),
+    getInviteByInvitee: db.prepare("SELECT * FROM invites WHERE invitee_id = ? AND guild_id = ?"),
+    setInviteChat:     db.prepare("UPDATE invites SET chat_count = ? WHERE id = ?"),
+    markInviteRewarded: db.prepare("UPDATE invites SET qualified = 1, rewarded = 1, rewarded_at = unixepoch() WHERE id = ?"),
+    markInviteLeft:    db.prepare("UPDATE invites SET left_at = unixepoch(), disqualified = 1 WHERE invitee_id = ? AND guild_id = ? AND rewarded = 0"),
+    countInvitesByInviter: db.prepare("SELECT COUNT(*) AS cnt FROM invites WHERE inviter_id = ? AND guild_id = ? AND rewarded = 1"),
+  };
+}
+
+// ─────────────────────────────────────────────────────────────
+//  라이센스 queries 빌드 (글로벌 DB 전용)
+// ─────────────────────────────────────────────────────────────
+function buildLicenseQueries(db) {
+  return {
+    createLicense:        db.prepare(`INSERT INTO licenses (key_hash, key_prefix, plan, max_guilds, duration_days, status, customer_memo)
+                            VALUES (?, ?, ?, ?, ?, 'active', ?)`),
+    getLicenseByHash:     db.prepare("SELECT * FROM licenses WHERE key_hash = ?"),
+    getLicenseById:       db.prepare("SELECT * FROM licenses WHERE id = ?"),
+    setLicenseActivated:  db.prepare("UPDATE licenses SET activated_at = COALESCE(activated_at, ?), expires_at = ?, status = 'active' WHERE id = ?"),
+    extendLicenseExpiry:  db.prepare("UPDATE licenses SET expires_at = ?, status = 'active' WHERE id = ?"),
+    setLicenseStatus:     db.prepare("UPDATE licenses SET status = ? WHERE id = ?"),
+    touchLicenseChecked:  db.prepare("UPDATE licenses SET last_checked_at = ? WHERE id = ?"),
+    setLicenseMemo:       db.prepare("UPDATE licenses SET customer_memo = ? WHERE id = ?"),
+    getExpiringLicenses:  db.prepare("SELECT * FROM licenses WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at > ? AND expires_at <= ? ORDER BY expires_at"),
+    getActiveExpired:     db.prepare("SELECT * FROM licenses WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?"),
+    getBindingByGuild:    db.prepare("SELECT * FROM license_bindings WHERE guild_id = ?"),
+    countBindings:        db.prepare("SELECT COUNT(*) AS n FROM license_bindings WHERE license_id = ?"),
+    getBindingsByLicense: db.prepare("SELECT * FROM license_bindings WHERE license_id = ?"),
+    createBinding:        db.prepare(`INSERT INTO license_bindings (license_id, guild_id, guild_name, activated_by_user_id) VALUES (?, ?, ?, ?)`),
+    deleteBindingByGuild: db.prepare("DELETE FROM license_bindings WHERE guild_id = ?"),
+    deleteBindingsByLicense: db.prepare("DELETE FROM license_bindings WHERE license_id = ?"),
+    isWhitelisted:        db.prepare("SELECT 1 FROM license_whitelist WHERE guild_id = ?"),
+    addWhitelist:         db.prepare("INSERT OR IGNORE INTO license_whitelist (guild_id, reason) VALUES (?, ?)"),
+    removeWhitelist:      db.prepare("DELETE FROM license_whitelist WHERE guild_id = ?"),
+    listWhitelist:        db.prepare("SELECT * FROM license_whitelist ORDER BY created_at"),
+    hasNotice:            db.prepare("SELECT 1 FROM license_notices WHERE license_id = ? AND guild_id = ? AND milestone = ?"),
+    markNotice:           db.prepare("INSERT OR IGNORE INTO license_notices (license_id, guild_id, milestone) VALUES (?, ?, ?)"),
+    clearNotices:         db.prepare("DELETE FROM license_notices WHERE license_id = ?"),
+    addLicenseAudit:      db.prepare("INSERT INTO license_audit (license_id, guild_id, action, actor_id, detail) VALUES (?, ?, ?, ?, ?)"),
+    // 글로벌 설정 (게이트 모드 등) — 모든 길드 공통
+    getGlobalSetting:     db.prepare("SELECT value FROM global_settings WHERE key = ?"),
+    setGlobalSetting:     db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES (?, ?)"),
+  };
+}
+
+// ─────────────────────────────────────────────────────────────
+//  DB 인스턴스 구성
+// ─────────────────────────────────────────────────────────────
+// 글로벌 DB = 기존 casino.db (운영 길드 게임데이터 + 라이센스). 무중단.
+const globalDb = new Database(path.join(dataDir, 'casino.db'));
+initGameSchema(globalDb);
+seedLegacyChannels(globalDb);
+initLicenseSchema(globalDb);
+const globalGameQueries = buildGameQueries(globalDb);
+const licenseQueries = buildLicenseQueries(globalDb);
+const licenseNames = new Set(Object.keys(licenseQueries));
+
+// 길드별 게임 DB 캐시
+const guildBundles = new Map(); // guild_id → { db, queries }
+function getGuildBundle(guildId) {
+  if (!guildId || guildId === LEGACY_GUILD) return { db: globalDb, queries: globalGameQueries };
+  let b = guildBundles.get(guildId);
+  if (!b) {
+    const gdb = new Database(path.join(guildsDir, `${guildId}.db`));
+    initGameSchema(gdb);
+    b = { db: gdb, queries: buildGameQueries(gdb) };
+    guildBundles.set(guildId, b);
+  }
+  return b;
+}
+
+// 활성 길드 목록 = 운영길드(LEGACY) + 한 번이라도 생성된 길드 DB들.
+// 스케줄러/배치가 전체 길드를 순회할 때 사용.
+function listGuildDbIds() {
+  const ids = [LEGACY_GUILD];
+  try {
+    for (const f of fs.readdirSync(guildsDir)) {
+      if (f.endsWith('.db')) ids.push(f.slice(0, -3));
+    }
+  } catch (_) { /* 디렉토리 없음 */ }
+  return ids;
+}
+
+// ─── 길드 컨텍스트 (AsyncLocalStorage) ───
+const guildContext = new AsyncLocalStorage();
+function runWithGuild(guildId, fn) { return guildContext.run(guildId || LEGACY_GUILD, fn); }
+// 이벤트 핸들러 첫 줄에서 호출 → 해당 실행 흐름 전체에 길드 컨텍스트 적용
+function enterGuild(guildId) { guildContext.enterWith(guildId || LEGACY_GUILD); }
+function currentGuild() { return guildContext.getStore() || LEGACY_GUILD; }
+
+// ─── db 프록시: 현재 길드의 게임 DB로 라우팅 ───
+const db = new Proxy({}, {
+  get(_t, prop) {
+    const real = getGuildBundle(currentGuild()).db;
+    const v = real[prop];
+    return typeof v === 'function' ? v.bind(real) : v;
+  },
+});
+
+// ─── queries 프록시: 라이센스명은 글로벌, 그 외는 현재 길드 게임 DB ───
+const queries = new Proxy({}, {
+  get(_t, prop) {
+    if (licenseNames.has(prop)) return licenseQueries[prop];
+    return getGuildBundle(currentGuild()).queries[prop];
+  },
+  has(_t, prop) {
+    return licenseNames.has(prop) || (prop in globalGameQueries);
+  },
+});
+
+module.exports = { db, queries, runWithGuild, enterGuild, currentGuild, LEGACY_GUILD, globalDb, getGuildBundle, listGuildDbIds };
