@@ -13,20 +13,30 @@ const NON_TRADEABLE = new Set(['admin']);
 
 function acct(id) { return queries.getUser.get(id); }
 
-// 유저 인벤토리(거래가능) → 셀렉트 옵션 + 이름맵
-function inventoryOptions(discordId) {
-  const rows = queries.getInventory.all(discordId).filter(r => r.quantity > 0 && !NON_TRADEABLE.has(r.item_type));
+// 유저 거래가능 목록(인벤 아이템 + 보유 복권역할) → 셀렉트 옵션 + 이름맵
+//   value 프리픽스: 아이템 'i:<itemId>' / 역할 'r:<roleId>'
+function tradeOptions(discordId, guild) {
+  const nowSec = Math.floor(Date.now() / 1000);
   const nameMap = {};
   const options = [];
-  for (const r of rows.slice(0, 25)) {
-    nameMap[r.item_id] = r.name;
-    options.push({
-      label: `${r.name}`.slice(0, 100),
-      value: String(r.item_id),
-      description: `보유 ${r.quantity}개 · ${r.item_type}`.slice(0, 100),
-    });
+  // 인벤토리 아이템
+  const rows = queries.getInventory.all(discordId).filter(r => r.quantity > 0 && !NON_TRADEABLE.has(r.item_type));
+  for (const r of rows) {
+    const val = 'i:' + r.item_id;
+    nameMap[val] = r.name;
+    options.push({ label: `${r.name}`.slice(0, 100), value: val, description: `보유 ${r.quantity}개 · ${r.item_type}`.slice(0, 100) });
   }
-  return { options, nameMap };
+  // 보유 복권역할 (만료 안 됨)
+  const grants = queries.getUserActiveRoleGrants.all(discordId, nowSec);
+  for (const g of grants) {
+    const role  = guild && guild.roles && guild.roles.cache.get(g.role_id);
+    const rname = role ? role.name : g.role_id;
+    const dleft = Math.max(0, Math.ceil((g.expires_at - nowSec) / 86400));
+    const val   = 'r:' + g.role_id;
+    nameMap[val] = `🎭 ${rname}`;
+    options.push({ label: `🎭 ${rname}`.slice(0, 100), value: val, description: `역할 · ${dleft}일 남음`.slice(0, 100) });
+  }
+  return { options: options.slice(0, 25), nameMap };
 }
 
 module.exports = {
@@ -54,8 +64,8 @@ module.exports = {
     // ── 거래 상태 ──
     const state = {
       phase: 'request', // request → build → done
-      A: { id: a.id, name: a.username, items: [], points: 0, ok: false },
-      B: { id: b.id, name: b.username, items: [], points: 0, ok: false },
+      A: { id: a.id, name: a.username, items: [], roles: [], points: 0, ok: false },
+      B: { id: b.id, name: b.username, items: [], roles: [], points: 0, ok: false },
       names: {}, // item_id → name (양측 통합)
     };
     const side = uid => uid === a.id ? state.A : (uid === b.id ? state.B : null);
@@ -75,7 +85,13 @@ module.exports = {
     const msg = await interaction.fetchReply();
 
     // ── 오퍼 요약 렌더 ──
-    const renderItems = s => s.items.length ? s.items.map(id => `· ${state.names[id] || id}`).join('\n') : '_(없음)_';
+    const renderItems = s => {
+      const lines = [
+        ...s.items.map(id => `· ${state.names['i:' + id] || id}`),
+        ...s.roles.map(rid => `· ${state.names['r:' + rid] || '🎭 역할'}`),
+      ];
+      return lines.length ? lines.join('\n') : '_(없음)_';
+    };
     const buildEmbed = () => new EmbedBuilder()
       .setColor(state.A.ok && state.B.ok ? 0x22c55e : 0x3b82f6)
       .setTitle('🔁 교환 진행')
@@ -87,16 +103,16 @@ module.exports = {
       .setTimestamp();
 
     const buildComponents = () => {
-      const aOpt = inventoryOptions(state.A.id);
-      const bOpt = inventoryOptions(state.B.id);
+      const aOpt = tradeOptions(state.A.id, interaction.guild);
+      const bOpt = tradeOptions(state.B.id, interaction.guild);
       Object.assign(state.names, aOpt.nameMap, bOpt.nameMap);
       const rows = [];
-      const aSel = new StringSelectMenuBuilder().setCustomId('ex_aitem').setPlaceholder(`${state.A.name} 물품 선택`).setMinValues(0);
+      const aSel = new StringSelectMenuBuilder().setCustomId('ex_aitem').setPlaceholder(`${state.A.name} 물품/역할 선택`).setMinValues(0);
       aSel.setMaxValues(Math.max(1, aOpt.options.length || 1));
-      aSel.addOptions(aOpt.options.length ? aOpt.options : [{ label: '보유 아이템 없음', value: 'none', description: '거래 가능한 아이템이 없습니다' }]);
-      const bSel = new StringSelectMenuBuilder().setCustomId('ex_bitem').setPlaceholder(`${state.B.name} 물품 선택`).setMinValues(0);
+      aSel.addOptions(aOpt.options.length ? aOpt.options : [{ label: '거래 가능한 물품/역할 없음', value: 'none', description: '인벤 아이템·보유 역할이 없습니다' }]);
+      const bSel = new StringSelectMenuBuilder().setCustomId('ex_bitem').setPlaceholder(`${state.B.name} 물품/역할 선택`).setMinValues(0);
       bSel.setMaxValues(Math.max(1, bOpt.options.length || 1));
-      bSel.addOptions(bOpt.options.length ? bOpt.options : [{ label: '보유 아이템 없음', value: 'none', description: '거래 가능한 아이템이 없습니다' }]);
+      bSel.addOptions(bOpt.options.length ? bOpt.options : [{ label: '거래 가능한 물품/역할 없음', value: 'none', description: '인벤 아이템·보유 역할이 없습니다' }]);
       rows.push(new ActionRowBuilder().addComponents(aSel));
       rows.push(new ActionRowBuilder().addComponents(bSel));
       rows.push(new ActionRowBuilder().addComponents(
@@ -155,7 +171,8 @@ module.exports = {
         const ownerSide = i.customId === 'ex_aitem' ? state.A : state.B;
         if (i.user.id !== ownerSide.id) return i.reply({ content: '❌ 본인 물품만 선택할 수 있습니다.', flags: 64 }).catch(() => {});
         const vals = (i.values || []).filter(v => v !== 'none');
-        ownerSide.items = vals.map(v => parseInt(v, 10));
+        ownerSide.items = vals.filter(v => v.startsWith('i:')).map(v => parseInt(v.slice(2), 10));
+        ownerSide.roles = vals.filter(v => v.startsWith('r:')).map(v => v.slice(2));
         resetOk();
         return i.update({ embeds: [buildEmbed()], components: buildComponents() }).catch(() => {});
       }
@@ -185,19 +202,30 @@ module.exports = {
       if (i.customId === 'ex_aok' || i.customId === 'ex_bok') {
         const ownerSide = i.customId === 'ex_aok' ? state.A : state.B;
         if (i.user.id !== ownerSide.id) return i.reply({ content: '❌ 본인 확정만 누를 수 있습니다.', flags: 64 }).catch(() => {});
-        if (ownerSide.items.length === 0 && ownerSide.points === 0 && other(ownerSide).items.length === 0 && other(ownerSide).points === 0) {
+        const sideEmpty = s => s.items.length === 0 && s.roles.length === 0 && s.points === 0;
+        if (sideEmpty(ownerSide) && sideEmpty(other(ownerSide))) {
           return i.reply({ content: '❌ 양쪽 다 빈 교환은 확정할 수 없습니다.', flags: 64 }).catch(() => {});
         }
         ownerSide.ok = true;
 
         // 양측 확정 → 실행
         if (state.A.ok && state.B.ok) {
+          let roleMoves = [];
           try {
-            executeSwap(state, interaction.guild);
+            roleMoves = executeSwap(state, interaction.guild);
           } catch (e) {
             resetOk();
             await i.update({ embeds: [buildEmbed()], components: buildComponents() }).catch(() => {});
             return i.followUp({ content: `❌ 교환 실패: ${e.message}`, flags: 64 }).catch(() => {});
+          }
+          // 디스코드 역할 실제 이동 (DB role_grants는 이미 이전됨 · best-effort)
+          for (const mv of roleMoves) {
+            try {
+              const fromM = await interaction.guild.members.fetch(mv.from).catch(() => null);
+              const toM   = await interaction.guild.members.fetch(mv.to).catch(() => null);
+              if (fromM) await fromM.roles.remove(mv.roleId, '교환: 역할 양도').catch(() => {});
+              if (toM)   await toM.roles.add(mv.roleId, '교환: 역할 획득').catch(() => {});
+            } catch (e) { console.error('[교환] 역할 이동 실패:', mv.roleId, e.message); }
           }
           state.phase = 'done';
           collector.stop('done');
@@ -229,6 +257,8 @@ function executeSwap(state, guild) {
   const A = queries.getUser.get(state.A.id);
   const B = queries.getUser.get(state.B.id);
   if (!A || !B) throw new Error('계정 오류');
+  const nowSec = Math.floor(Date.now() / 1000);
+  const roleMoves = []; // { roleId, from, to } — 디스코드 역할 실제 이동용
 
   db.transaction(() => {
     // 1) 포인트 잔액 재검증
@@ -250,6 +280,21 @@ function executeSwap(state, guild) {
     moveItems(state.A.id, state.B.id, state.A.items);
     moveItems(state.B.id, state.A.id, state.B.items);
 
+    // 2.5) 역할(role_grants) 이전 — 만료시간 유지, 상대가 이미 보유 시 차단
+    const moveRoles = (fromId, toId, roleIds) => {
+      for (const roleId of roleIds) {
+        const g = queries.getRoleGrant.get(fromId, roleId);
+        if (!g || g.expires_at <= nowSec) throw new Error('보유하지 않은(만료된) 역할 포함');
+        const dst = queries.getRoleGrant.get(toId, roleId);
+        if (dst && dst.expires_at > nowSec) throw new Error('상대가 이미 보유한 역할 포함');
+        queries.deleteRoleGrantByUserRole.run(fromId, roleId);
+        queries.upsertRoleGrant.run(toId, roleId, g.guild_id, g.expires_at);
+        roleMoves.push({ roleId, from: fromId, to: toId });
+      }
+    };
+    moveRoles(state.A.id, state.B.id, state.A.roles);
+    moveRoles(state.B.id, state.A.id, state.B.roles);
+
     // 3) 포인트 이동 (순액 정산)
     const aNet = state.B.points - state.A.points; // A가 받는 순액
     if (aNet !== 0) {
@@ -263,4 +308,6 @@ function executeSwap(state, guild) {
     queries.logTransaction.run(A2.id, 'exchange', aNet, A2.balance, `교환 ↔ ${state.B.name}`, null);
     queries.logTransaction.run(B2.id, 'exchange', -aNet, B2.balance, `교환 ↔ ${state.A.name}`, null);
   })();
+
+  return roleMoves;
 }
