@@ -16,8 +16,7 @@ const cache = new Map();
 
 const DEFAULTS = {
   enabled: '1',
-  reward: '300',              // 초대자 보상 (리디노미 후 신단위)
-  chat_threshold: '10',       // 초대된 사람이 이만큼 채팅하면 지급
+  reward: '300',              // 초대자 보상 (초대 즉시 지급, 신단위)
   min_account_age_days: '7',  // 신규계정 어뷰징 방지
 };
 function cfg(key) {
@@ -78,8 +77,12 @@ async function onMemberAdd(member) {
 
     runWithGuild(guild.id, () => {
       const existing = queries.getInviteByInvitee.get(member.id, guild.id);
-      if (existing) return; // 재입장 등 중복 방지
+      if (existing) return; // 재입장 등 중복 방지 (재입장 어뷰징 차단)
       queries.addInvite.run(inviter.id, member.id, guild.id, code || null, tooYoung ? 1 : 0);
+      if (tooYoung) return; // 신규계정(기본 7일 미만)은 기록만, 보상 없음
+      // ── 단순 초대 즉시 보상 ──
+      const rec = queries.getInviteByInvitee.get(member.id, guild.id);
+      if (rec) reward(member.client, guild, member.user, rec);
     });
   } catch (e) {
     console.error('[Invite] onMemberAdd 오류:', e.message);
@@ -95,24 +98,10 @@ function onMemberRemove(member) {
   } catch (e) { /* noop */ }
 }
 
-function onMessage(msg) {
-  try {
-    if (msg.author.bot || !msg.guild) return;
-    if (cfg('enabled') !== '1') return;
-    runWithGuild(msg.guild.id, () => {
-      const rec = queries.getInviteByInvitee.get(msg.author.id, msg.guild.id);
-      if (!rec || rec.rewarded || rec.disqualified) return;
-      const newCount = (rec.chat_count || 0) + 1;
-      queries.setInviteChat.run(newCount, rec.id);
-      const threshold = parseInt(cfg('chat_threshold'), 10) || 10;
-      if (newCount >= threshold) {
-        reward(msg.client, msg.guild, msg.channel, rec);
-      }
-    });
-  } catch (e) { /* noop */ }
-}
+// 초대 보상은 입장 즉시 지급으로 변경됨 — 채팅 카운트 불필요 (index.js 호환용 no-op)
+function onMessage(_msg) { /* no-op */ }
 
-function reward(client, guild, channel, rec) {
+function reward(client, guild, _inviteeUser, rec) {
   try {
     const amount = parseInt(cfg('reward'), 10) || 0;
     // 지급 (초대자 계정 없으면 생성)
@@ -125,14 +114,18 @@ function reward(client, guild, channel, rec) {
     const cntRow = queries.countInvitesByInviter.get(rec.inviter_id, guild.id);
     const total = cntRow ? cntRow.cnt : 1;
 
+    // 공지 채널: welcome_channel 설정 → 시스템 채널
+    const chId = (queries.getSetting.get('welcome_channel') || {}).value;
+    const channel = (chId && guild.channels.cache.get(chId)) || guild.systemChannel || null;
+
     const embed = new EmbedBuilder()
       .setColor(0x22c55e)
       .setTitle('🎉 초대 보상 지급!')
       .setDescription(
-        `<@${rec.inviter_id}> 님이 초대한 <@${rec.invitee_id}> 님이 활동 조건을 달성했어요!\n` +
+        `<@${rec.inviter_id}> 님이 <@${rec.invitee_id}> 님을 초대했어요!\n` +
         `💰 초대 보상 **${amount.toLocaleString()}P** 지급 완료`
       )
-      .setFooter({ text: `누적 초대 성공 ${total}회` })
+      .setFooter({ text: `누적 초대 ${total}회` })
       .setTimestamp();
     channel?.send({ embeds: [embed], allowedMentions: { users: [rec.inviter_id] } }).catch(() => {});
   } catch (e) {
