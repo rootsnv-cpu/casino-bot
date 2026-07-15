@@ -8,7 +8,8 @@ const {
 const { db, queries } = require('../database');
 const lottery = require('../lottery');
 
-const TYPE_LABEL = { general: '일반', timeout: '⏱️ 타임아웃', defense: '🛡️ 방어', admin: '🔒 관리자', lottery: '🎟️ 복권', role_lottery: '🎭 역할복권' };
+const TYPE_LABEL = { general: '일반', timeout: '⏱️ 타임아웃', defense: '🛡️ 방어', admin: '🔒 관리자', lottery: '🎟️ 복권', role_lottery: '🎭 역할복권', unified: '🎰 통합복권' };
+const LOTTERY_TYPES = new Set(['lottery', 'role_lottery', 'unified']);
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -38,11 +39,11 @@ module.exports = {
 
     const lines = items.map(item => {
       const typeLabel = TYPE_LABEL[item.item_type] || item.item_type;
-      if (item.item_type === 'lottery' || item.item_type === 'role_lottery') {
+      if (LOTTERY_TYPES.has(item.item_type)) {
         const rem = lottery.remainingToday(item);
         const remText = rem === Infinity ? '무제한' : `오늘 ${rem}장 남음`;
         let holdersText = '';
-        if (item.item_type === 'role_lottery' && (parseInt(item.role_max_holders) || 0) > 0) {
+        if ((item.item_type === 'role_lottery' || item.item_type === 'unified') && item.role_id && (parseInt(item.role_max_holders) || 0) > 0) {
           holdersText = ` | 👥 ${lottery.countRoleHolders(item.role_id)}/${item.role_max_holders}명`;
         }
         return `**#${item.id}** ${item.name} — ${typeLabel} | **${item.price.toLocaleString()}P** | ${remText}${holdersText}`;
@@ -60,7 +61,7 @@ module.exports = {
       .setTimestamp();
 
     const options = items.slice(0, 25).map(item => {
-      if (item.item_type === 'lottery' || item.item_type === 'role_lottery') {
+      if (LOTTERY_TYPES.has(item.item_type)) {
         const rem = lottery.remainingToday(item);
         return {
           label: item.name,
@@ -258,6 +259,73 @@ module.exports = {
           .setColor(0xa855f7)
           .setTitle('🎭 역할 당첨자 등장!')
           .setDescription(`<@${interaction.user.id}> 님이 **${selectedItem.name}**에서 <@&${res.roleId}> 역할을 획득했어요! 🎉\n만료 <t:${res.expiresAt}:R>`)
+          .setTimestamp();
+        const chRow = queries.getSetting.get('lotto_announce_channel');
+        let targetCh = null;
+        if (chRow && chRow.value) targetCh = await interaction.client.channels.fetch(chRow.value).catch(() => null);
+        if (!targetCh) targetCh = interaction.channel;
+        targetCh?.send({ embeds: [announceEmbed], allowedMentions: { users: [interaction.user.id] } }).catch(() => {});
+      }
+      return;
+    }
+
+    // ── 통합 복권: 한 장에서 탐아권/방어권/역할/꽝 판정 ──
+    if (selectedItem.item_type === 'unified') {
+      const buyer = queries.getUser.get(interaction.user.id);
+      if (!buyer) {
+        await submit.reply({ content: '❌ 미가입 계정입니다.', flags: 64 });
+        return interaction.editReply({ components: [] });
+      }
+      const res = lottery.drawUnified(buyer, selectedItem, qty, interaction.guildId);
+      if (!res.ok) {
+        const msg = res.error === 'daily_limit'
+          ? `❌ 오늘 판매 수량이 거의 소진됐어요. 남은 수량: **${res.remain}장**`
+          : res.error === 'insufficient'
+            ? `❌ 포인트 부족!\n필요: **${res.total.toLocaleString()}P** | 보유: **${buyer.balance.toLocaleString()}P**`
+            : '❌ 구매 처리 중 오류가 발생했어요.';
+        await submit.reply({ content: msg, flags: 64 });
+        return interaction.editReply({ components: [] });
+      }
+
+      // 역할 당첨 시 실제 역할 부여 (재시도 3회 — 실패해도 3분 리컨실러가 자동 재부여)
+      if (res.roleWon) {
+        let granted = false;
+        for (let attempt = 1; attempt <= 3 && !granted; attempt++) {
+          try {
+            const member = await interaction.guild.members.fetch(interaction.user.id);
+            await member.roles.add(res.roleId, '통합복권 역할 당첨');
+            granted = true;
+          } catch (e) {
+            console.error(`[UnifiedLottery] 역할 부여 실패(시도 ${attempt}/3):`, e.code || e.message);
+            if (attempt < 3) await new Promise(r => setTimeout(r, 800 * attempt));
+          }
+        }
+        if (!granted) console.error('[UnifiedLottery] 역할 부여 최종 실패 → 리컨실러가 자동 재부여 예정:', interaction.user.id, res.roleId);
+      }
+
+      const wonLines = [];
+      if (res.timeoutWins > 0) wonLines.push(`⏱️ **${res.tItemName}** ${res.timeoutWins}개`);
+      if (res.defenseWins > 0) wonLines.push(`🛡️ **${res.dItemName}** ${res.defenseWins}개`);
+      if (res.roleWon)         wonLines.push(`🎭 <@&${res.roleId}> 역할 (만료 <t:${res.roleExpiresAt}:R>)`);
+      const won = wonLines.length > 0;
+
+      const selfEmbed = new EmbedBuilder()
+        .setColor(won ? 0x57f287 : 0x6b7280)
+        .setTitle(won ? '🎰 통합복권 당첨!' : '🎰 통합복권 결과')
+        .setDescription(
+          `**${selectedItem.name}** ${qty}장 구매!\n` +
+          (won ? `\n${wonLines.join('\n')}\n` : '\n아쉽게도 전부 꽝이에요... 😢\n') +
+          `\n🎫 꽝 ${res.blanks}장 · 💸 ${res.spent.toLocaleString()}P · 잔액 ${res.balance.toLocaleString()}P`
+        )
+        .setTimestamp();
+      await submit.reply({ embeds: [selfEmbed], flags: 64 });
+      interaction.editReply({ content: '✅ 처리 완료!', embeds: [], components: [] }).catch(() => {});
+
+      if (won) {
+        const announceEmbed = new EmbedBuilder()
+          .setColor(0xa855f7)
+          .setTitle('🎰 통합복권 당첨자 등장!')
+          .setDescription(`<@${interaction.user.id}> 님이 **${selectedItem.name}** ${qty}장에서 당첨됐어요! 🎉\n\n${wonLines.join('\n')}`)
           .setTimestamp();
         const chRow = queries.getSetting.get('lotto_announce_channel');
         let targetCh = null;

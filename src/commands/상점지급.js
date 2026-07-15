@@ -159,6 +159,48 @@ module.exports = {
       return;
     }
 
+    // ── 통합복권: 지급 즉시 자동 추첨 (탐아권/방어권/역할/꽝) ──
+    if (item.item_type === 'unified') {
+      if (!interaction.guild) return interaction.editReply('❌ 통합복권은 서버 안에서만 지급 가능합니다.');
+      const res = lottery.drawUnified(user, item, qty, interaction.guildId, { free: true });
+      if (!res.ok) {
+        return interaction.editReply(res.error === 'daily_limit'
+          ? `❌ 오늘 판매 한정 수량 초과! 남은 수량: **${res.remain}장** (관리자패널 🔄 복권 리필로 충전 가능)`
+          : '❌ 처리 중 오류가 발생했어요.');
+      }
+      if (res.roleWon) {
+        try {
+          const member = await interaction.guild.members.fetch(target.id);
+          await member.roles.add(res.roleId, '통합복권 지급 자동사용 당첨');
+        } catch (e) { console.error('[UnifiedLottery] 역할 부여 실패(상점지급):', e.message); }
+      }
+      const wonLines = [];
+      if (res.timeoutWins > 0) wonLines.push(`⏱️ **${res.tItemName}** ${res.timeoutWins}개`);
+      if (res.defenseWins > 0) wonLines.push(`🛡️ **${res.dItemName}** ${res.defenseWins}개`);
+      if (res.roleWon)         wonLines.push(`🎭 <@&${res.roleId}> 역할 (만료 <t:${res.roleExpiresAt}:R>)`);
+      const won = wonLines.length > 0;
+      const embed = new EmbedBuilder()
+        .setColor(won ? 0x57f287 : 0x6b7280)
+        .setTitle(won ? '🎰 통합복권 지급 · 당첨!' : '🎰 통합복권 지급 · 자동 추첨 완료')
+        .setDescription(
+          `<@${target.id}> 님에게 **${item.name}** ${qty}장 지급 → 즉시 추첨!\n` +
+          (won ? `\n${wonLines.join('\n')}\n` : '\n아쉽게도 전부 꽝이에요... 😢\n') +
+          `\n🎫 꽝 ${res.blanks}장`
+        )
+        .setFooter({ text: `지급자: ${interaction.user.tag} · 🔒 봇 소유자 전용` })
+        .setTimestamp();
+      await interaction.editReply({ embeds: [embed] });
+      if (won) {
+        const announceEmbed = new EmbedBuilder()
+          .setColor(0xa855f7)
+          .setTitle('🎰 통합복권 당첨자 등장!')
+          .setDescription(`<@${target.id}> 님이 **${item.name}** ${qty}장에서 당첨됐어요! 🎉\n\n${wonLines.join('\n')}`)
+          .setTimestamp();
+        await announceWin(interaction, target.id, announceEmbed);
+      }
+      return;
+    }
+
     const existing = queries.getInventoryItem.get(target.id, item.id);
     if (existing) {
       db.prepare('UPDATE user_inventory SET quantity = quantity + ? WHERE discord_id = ? AND item_id = ?')

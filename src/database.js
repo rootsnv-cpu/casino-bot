@@ -591,6 +591,16 @@ function buildGameQueries(db) {
     updateRoleLotteryMeta: db.prepare(`UPDATE shop_items SET
                             role_id = ?, role_win_chance = ?, role_days = ?, role_max_stack = ?, lotto_daily_limit = ?, role_max_holders = ?
                             WHERE id = ?`),
+    // Unified Lottery (통합복권: 탐아권/방어권/역할/꽝 한 장에서)
+    addUnifiedLotteryItem: db.prepare(`INSERT INTO shop_items
+                            (name, description, price, item_type, stock, is_enabled,
+                             lotto_timeout_chance, lotto_defense_chance, lotto_timeout_item, lotto_defense_item, lotto_daily_limit,
+                             role_id, role_win_chance, role_days, role_max_stack, role_max_holders)
+                            VALUES (?, ?, ?, 'unified', -1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    updateUnifiedLotteryMeta: db.prepare(`UPDATE shop_items SET
+                            lotto_timeout_chance = ?, lotto_defense_chance = ?, lotto_timeout_item = ?, lotto_defense_item = ?, lotto_daily_limit = ?,
+                            role_id = ?, role_win_chance = ?, role_days = ?, role_max_stack = ?, role_max_holders = ?
+                            WHERE id = ?`),
     countActiveRoleHolders: db.prepare("SELECT COUNT(*) AS cnt FROM role_grants WHERE role_id = ? AND expires_at > ?"),
     // Role Grants
     getRoleGrant:         db.prepare("SELECT * FROM role_grants WHERE discord_id = ? AND role_id = ?"),

@@ -10,6 +10,9 @@ const TYPE_LABEL = {
   timeout: '⏱️ 타임아웃',
   defense: '🛡️ 방어',
   admin:   '🔒 관리자',
+  lottery: '🎟️ 복권',
+  role_lottery: '🎭 역할복권',
+  unified: '🎰 통합복권',
 };
 
 function isAdmin(interaction) {
@@ -84,6 +87,22 @@ module.exports = {
         .addIntegerOption(o => o.setName('최대인원').setDescription('역할 동시 보유 정원 (0=무제한)').setRequired(false).setMinValue(0))
         .addStringOption(o => o.setName('설명').setDescription('복권 설명').setRequired(false))
       )
+      .addSubcommand(sub => sub
+        .setName('통합복권')
+        .setDescription('통합 복권 추가 (한 장에서 탐아권/방어권/역할 모두 당첨 가능)')
+        .addStringOption(o => o.setName('이름').setDescription('복권 이름').setRequired(true))
+        .addIntegerOption(o => o.setName('가격').setDescription('1장 가격 (P)').setRequired(true).setMinValue(1))
+        .addNumberOption(o => o.setName('탐아권확률').setDescription('탐아권 당첨 % (0~100, 미입력=0)').setRequired(false).setMinValue(0).setMaxValue(100))
+        .addIntegerOption(o => o.setName('탐아권번호').setDescription('당첨 시 지급할 탐아권 아이템 번호').setRequired(false).setMinValue(1))
+        .addNumberOption(o => o.setName('방어권확률').setDescription('방어권 당첨 % (0~100, 미입력=0)').setRequired(false).setMinValue(0).setMaxValue(100))
+        .addIntegerOption(o => o.setName('방어권번호').setDescription('당첨 시 지급할 방어권 아이템 번호').setRequired(false).setMinValue(1))
+        .addRoleOption(o => o.setName('역할').setDescription('당첨 시 부여할 역할').setRequired(false))
+        .addNumberOption(o => o.setName('역할확률').setDescription('역할 당첨 % (0~100, 미입력=0)').setRequired(false).setMinValue(0).setMaxValue(100))
+        .addIntegerOption(o => o.setName('지속일').setDescription('역할 지속 일수 (기본 7)').setRequired(false).setMinValue(1))
+        .addIntegerOption(o => o.setName('최대인원').setDescription('역할 동시 보유 정원 (0=무제한)').setRequired(false).setMinValue(0))
+        .addIntegerOption(o => o.setName('하루한정').setDescription('서버 전체 하루 판매 한도 (0=무제한)').setRequired(false).setMinValue(0))
+        .addStringOption(o => o.setName('설명').setDescription('복권 설명').setRequired(false))
+      )
     )
 
     // ── 수정 ──
@@ -156,6 +175,25 @@ module.exports = {
       .addIntegerOption(o => o.setName('하루한정').setDescription('하루 판매 한도 (0=무제한)').setRequired(false).setMinValue(0))
       .addIntegerOption(o => o.setName('최대인원').setDescription('역할 동시 보유 정원 (0=무제한)').setRequired(false).setMinValue(0))
       .addBooleanOption(o => o.setName('활성화').setDescription('활성(true)/비활성(false)').setRequired(false))
+    )
+
+    // ── 통합복권수정 ──
+    .addSubcommand(sub => sub
+      .setName('통합복권수정')
+      .setDescription('기존 통합복권 수정 (확률/물품/역할/하루한정/활성화)')
+      .addIntegerOption(o => o.setName('번호').setDescription('통합복권 아이템 번호').setRequired(true).setMinValue(1))
+      .addStringOption(o => o.setName('이름').setDescription('새 이름').setRequired(false))
+      .addIntegerOption(o => o.setName('가격').setDescription('새 가격 (P)').setRequired(false).setMinValue(1))
+      .addNumberOption(o => o.setName('탐아권확률').setDescription('탐아권 당첨 % (0~100)').setRequired(false).setMinValue(0).setMaxValue(100))
+      .addIntegerOption(o => o.setName('탐아권번호').setDescription('탐아권 아이템 번호').setRequired(false).setMinValue(1))
+      .addNumberOption(o => o.setName('방어권확률').setDescription('방어권 당첨 % (0~100)').setRequired(false).setMinValue(0).setMaxValue(100))
+      .addIntegerOption(o => o.setName('방어권번호').setDescription('방어권 아이템 번호').setRequired(false).setMinValue(1))
+      .addRoleOption(o => o.setName('역할').setDescription('부여할 역할').setRequired(false))
+      .addNumberOption(o => o.setName('역할확률').setDescription('역할 당첨 % (0~100)').setRequired(false).setMinValue(0).setMaxValue(100))
+      .addIntegerOption(o => o.setName('지속일').setDescription('역할 지속 일수').setRequired(false).setMinValue(1))
+      .addIntegerOption(o => o.setName('최대인원').setDescription('역할 정원 (0=무제한)').setRequired(false).setMinValue(0))
+      .addIntegerOption(o => o.setName('하루한정').setDescription('하루 판매 한도 (0=무제한)').setRequired(false).setMinValue(0))
+      .addBooleanOption(o => o.setName('활성화').setDescription('활성(true)/비활성(false)').setRequired(false))
     ),
 
   async execute(interaction) {
@@ -208,6 +246,46 @@ module.exports = {
       return interaction.editReply(
         `✅ 역할복권 추가 완료!\n**#${result.lastInsertRowid}. ${name}** — 🎭 역할복권 | **${price.toLocaleString()}P**\n` +
         `└ 역할 <@&${role.id}> · 당첨 ${chance}% · ${days}일 · 최대 ${maxStack}회 누적 · 하루한정 ${daily === 0 ? '무제한' : daily + '장'} · 정원 ${maxHolders === 0 ? '무제한' : maxHolders + '명'}`
+      );
+    }
+
+    // ─── 추가: 통합복권 ───
+    if (group === '추가' && sub === '통합복권') {
+      const name    = interaction.options.getString('이름');
+      const price   = interaction.options.getInteger('가격');
+      const tChance = interaction.options.getNumber('탐아권확률') ?? 0;
+      const dChance = interaction.options.getNumber('방어권확률') ?? 0;
+      const rChance = interaction.options.getNumber('역할확률') ?? 0;
+      const tItem   = interaction.options.getInteger('탐아권번호') ?? 0;
+      const dItem   = interaction.options.getInteger('방어권번호') ?? 0;
+      const role    = interaction.options.getRole('역할');
+      const days       = interaction.options.getInteger('지속일') ?? 7;
+      const maxHolders = interaction.options.getInteger('최대인원') ?? 0;
+      const daily      = interaction.options.getInteger('하루한정') ?? 0;
+      const desc       = interaction.options.getString('설명') || '';
+
+      if (tChance + dChance + rChance > 100) {
+        return interaction.editReply(`❌ 확률 합이 100%를 넘을 수 없어요. (탐아권 ${tChance}% + 방어권 ${dChance}% + 역할 ${rChance}% = ${tChance + dChance + rChance}%)`);
+      }
+      if (tChance <= 0 && dChance <= 0 && rChance <= 0) {
+        return interaction.editReply('❌ 탐아권/방어권/역할 확률 중 하나 이상은 0보다 커야 해요.');
+      }
+      const items = queries.getAllShopItems.all();
+      if (tChance > 0) {
+        if (!tItem) return interaction.editReply('❌ 탐아권확률이 있으면 **탐아권번호**를 입력하세요.');
+        if (!items.find(i => i.id === tItem)) return interaction.editReply(`❌ 탐아권 아이템 **#${tItem}**이(가) 없습니다.`);
+      }
+      if (dChance > 0) {
+        if (!dItem) return interaction.editReply('❌ 방어권확률이 있으면 **방어권번호**를 입력하세요.');
+        if (!items.find(i => i.id === dItem)) return interaction.editReply(`❌ 방어권 아이템 **#${dItem}**이(가) 없습니다.`);
+      }
+      if (rChance > 0 && !role) return interaction.editReply('❌ 역할확률이 있으면 **역할**을 선택하세요.');
+
+      const roleId = role ? role.id : null;
+      const result = queries.addUnifiedLotteryItem.run(name, desc, price, tChance, dChance, tItem, dItem, daily, roleId, rChance, days, 1, maxHolders);
+      return interaction.editReply(
+        `✅ 통합복권 추가 완료!\n**#${result.lastInsertRowid}. ${name}** — 🎰 통합복권 | **${price.toLocaleString()}P**\n` +
+        `└ 탐아권 ${tChance}%${tItem ? ` (#${tItem})` : ''} · 방어권 ${dChance}%${dItem ? ` (#${dItem})` : ''} · 역할 ${rChance}%${roleId ? ` (<@&${roleId}>, ${days}일, 정원 ${maxHolders === 0 ? '무제한' : maxHolders + '명'})` : ''} · 하루한정 ${daily === 0 ? '무제한' : daily + '장'}`
       );
     }
 
@@ -370,6 +448,42 @@ module.exports = {
       return interaction.editReply(
         `✅ **#${id}. ${name}** 역할복권 수정 완료!\n` +
         `└ **${price.toLocaleString()}P** · <@&${roleId}> · 당첨 ${chance}% · ${days}일 · 최대 ${maxStack}회 · 하루한정 ${daily === 0 ? '무제한' : daily + '장'} · 정원 ${maxHolders === 0 ? '무제한' : maxHolders + '명'} · ${active ? '활성 ✅' : '비활성 ❌'}`
+      );
+    }
+
+    // ─── 통합복권수정 ───
+    if (sub === '통합복권수정') {
+      const id    = interaction.options.getInteger('번호');
+      const items = queries.getAllShopItems.all();
+      const item  = items.find(i => i.id === id);
+      if (!item) return interaction.editReply(`❌ **${id}번** 아이템이 없습니다.`);
+      if (item.item_type !== 'unified') return interaction.editReply(`❌ **#${id}**는 통합복권이 아닙니다. (타입: ${item.item_type})`);
+
+      const name    = interaction.options.getString('이름')       ?? item.name;
+      const price   = interaction.options.getInteger('가격')       ?? item.price;
+      const tChance = interaction.options.getNumber('탐아권확률')  ?? item.lotto_timeout_chance;
+      const dChance = interaction.options.getNumber('방어권확률')  ?? item.lotto_defense_chance;
+      const rChance = interaction.options.getNumber('역할확률')    ?? item.role_win_chance;
+      const tItem   = interaction.options.getInteger('탐아권번호') ?? item.lotto_timeout_item;
+      const dItem   = interaction.options.getInteger('방어권번호') ?? item.lotto_defense_item;
+      const role    = interaction.options.getRole('역할');
+      const roleId  = role ? role.id : item.role_id;
+      const days       = interaction.options.getInteger('지속일')   ?? item.role_days;
+      const maxHolders = interaction.options.getInteger('최대인원') ?? (item.role_max_holders || 0);
+      const daily      = interaction.options.getInteger('하루한정') ?? item.lotto_daily_limit;
+      const active     = interaction.options.getBoolean('활성화')   ?? (item.is_enabled === 1);
+
+      const sum = (tChance || 0) + (dChance || 0) + (rChance || 0);
+      if (sum > 100) {
+        return interaction.editReply(`❌ 확률 합이 100%를 넘을 수 없어요. (${tChance}% + ${dChance}% + ${rChance}% = ${sum}%)`);
+      }
+      db.transaction(() => {
+        queries.updateUnifiedLotteryMeta.run(tChance, dChance, tItem, dItem, daily, roleId, rChance, days, item.role_max_stack || 1, maxHolders, id);
+        db.prepare('UPDATE shop_items SET name = ?, price = ?, is_enabled = ? WHERE id = ?').run(name, price, active ? 1 : 0, id);
+      })();
+      return interaction.editReply(
+        `✅ **#${id}. ${name}** 통합복권 수정 완료!\n` +
+        `└ **${price.toLocaleString()}P** · 탐아권 ${tChance}%${tItem ? ` (#${tItem})` : ''} · 방어권 ${dChance}%${dItem ? ` (#${dItem})` : ''} · 역할 ${rChance}%${roleId ? ` (<@&${roleId}>, ${days}일)` : ''} · 하루한정 ${daily === 0 ? '무제한' : daily + '장'} · ${active ? '활성 ✅' : '비활성 ❌'}`
       );
     }
 
