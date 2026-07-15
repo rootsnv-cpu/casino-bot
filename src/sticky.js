@@ -24,7 +24,7 @@ function buildStickyEmbed() {
     .addFields(
       {
         name: '🪙 /뽀찌',
-        value: '하루 최대 **5회** · 회당 **30,000P** 무료 지급!',
+        value: '하루 최대 **5회** · 회당 **300P** 무료 지급!',
         inline: false,
       },
       {
