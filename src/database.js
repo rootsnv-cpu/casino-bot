@@ -376,7 +376,7 @@ function initGameSchema(db) {
   // RNG 바카라 게임 row 초기 삽입
   db.prepare(`
     INSERT OR IGNORE INTO prag_games (game_id, name, table_key, game_type, min_bet, max_bet, commission)
-    VALUES ('rng-baccarat-1', 'RNG 바카라', 'rng-1', 'baccarat', 1000, 5000000, 0.05)
+    VALUES ('rng-baccarat-1', 'RNG 바카라', 'rng-1', 'baccarat', 500, 5000000, 0.05)
   `).run();
 }
 

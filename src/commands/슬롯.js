@@ -16,7 +16,7 @@ function nextFairLine(uid) {
   return `🔒 Provably Fair · 다음 스핀 서버해시 ${f.serverSeedHash.slice(0, 16)}… · 클라 ${f.clientSeed} · #${f.nonce}`;
 }
 
-const MIN_BET = 1;
+const MIN_BET = 10;
 const MAX_BET = 10000;
 const MAX_PAYOUT = 5000000; // 유닛당 지급 상한 500만P
 const MAX_MULT = 5000;        // 유닛당 배당 캡 x5000

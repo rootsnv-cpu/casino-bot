@@ -27,7 +27,7 @@ module.exports = {
       .addStringOption(o => o.setName('game_id').setDescription('게임 ID (임의 식별자)').setRequired(true))
       .addStringOption(o => o.setName('name').setDescription('게임 이름').setRequired(true))
       .addStringOption(o => o.setName('table_key').setDescription('PP 테이블 키 (숫자)').setRequired(true))
-      .addIntegerOption(o => o.setName('min_bet').setDescription('최소 배팅 (기본 1000P)').setRequired(false))
+      .addIntegerOption(o => o.setName('min_bet').setDescription('최소 배팅 (기본 500P)').setRequired(false))
       .addIntegerOption(o => o.setName('max_bet').setDescription('최대 배팅 (기본 5000000P)').setRequired(false))
     )
     .addSubcommand(s => s
@@ -220,7 +220,7 @@ module.exports = {
       const gameId   = interaction.options.getString('game_id');
       const name     = interaction.options.getString('name');
       const tableKey = interaction.options.getString('table_key');
-      const minBet   = interaction.options.getInteger('min_bet') || 1000;
+      const minBet   = interaction.options.getInteger('min_bet') || 500;
       const maxBet   = interaction.options.getInteger('max_bet') || 5000000;
       db.prepare('INSERT OR REPLACE INTO prag_games (game_id, name, table_key, min_bet, max_bet) VALUES (?, ?, ?, ?, ?)').run(gameId, name, tableKey, minBet, maxBet);
       poller.addTable(gameId);

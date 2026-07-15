@@ -48,7 +48,7 @@ module.exports = {
     .setName('로또')
     .setDescription('로또를 구매하고 긁어서 상금을 받으세요!')
     .addIntegerOption(o =>
-      o.setName('금액').setDescription('장당 베팅 금액 (P)').setRequired(true).setMinValue(1)
+      o.setName('금액').setDescription('장당 베팅 금액 (P)').setRequired(true).setMinValue(10)
     )
     .addIntegerOption(o =>
       o.setName('수량').setDescription('구매 장수 (기본 1, 최대 20)').setRequired(false).setMinValue(1).setMaxValue(20)

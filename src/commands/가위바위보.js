@@ -25,7 +25,7 @@ module.exports = {
     .setName('가위바위보')
     .setDescription('다른 유저 또는 봇과 1:1 베팅 가위바위보')
     .addUserOption(o => o.setName('상대').setDescription('도전할 유저 (봇 선택 시 봇 대전)').setRequired(true))
-    .addIntegerOption(o => o.setName('금액').setDescription('베팅 금액 (P)').setRequired(true).setMinValue(100)),
+    .addIntegerOption(o => o.setName('금액').setDescription('베팅 금액 (P)').setRequired(true).setMinValue(10)),
 
   async execute(interaction) {
     try { await interaction.deferReply(); } catch { return; }

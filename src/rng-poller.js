@@ -93,7 +93,7 @@ class RngPoller extends EventEmitter {
       bettingOpen:  this._bettingOpen,
       currentRound: this._currentRound,
       gameType:     'baccarat',
-      minBet:       1000,
+      minBet:       500,
       maxBet:       5000000,
     };
   }

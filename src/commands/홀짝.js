@@ -26,7 +26,7 @@ module.exports = {
     .setName('홀짝')
     .setDescription('주사위 두 개 합의 홀/짝을 맞히면 1.95배!')
     .addIntegerOption(o =>
-      o.setName('금액').setDescription('베팅 금액 (P)').setRequired(true).setMinValue(1)
+      o.setName('금액').setDescription('베팅 금액 (P)').setRequired(true).setMinValue(10)
     ),
 
   async execute(interaction) {

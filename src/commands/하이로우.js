@@ -116,7 +116,7 @@ module.exports = {
     .setName('하이로우')
     .setDescription('다음 카드가 같거나 높을지/낮을지! 같은 숫자도 승리, 캐시아웃 타이밍이 생명')
     .addIntegerOption(o =>
-      o.setName('금액').setDescription('베팅 금액 (P)').setRequired(true).setMinValue(1).setMaxValue(10000)
+      o.setName('금액').setDescription('베팅 금액 (P)').setRequired(true).setMinValue(10).setMaxValue(10000)
     ),
 
   async execute(interaction) {

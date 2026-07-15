@@ -20,7 +20,7 @@ module.exports = {
       .setName('\uAE08\uC561')
       .setDescription('\uBCA0\uD305 \uAE08\uC561 (P)')
       .setRequired(true)
-      .setMinValue(1)
+      .setMinValue(10)
     ),
 
   async execute(interaction) {

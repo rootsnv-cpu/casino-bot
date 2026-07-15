@@ -611,7 +611,7 @@ client.on('interactionCreate', async interaction => {
         const user = queries.getUser.get(interaction.user.id);
         if (!user) { await interaction.reply({ content: '❌ 계정이 없습니다. `/register`로 먼저 가입하세요.', flags: 64 }).catch(() => {}); return; }
         const game   = queries.getPragGame.get(gameId);
-        const minBet = game ? game.min_bet : 1000;
+        const minBet = game ? game.min_bet : 500;
         const maxBet = game ? game.max_bet : 5000000;
         const modal = new ModalBuilder()
           .setCustomId(`modal|${betType}|${gameId}`)
