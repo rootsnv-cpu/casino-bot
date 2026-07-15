@@ -5,16 +5,23 @@ const path = require('path');
 
 const GIF_PATH = path.join(__dirname, '../../assets/해.gif');
 
-const HAE_WHITELIST = '1476855845454217399'; // 단독 사용자 화이트리스트
+// 해 사용 화이트리스트 (/해·!해 공유)
+const HAE_WHITELIST = new Set([
+  '1476855845454217399', // 오너
+  '1513191828629884981',
+  '1220722215293550644',
+  '444770674708316160',
+]);
 const HAE_COOLDOWN_MS = 60_000;              // 쿨타임 1분 (!해와 공유: client._haeLastUse)
 
 module.exports = {
+  HAE_WHITELIST,
   data: new SlashCommandBuilder()
     .setName('해')
     .setDescription('세상이 갈라집니다'),
 
   async execute(interaction) {
-    if (interaction.user.id !== HAE_WHITELIST) {
+    if (!HAE_WHITELIST.has(interaction.user.id)) {
       return interaction.reply({ content: '❌ 사용 권한이 없습니다.', flags: 64 }).catch(() => {});
     }
 

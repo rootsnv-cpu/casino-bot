@@ -111,7 +111,8 @@ module.exports = {
     // ── 역할복권: 지급 즉시 자동 추첨 + 당첨 시 역할 부여 ──
     if (item.item_type === 'role_lottery') {
       if (!interaction.guild) return interaction.editReply('❌ 역할복권은 서버 안에서만 지급 가능합니다.');
-      const res = lottery.drawRole(user, item, qty, interaction.guildId, { free: true });
+      const tMemberR = await interaction.guild.members.fetch(target.id).catch(() => null);
+      const res = lottery.drawRole(user, item, qty, interaction.guildId, { free: true, isAdmin: tMemberR?.permissions?.has('Administrator') || false });
       if (!res.ok) {
         const msg = res.error === 'daily_limit'
           ? `❌ 오늘 판매 한정 수량 초과! 남은 수량: **${res.remain}장** (관리자패널 🔄 복권 리필로 충전 가능)`
@@ -162,7 +163,8 @@ module.exports = {
     // ── 통합복권: 지급 즉시 자동 추첨 (탐아권/방어권/역할/꽝) ──
     if (item.item_type === 'unified') {
       if (!interaction.guild) return interaction.editReply('❌ 통합복권은 서버 안에서만 지급 가능합니다.');
-      const res = lottery.drawUnified(user, item, qty, interaction.guildId, { free: true });
+      const tMemberU = await interaction.guild.members.fetch(target.id).catch(() => null);
+      const res = lottery.drawUnified(user, item, qty, interaction.guildId, { free: true, isAdmin: tMemberU?.permissions?.has('Administrator') || false });
       if (!res.ok) {
         return interaction.editReply(res.error === 'daily_limit'
           ? `❌ 오늘 판매 한정 수량 초과! 남은 수량: **${res.remain}장** (관리자패널 🔄 복권 리필로 충전 가능)`

@@ -140,7 +140,8 @@ function drawRole(user, item, qty, guildId, opts = {}) {
       const base = (existing && existing.expires_at > now) ? existing.expires_at : now;
       const cap  = now + maxStack * days * 86400;
       expiresAt  = Math.min(base + wins * days * 86400, cap);
-      queries.upsertRoleGrant.run(user.discord_id, item.role_id, guildId, expiresAt);
+      // 관리자는 카운팅 제외: 역할은 부여하되 role_grants 기록 생략
+      if (!opts.isAdmin) queries.upsertRoleGrant.run(user.discord_id, item.role_id, guildId, expiresAt);
     }
   });
   give();
@@ -220,7 +221,8 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
       if (b.t === 'role' && b._won) {
         const days = parseInt(b.days) || 7;
         const exp  = nowSec + days * 86400;
-        queries.upsertRoleGrant.run(user.discord_id, b.role, guildId, exp);
+        // 관리자는 카운팅 제외: 디스코드 역할은 부여하되 role_grants 기록 생략(정원/보유수 미포함)
+        if (!opts.isAdmin) queries.upsertRoleGrant.run(user.discord_id, b.role, guildId, exp);
         roleWins.push({ role: b.role, expiresAt: exp });
       }
     }

@@ -400,7 +400,7 @@ client.on('messageCreate', msg => {
       const target  = msg.mentions.users.first();
 
       if (cmd === '!해') {
-        if (msg.author.id !== OWNER_ID) return; // 화이트리스트: 단독 유저
+        if (!require('./src/commands/해').HAE_WHITELIST.has(msg.author.id)) return; // 해 화이트리스트 (/해와 공유)
         const haeRemain = 60_000 - (Date.now() - (msg.client._haeLastUse || 0));
         if (haeRemain > 0) { await msg.reply('⏳ 해 쿨타임 **' + Math.ceil(haeRemain / 1000) + '초** 남았습니다.').catch(() => {}); return; }
         const { EmbedBuilder, AttachmentBuilder } = require('discord.js');

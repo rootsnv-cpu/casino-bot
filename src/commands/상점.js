@@ -193,7 +193,8 @@ module.exports = {
         await submit.reply({ content: '❌ 미가입 계정입니다.', flags: 64 });
         return interaction.editReply({ components: [] });
       }
-      const res = lottery.drawRole(buyer, selectedItem, qty, interaction.guildId);
+      const isAdmin = interaction.member?.permissions?.has('Administrator') || false;
+      const res = lottery.drawRole(buyer, selectedItem, qty, interaction.guildId, { isAdmin });
       if (!res.ok) {
         // 정원 마감: 전체채팅 공개 안내
         if (res.error === 'role_full') {
@@ -276,7 +277,8 @@ module.exports = {
         await submit.reply({ content: '❌ 미가입 계정입니다.', flags: 64 });
         return interaction.editReply({ components: [] });
       }
-      const res = lottery.drawUnified(buyer, selectedItem, qty, interaction.guildId);
+      const isAdmin = interaction.member?.permissions?.has('Administrator') || false;
+      const res = lottery.drawUnified(buyer, selectedItem, qty, interaction.guildId, { isAdmin });
       if (!res.ok) {
         const msg = res.error === 'daily_limit'
           ? `❌ 오늘 판매 수량이 거의 소진됐어요. 남은 수량: **${res.remain}장**`
