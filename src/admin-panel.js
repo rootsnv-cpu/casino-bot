@@ -145,6 +145,7 @@ class AdminPanel {
         new ButtonBuilder().setCustomId('ap_horse_stop').setLabel('🛑 경마 정지').setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId('ap_horse_cfg').setLabel('🏇 경마 설정').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('ap_slot_rtp').setLabel('🎛️ 슬롯 RTP').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('ap_jackpot_drop').setLabel('🎁 잭팟 드랍').setStyle(ButtonStyle.Secondary),
       ),
       // ── 5행: 출석 보너스 / 셀프대출 ──
       new ActionRowBuilder().addComponents(

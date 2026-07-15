@@ -1933,6 +1933,7 @@ async function handleAdminPanelButton(interaction, customId) {
     ap_payback_cfg:  () => makeModal('payback_cfg',  '💸 페이백 설정',    [{ id: 'enabled', label: '자동지급 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'hour', label: '지급 시각 (KST 0~23시)', placeholder: '10', required: false }, { id: 'cap', label: '페이백 최대 한도 (P)', placeholder: '5000000', required: false }]),
     ap_comp_cfg:     () => makeModal('comp_cfg',     '💎 롤링 콤프 설정',  [{ id: 'enabled', label: '자동지급 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'rate', label: '콤프율 % (예: 3)', placeholder: '3', required: false }, { id: 'hour', label: '지급 시각 시 (KST 0~23)', placeholder: '10', required: false }, { id: 'minute', label: '지급 시각 분 (0~59)', placeholder: '30', required: false }]),
     ap_jackpot_cfg:  () => makeModal('jackpot_cfg',  '🎰 채팅 잭팟 설정', [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'chance', label: '당첨 확률 % (예: 2)', placeholder: '2', required: false }, { id: 'min', label: '최소 당첨금 (P)', placeholder: '1', required: false }, { id: 'max', label: '최대 당첨금 (P)', placeholder: '1000', required: false }, { id: 'cooldown', label: '쿨다운 (초)', placeholder: '60', required: false }]),
+    ap_jackpot_drop: () => makeModal('jackpot_drop', '🎁 잭팟 아이템 드랍', [{ id: 'timeout', label: '탐아권 1분 드랍 확률 % (0=끄기)', placeholder: '예: 10', required: false }, { id: 'defense', label: '방어권 1분 드랍 확률 % (0=끄기)', placeholder: '예: 10', required: false }]),
     ap_lotto_refill: () => makeModal('lotto_refill', '🔄 복권 리필',      [{ id: 'itemId', label: '복권 번호 (🎟️ 복권 현황 참고)', placeholder: '예: 18' }, { id: 'qty', label: '리필 수량 (비우면 오늘 판매량 전량 리셋)', placeholder: '예: 50', required: false }]),
     ap_boost_cfg:    () => makeModal('boost_cfg',    '⚡ 부스트 설정',     [{ id: 'cost', label: '사용 비용 (P)', placeholder: '10000', required: false }, { id: 'mult', label: '적립 배율 (예: 3)', placeholder: '3', required: false }, { id: 'hours', label: '지속 시간 (시간)', placeholder: '24', required: false }]),
     ap_bankloan_cfg: () => makeModal('bankloan_cfg', '🏦 셀프대출 설정',   [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'amount', label: '기본 대출금액 (P, 3등급 기준)', placeholder: '100000', required: false }, { id: 'rate', label: '기본 일이자율 % (예: 1)', placeholder: '1', required: false }, { id: 'autorepay', label: '자동상환 비율 % (잭팟/범프/출석)', placeholder: '50', required: false }, { id: 'duedays', label: '상환 권장기한 (일, 초과 시 연체)', placeholder: '14', required: false }]),
@@ -2629,6 +2630,20 @@ async function handleAdminPanelModal(interaction, rawId) {
       `✅ 잭팟 설정 — ${enOn} | 확률 **${(parseFloat(g('chat_jackpot_chance') || '0.02') * 100).toFixed(2)}%** | ` +
       `${parseInt(g('chat_jackpot_min') || '1').toLocaleString()}~${parseInt(g('chat_jackpot_max') || '1000').toLocaleString()}P | ` +
       `쿨다운 ${Math.round(parseInt(g('chat_jackpot_cooldown_ms') || '60000') / 1000)}초`
+    );
+  }
+
+  // ── 🎁 잭팟 아이템 드랍 설정 ──
+  if (type === 'jackpot_drop') {
+    const t = parseFloat(get('timeout'));
+    if (get('timeout') !== '' && Number.isFinite(t) && t >= 0) queries.setSetting.run('jackpot_timeout_chance', String(t));
+    const d = parseFloat(get('defense'));
+    if (get('defense') !== '' && Number.isFinite(d) && d >= 0) queries.setSetting.run('jackpot_defense_chance', String(d));
+    const g = k => { const r = queries.getSetting.get(k); return r ? r.value : '0'; };
+    return interaction.editReply(
+      `✅ 잭팟 아이템 드랍 설정 — 잭팟 당첨 시 추가 확률\n` +
+      `⏱️ 탐아권 1분 **${parseFloat(g('jackpot_timeout_chance') || '0')}%** · 🛡️ 방어권 1분 **${parseFloat(g('jackpot_defense_chance') || '0')}%**\n` +
+      `(각각 독립 판정 · 0%면 꺼짐)`
     );
   }
 

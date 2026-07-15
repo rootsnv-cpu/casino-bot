@@ -126,6 +126,7 @@ class RewardManager {
       const amount      = Math.floor(baseAmount * jackpotMult);
 
       this._givePoints(discordId, message.author.username, amount, 'chat_jackpot', '채팅 잭팟 당첨');
+      this._tryItemDrop(message, discordId); // 잭팟 당첨 시 특별 확률로 탐아권/방어권 드랍
 
       // 셀프 대출 자동 상환 (당첨금의 설정 비율)
       const bankLoanMod = require('./bank-loan');
@@ -226,6 +227,46 @@ class RewardManager {
       if (type === 'chat_jackpot') chargeGameTax(db, queries, discordId, finalAmount);
     } catch (e) {
       console.error('[Reward] 포인트 지급 실패:', e.message);
+    }
+  }
+
+  // ─── 잭팟 특별 드랍: 당첨 시 낮은 확률로 1분 탐아권/방어권 지급 (파밍용) ───
+  //   설정: jackpot_timeout_chance / jackpot_defense_chance (%, 0=끄기) — 각각 독립 판정
+  _tryItemDrop(message, discordId) {
+    try {
+      const tChance = parseFloat((queries.getSetting.get('jackpot_timeout_chance') || {}).value) || 0;
+      const dChance = parseFloat((queries.getSetting.get('jackpot_defense_chance') || {}).value) || 0;
+      if (tChance <= 0 && dChance <= 0) return;
+      if (!queries.getUser.get(discordId)) return; // 미가입 스킵
+
+      const giveItem = (row) => {
+        if (!row) return null;
+        const ex = db.prepare('SELECT quantity FROM user_inventory WHERE discord_id = ? AND item_id = ?').get(discordId, row.id);
+        if (ex) db.prepare('UPDATE user_inventory SET quantity = quantity + 1 WHERE discord_id = ? AND item_id = ?').run(discordId, row.id);
+        else    db.prepare('INSERT INTO user_inventory (discord_id, item_id, quantity) VALUES (?, ?, 1)').run(discordId, row.id);
+        return row.name;
+      };
+
+      const drops = [];
+      if (tChance > 0 && Math.random() * 100 < tChance) {
+        const it = db.prepare("SELECT id, name FROM shop_items WHERE item_type = 'timeout' AND duration_minutes = 1 AND (duration_seconds = 0 OR duration_seconds IS NULL) ORDER BY id LIMIT 1").get();
+        const n = giveItem(it); if (n) drops.push(`⏱️ **${n}**`);
+      }
+      if (dChance > 0 && Math.random() * 100 < dChance) {
+        const it = db.prepare("SELECT id, name FROM shop_items WHERE item_type = 'defense' AND duration_minutes = 1 ORDER BY id LIMIT 1").get();
+        const n = giveItem(it); if (n) drops.push(`🛡️ **${n}**`);
+      }
+      if (!drops.length) return;
+
+      const embed = new EmbedBuilder()
+        .setColor(0xf59e0b)
+        .setTitle('🎁 잭팟 보너스 드랍!')
+        .setDescription(`<@${discordId}> 님, 채팅 잭팟과 함께 아이템까지 획득! 🍀\n\n${drops.join('\n')}`)
+        .setFooter({ text: '채팅 잭팟 특별 드랍' })
+        .setTimestamp();
+      message.channel.send({ embeds: [embed], allowedMentions: { users: [discordId] } }).catch(() => {});
+    } catch (e) {
+      console.error('[Jackpot] 아이템 드랍 오류:', e.message);
     }
   }
 
