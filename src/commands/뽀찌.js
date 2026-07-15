@@ -65,7 +65,7 @@ module.exports = {
       .setTitle('🤑 뽀찌!')
       .setDescription(`<@${discordId}> 님, 운영기금에서 **${POBCHI_AMOUNT.toLocaleString()}P** 지급됐어요!`)
       .addFields({ name: '현재 잔액', value: `${updated.balance.toLocaleString()}P`, inline: true })
-      .setFooter({ text: `하루 5회 · 잔액 1,000P 이하일 때만 사용 가능 (오늘 ${todayCount + 1}/${DAILY_LIMIT}회)` })
+      .setFooter({ text: `하루 5회 · 잔액 10P 이하일 때만 사용 가능 (오늘 ${todayCount + 1}/${DAILY_LIMIT}회)` })
       .setTimestamp();
 
     return interaction.editReply({ embeds: [embed] });

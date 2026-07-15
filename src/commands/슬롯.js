@@ -22,7 +22,7 @@ const MAX_PAYOUT = 5000000; // 유닛당 지급 상한 500만P
 const MAX_MULT = 5000;        // 유닛당 배당 캡 x5000
 const IDLE_SEC = 60;          // 스핀 종료 후 무조작 시 세션 자동 종료 (1분)
 
-// 대박 공개 채널 알림 — 배수 x50 이상 AND 순수익 50만P 이상일 때만
+// 대박 공개 채널 알림 — 배수 x50 이상 AND 순수익 5천P 이상일 때만
 const BRAG_CHANNEL_ID = '1513554970992181339';
 const BRAG_MIN_MULT   = 50;
 const BRAG_MIN_NET    = 5000;
@@ -458,7 +458,7 @@ module.exports = {
     .setName('슬롯')
     .setDescription('프라그마틱 스타일 슬롯 5종! 오토스핀·프리스핀 구매 지원')
     .addIntegerOption(o =>
-      o.setName('금액').setDescription(`베팅 금액 (${MIN_BET}~${MAX_BET.toLocaleString()}P, 기본 1,000P)`)
+      o.setName('금액').setDescription(`베팅 금액 (${MIN_BET}~${MAX_BET.toLocaleString()}P, 기본 10P)`)
         .setRequired(false).setMinValue(MIN_BET).setMaxValue(MAX_BET)
     ),
 
@@ -761,7 +761,7 @@ async function notifyExpired(client, st, text) {
   }
 }
 
-// 대박 공개 알림: 배수 x50↑ & 순수익 50만P↑ 이면 지정 채널에 캔버스(최종 결과 그대로)+임베드 전송
+// 대박 공개 알림: 배수 x50↑ & 순수익 5천P↑ 이면 지정 채널에 캔버스(최종 결과 그대로)+임베드 전송
 // stake=실제 지출(스핀/오토=bet, 프리스핀 구매=cost), payoutP=획득, frame/hud/bigWin=유저가 본 최종 화면 그대로
 async function bragBigWin(client, uid, game, stake, payoutP, frame, hud, bigWin) {
   try {
