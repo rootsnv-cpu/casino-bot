@@ -33,7 +33,7 @@ module.exports = {
     // ── 포인트 모드: 현재 서버 멤버에게서 걷어 운영기금 귀속 (탈퇴자 제외) ──
     if (interaction.options.getString('종류') === 'point') {
       const amount = interaction.options.getInteger('금액');
-      if (!amount) return interaction.editReply('❌ 포인트 회수는 `금액` 옵션이 필요합니다. 예: `/전체회수 종류:포인트 금액:1000`');
+      if (!amount) return interaction.editReply('❌ 포인트 회수는 `금액` 옵션이 필요합니다. 예: `/전체회수 종류:포인트 금액:10`');
 
       ensureBankAccount(db, queries);
 

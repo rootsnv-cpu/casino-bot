@@ -6,7 +6,7 @@ const { db, queries } = require('./database');
 // ─── 출석체크 설정 (채널/역할 고정값) ───
 const ANNOUNCE_CHANNEL_ID = '1513554970992181339';
 const ATTEND_ROLE_ID      = '1513554970304319537';
-const DEFAULT_REWARD      = 1000;
+const DEFAULT_REWARD      = 10;
 
 // ─── 설정 조회 헬퍼 ───
 function isEnabled() {
@@ -24,7 +24,7 @@ function isRankEnabled() {
 }
 // 등수별 보상 (1~3등, 그외는 기본 보상)
 function getRankReward(rank) {
-  const defs = { 1: 5000, 2: 3000, 3: 2000 };
+  const defs = { 1: 50, 2: 30, 3: 20 };
   const r = queries.getSetting.get(`attend_rank${rank}_reward`);
   const n = r ? parseInt(r.value) : defs[rank];
   return Number.isFinite(n) && n >= 0 ? n : defs[rank];
@@ -37,8 +37,8 @@ function getStreakDays() {
 }
 function getStreakBonus() {
   const r = queries.getSetting.get('attend_streak_bonus');
-  const n = r ? parseInt(r.value) : 5000;
-  return Number.isFinite(n) && n >= 0 ? n : 5000;
+  const n = r ? parseInt(r.value) : 50;
+  return Number.isFinite(n) && n >= 0 ? n : 50;
 }
 // 연속 계산 기준일: 이 날짜 이전 출석은 연속으로 세지 않음 ('' = 제한 없음)
 function getStreakFloor() {

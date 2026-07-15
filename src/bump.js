@@ -4,7 +4,7 @@ const { EmbedBuilder } = require('discord.js');
 const { db, queries } = require('./database');
 
 const DISBOARD_ID    = '302050872383242240';
-const DEFAULT_REWARD = 5000;
+const DEFAULT_REWARD = 50;
 
 // Disboard 성공 임베드 마커 (한글/영어). 쿨다운·실패 응답에는 없음.
 const SUCCESS_MARKERS = ['서버 갱신 완료', 'bump done', '서버를 끌어올렸'];
@@ -25,8 +25,8 @@ function getStreakEvery() {
 }
 function getStreakBonus() {
   const r = queries.getSetting.get('bump_streak_bonus');
-  const n = r ? parseInt(r.value) : 10000;
-  return Number.isFinite(n) && n >= 0 ? n : 10000;
+  const n = r ? parseInt(r.value) : 100;
+  return Number.isFinite(n) && n >= 0 ? n : 100;
 }
 
 // ─── Disboard 성공 bump 여부 판정 ───

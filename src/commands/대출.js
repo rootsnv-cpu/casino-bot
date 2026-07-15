@@ -15,7 +15,7 @@ module.exports = {
     .addSubcommand(s => s
       .setName('신청')
       .setDescription('대출 신청 (관리자 또는 상대방 승인 필요)')
-      .addIntegerOption(o => o.setName('금액').setDescription('대출 금액 (P)').setRequired(true).setMinValue(100))
+      .addIntegerOption(o => o.setName('금액').setDescription('대출 금액 (P)').setRequired(true).setMinValue(1))
       .addUserOption(o => o.setName('대출자').setDescription('돈을 빌려줄 유저 (필수)').setRequired(false))
       .addIntegerOption(o => o.setName('기간').setDescription('상환 기간 (일, 미입력 시 무기한)').setRequired(false).setMinValue(1))
       .addNumberOption(o => o.setName('이자율').setDescription('이자율 % (기간 대출: 총 이자율 / 무기한: 일 이자율, 기본 5%)').setRequired(false).setMinValue(0).setMaxValue(1000))
@@ -35,7 +35,7 @@ module.exports = {
       .setName('제의')
       .setDescription('상대방에게 대출 제의 (내가 먼저 돈을 빌려주겠다고 제안)')
       .addUserOption(o => o.setName('대상').setDescription('돈을 빌려줄 유저').setRequired(true))
-      .addIntegerOption(o => o.setName('금액').setDescription('대출 금액 (P)').setRequired(true).setMinValue(100))
+      .addIntegerOption(o => o.setName('금액').setDescription('대출 금액 (P)').setRequired(true).setMinValue(1))
       .addIntegerOption(o => o.setName('기간').setDescription('상환 기간 (일, 미입력 시 무기한)').setRequired(false).setMinValue(1))
       .addNumberOption(o => o.setName('이자율').setDescription('이자율 % (기간 대출: 총 이자율 / 무기한: 일 이자율, 기본 5%)').setRequired(false).setMinValue(0).setMaxValue(1000))
       .addStringOption(o => o.setName('메모').setDescription('메모').setRequired(false))

@@ -13,7 +13,7 @@ function getConfig() {
   };
   return {
     enabled:        gv('bank_loan_enabled', '1') !== '0',
-    baseAmount:     parseInt(gv('bank_loan_amount', '100000')) || 100000,
+    baseAmount:     parseInt(gv('bank_loan_amount', '1000')) || 1000,
     baseRate:       (parseFloat(gv('bank_loan_rate', '1')) || 1) / 100,       // %/일 → 소수
     autoRepayRatio: Math.min(100, Math.max(0, parseFloat(gv('bank_loan_autorepay', '50')) || 50)) / 100,
     dueDays:        parseInt(gv('bank_loan_due_days', '14')) || 14,

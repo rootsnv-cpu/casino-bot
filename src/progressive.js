@@ -47,7 +47,7 @@ function gf(key, def) { const v = parseFloat(gv(key, def)); return Number.isFini
 
 const DEFAULTS = {
   period_days: '7',
-  seed: '100000',
+  seed: '1000',
   min_bet: '0',
   dist: '1:50,2:30,3:20',
   rate_blackjack: '1',

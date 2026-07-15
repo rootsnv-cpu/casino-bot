@@ -33,7 +33,7 @@ module.exports = {
     // ── 포인트 모드: 운영기금 → 현재 서버 멤버 균등 지급 (탈퇴자 제외) ──
     if (interaction.options.getString('종류') === 'point') {
       const amount = interaction.options.getInteger('금액');
-      if (!amount) return interaction.editReply('❌ 포인트 지급은 `금액` 옵션이 필요합니다. 예: `/전체지급 종류:포인트 금액:1000`');
+      if (!amount) return interaction.editReply('❌ 포인트 지급은 `금액` 옵션이 필요합니다. 예: `/전체지급 종류:포인트 금액:10`');
 
       ensureBankAccount(db, queries);
 

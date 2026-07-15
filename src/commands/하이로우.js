@@ -11,7 +11,7 @@ const fairness = require('../fairness');
 // 스텝당 세전 RTP 96% (하우스엣지 4%) — 배당 = 0.96 ÷ 승리확률, 타이(동일 숫자)는 패배
 const STEP_RTP  = 0.96;
 const MAX_MULT   = 30000;       // 총배당 캡 (도달 시 자동 캐시아웃)
-const MAX_PAYOUT = 500000000;   // 최대 지급액 5억P (도달 시 자동 캐시아웃, 스텝 수 제한 없음)
+const MAX_PAYOUT = 5000000;   // 최대 지급액 500만P (도달 시 자동 캐시아웃, 스텝 수 제한 없음)
 const IDLE_SEC  = 60;  // 무응답 자동 캐시아웃 (steps=0이면 환불)
 
 const RANK_STR = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
@@ -116,7 +116,7 @@ module.exports = {
     .setName('하이로우')
     .setDescription('다음 카드가 같거나 높을지/낮을지! 같은 숫자도 승리, 캐시아웃 타이밍이 생명')
     .addIntegerOption(o =>
-      o.setName('금액').setDescription('베팅 금액 (P)').setRequired(true).setMinValue(100).setMaxValue(1000000)
+      o.setName('금액').setDescription('베팅 금액 (P)').setRequired(true).setMinValue(1).setMaxValue(10000)
     ),
 
   async execute(interaction) {

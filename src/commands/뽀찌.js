@@ -4,7 +4,7 @@ const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const { db, queries } = require('../database');
 const { BANK_BOT_ID, ensureBankAccount } = require('../bank');
 
-const POBCHI_AMOUNT = 30000;
+const POBCHI_AMOUNT = 300;
 
 function kstTodayStart() {
   const now = new Date(Date.now() + 9 * 3600 * 1000);
@@ -17,7 +17,7 @@ function kstTodayStart() {
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('뽀찌')
-    .setDescription('포인트가 1,000P 이하일 때 하루 5번 운영기금에서 3만P를 받을 수 있어요.'),
+    .setDescription('포인트가 10P 이하일 때 하루 5번 운영기금에서 300P를 받을 수 있어요.'),
 
   async execute(interaction) {
     try { await interaction.deferReply(); } catch { return; }
@@ -27,8 +27,8 @@ module.exports = {
     const user = queries.getUser.get(discordId);
     if (!user) return interaction.editReply('❌ 계정이 없습니다. 먼저 가입하세요.');
 
-    if (user.balance > 1000)
-      return interaction.editReply(`❌ 잔액이 1,000P 초과일 때는 사용할 수 없어요.\n현재 잔액: **${user.balance.toLocaleString()}P**`);
+    if (user.balance > 10)
+      return interaction.editReply(`❌ 잔액이 10P 초과일 때는 사용할 수 없어요.\n현재 잔액: **${user.balance.toLocaleString()}P**`);
 
     // 오늘 KST 최대 5회 확인 (셀프대출 연체 중엔 3회로 제한)
     const todayStart = kstTodayStart();

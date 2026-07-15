@@ -29,7 +29,7 @@ class RewardManager {
   // ─── 채팅 잭팟 설정 ───
   isJackpotEnabled()     { const r = queries.getSetting.get('chat_jackpot_enabled');     return !r || r.value !== '0'; }
   getJackpotChance()     { const r = queries.getSetting.get('chat_jackpot_chance');      return r ? (parseFloat(r.value) || 0.02) : 0.02; }
-  getJackpotMax()        { const r = queries.getSetting.get('chat_jackpot_max');         return r ? (parseInt(r.value) || 1000) : 1000; }
+  getJackpotMax()        { const r = queries.getSetting.get('chat_jackpot_max');         return r ? (parseInt(r.value) || 10) : 10; }
   getJackpotMin()        { const r = queries.getSetting.get('chat_jackpot_min');         return r ? (parseInt(r.value) || 1) : 1; }
   getJackpotCooldownMs() { const r = queries.getSetting.get('chat_jackpot_cooldown_ms'); return r ? (parseInt(r.value) || 60000) : 60000; }
 

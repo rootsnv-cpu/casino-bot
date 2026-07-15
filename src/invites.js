@@ -16,7 +16,7 @@ const cache = new Map();
 
 const DEFAULTS = {
   enabled: '1',
-  reward: '30000',            // 초대자 보상 (구단위; 리디노미 ÷100 대상)
+  reward: '300',              // 초대자 보상 (리디노미 후 신단위)
   chat_threshold: '10',       // 초대된 사람이 이만큼 채팅하면 지급
   min_account_age_days: '7',  // 신규계정 어뷰징 방지
 };

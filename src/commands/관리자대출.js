@@ -12,7 +12,7 @@ module.exports = {
     .setName('관리자대출')
     .setDescription('관리자 명의로 유저에게 대출 제의 (시스템 자금, 잔액 차감 없음)')
     .addUserOption(o => o.setName('대상').setDescription('대출받을 유저').setRequired(true))
-    .addIntegerOption(o => o.setName('금액').setDescription('대출 금액 (P)').setRequired(true).setMinValue(100))
+    .addIntegerOption(o => o.setName('금액').setDescription('대출 금액 (P)').setRequired(true).setMinValue(1))
     .addNumberOption(o => o.setName('이자율').setDescription('이자율 % (기간 대출: 총 이자율 / 무기한: 일 이자율, 기본 5%)').setRequired(false).setMinValue(0).setMaxValue(1000))
     .addIntegerOption(o => o.setName('기간').setDescription('상환 기간 (일, 미입력 시 무기한)').setRequired(false).setMinValue(1))
     .addStringOption(o => o.setName('메모').setDescription('메모').setRequired(false)),

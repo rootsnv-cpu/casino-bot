@@ -71,7 +71,7 @@ function buildList(lines) {
 function runDailyPayback() {
   const now   = Math.floor(Date.now() / 1000);
   const since = now - WINDOW_SEC;
-  const cap   = parseInt(gv('payback_max_cap', '5000000')) || 5000000;
+  const cap   = parseInt(gv('payback_max_cap', '50000')) || 50000;
   const rate  = (parseFloat(gv('payback_rate', '10')) || 10) / 100;
   const holders = GAME_TYPES.map(() => '?').join(',');
 

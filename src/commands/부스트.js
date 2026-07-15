@@ -6,7 +6,7 @@ const { fmt, boostBreakdown } = require('../boost-format');
 const { drawBoost } = require('../ui-canvas');
 
 // ─── 부스트 기본값 (관리자 패널 '⚡ 부스트 설정'으로 bot_settings 조정 가능) ───
-const DEFAULT_COST  = 10000; // 기본 사용 비용 (P)
+const DEFAULT_COST  = 100; // 기본 사용 비용 (P)
 const DEFAULT_MULT  = 3;     // 기본 적립 배율
 const DEFAULT_HOURS = 24;    // 기본 지속 시간
 

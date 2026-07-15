@@ -21,7 +21,7 @@ const { drawHorseCanvas } = require('./horse-canvas');
 let getBrand; try { ({ getBrand } = require('./brand')); } catch (_) { getBrand = () => ({}); }
 
 const NAME_POOL = ['THUNDER', 'BLAZE', 'SHADOW', 'STORM', 'COMET', 'BOLT', 'SPIRIT', 'REBEL', 'GHOST', 'FLASH', 'TITAN', 'ARROW'];
-const DEFAULT_CONFIG = { numHorses: 5, minBet: 1000, maxBet: 1000000, betWindowSec: 60, restPauseSec: 12, houseEdge: 0.10 };
+const DEFAULT_CONFIG = { numHorses: 5, minBet: 10, maxBet: 10000, betWindowSec: 60, restPauseSec: 12, houseEdge: 0.10 };
 const FRAMES = 8;
 const FRAME_MS = 720;
 const REFRESH_MS = 8000;

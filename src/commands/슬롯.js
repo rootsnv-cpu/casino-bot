@@ -16,16 +16,16 @@ function nextFairLine(uid) {
   return `🔒 Provably Fair · 다음 스핀 서버해시 ${f.serverSeedHash.slice(0, 16)}… · 클라 ${f.clientSeed} · #${f.nonce}`;
 }
 
-const MIN_BET = 100;
-const MAX_BET = 1000000;
-const MAX_PAYOUT = 500000000; // 유닛당 지급 상한 5억P
+const MIN_BET = 1;
+const MAX_BET = 10000;
+const MAX_PAYOUT = 5000000; // 유닛당 지급 상한 500만P
 const MAX_MULT = 5000;        // 유닛당 배당 캡 x5000
 const IDLE_SEC = 60;          // 스핀 종료 후 무조작 시 세션 자동 종료 (1분)
 
 // 대박 공개 채널 알림 — 배수 x50 이상 AND 순수익 50만P 이상일 때만
 const BRAG_CHANNEL_ID = '1513554970992181339';
 const BRAG_MIN_MULT   = 50;
-const BRAG_MIN_NET    = 500000;
+const BRAG_MIN_NET    = 5000;
 
 // 진행 중 루프 (스핀/오토/FS) — 유저당 1개
 const RUNNING = new Map();
@@ -466,7 +466,7 @@ module.exports = {
     try { await interaction.deferReply(); } catch { return; }
     const uid = interaction.user.id;
     if (require('../freeze').isFrozen(uid)) return interaction.editReply({ content: '🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.' });
-    const bet = interaction.options.getInteger('금액') || 1000;
+    const bet = interaction.options.getInteger('금액') || 10;
 
     const user = queries.getUser.get(uid);
     if (!user) return interaction.editReply({ content: '❌ 계정이 없습니다. `/register`로 가입하세요.' });
@@ -510,7 +510,7 @@ module.exports = {
     const game = eng.GAMES[gameId];
     if (!game) return;
     const prev = queries.getSlot.get(uid);
-    const bet = Math.max(MIN_BET, Math.min(MAX_BET, prev ? prev.bet : (parseInt(betStr, 10) || 1000)));
+    const bet = Math.max(MIN_BET, Math.min(MAX_BET, prev ? prev.bet : (parseInt(betStr, 10) || 10)));
 
     queries.setSlot.run(uid, gameId, bet, 'idle', interaction.channelId, interaction.message.id);
     const row = queries.getSlot.get(uid);
