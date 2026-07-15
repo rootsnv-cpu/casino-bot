@@ -613,15 +613,16 @@ client.on('interactionCreate', async interaction => {
         const game   = queries.getPragGame.get(gameId);
         const minBet = game ? game.min_bet : 500;
         const maxBet = game ? game.max_bet : 5000000;
+        const isMain = (betType === 'player' || betType === 'banker' || betType === 'tie');
         const modal = new ModalBuilder()
           .setCustomId(`modal|${betType}|${gameId}`)
           .setTitle(`${BET_TYPE_KO[betType] || betType} 배팅`)
           .addComponents(new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('amount')
-              .setLabel(`배팅 금액 (P) — 잔액: ${user.balance.toLocaleString()}P`)
+              .setLabel(isMain ? `쏠 금액(⚡수수료 포함) · 잔액 ${user.balance.toLocaleString()}` : `배팅 금액 (P) · 잔액 ${user.balance.toLocaleString()}`)
               .setStyle(TextInputStyle.Short)
-              .setPlaceholder(`${minBet.toLocaleString()} ~ ${maxBet.toLocaleString()}`)
+              .setPlaceholder(isMain ? `입력액의 2/3가 배팅 (예:750→배팅500) · 잔액껏 쏴도 OK` : `${minBet.toLocaleString()} ~ ${maxBet.toLocaleString()}`)
               .setRequired(true),
           ));
         await interaction.showModal(modal).catch(() => {});
@@ -1431,8 +1432,6 @@ client.on('interactionCreate', async interaction => {
       if (!state || !state.bettingOpen) return interaction.editReply('❌ 배팅이 마감되었습니다.');
       const roundId = state.currentRound;
       if (!roundId) return interaction.editReply('❌ 진행 중인 라운드가 없습니다.');
-      if (amount < game.min_bet) return interaction.editReply(`❌ 최소 배팅: ${game.min_bet.toLocaleString()}P`);
-      if (amount > game.max_bet) return interaction.editReply(`❌ 최대 배팅: ${game.max_bet.toLocaleString()}P`);
       if (queries.getBetByType.get(gameId, roundId, discordId, betType)) return interaction.editReply('❌ 이미 해당 타입에 배팅하셨습니다.');
       if (betType === 'player' && queries.getBetByType.get(gameId, roundId, discordId, 'banker')) return interaction.editReply('❌ 뱅커에 이미 배팅하여 플레이어 배팅 불가.');
       if (betType === 'banker' && queries.getBetByType.get(gameId, roundId, discordId, 'player')) return interaction.editReply('❌ 플레이어에 이미 배팅하여 뱅커 배팅 불가.');
@@ -1445,24 +1444,28 @@ client.on('interactionCreate', async interaction => {
         if (amount > maxPair) return interaction.editReply(`❌ 페어 배팅 한도: 본배팅의 30% (${maxPair.toLocaleString()}P) 이하`);
       }
 
-      // ⚡ 라이트닝 수수료 — 메인베팅(P/B/T) 총액의 50% 추가 (운영기금行), 저장은 원금
+      // ⚡ 라이트닝 수수료 — 입력=쏘는 총액. 메인베팅(P/B/T)은 배팅=총액÷1.5, 수수료=총액−배팅(=배팅의 50%). 페어는 수수료 없음(입력=배팅)
       const isMainBet = (betType === 'player' || betType === 'banker' || betType === 'tie');
-      const fee   = isMainBet ? Math.floor(amount * 0.5) : 0;
-      const total = amount + fee;
+      const total = amount;                                        // 유저 입력 = 총 차감액
+      const bet   = isMainBet ? Math.floor(amount / 1.5) : amount; // 실제 배팅(원금, 정산 기준)
+      const fee   = total - bet;                                   // 라이트닝 수수료(운영기금)
+      if (isMainBet && bet < game.min_bet) return interaction.editReply(`❌ 최소 배팅 ${game.min_bet.toLocaleString()}P — 수수료 포함 **${Math.ceil(game.min_bet * 1.5).toLocaleString()}P** 이상 쏴주세요.`);
+      if (bet > game.max_bet) return interaction.editReply(`❌ 최대 배팅: ${game.max_bet.toLocaleString()}P (수수료 포함 ${Math.ceil(game.max_bet * 1.5).toLocaleString()}P)`);
+      if (bet < 1) return interaction.editReply('❌ 배팅 금액이 너무 적어요.');
       try {
         const newBalance = db.transaction(() => {
           const r = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(total, discordId, total);
-          if (r.changes === 0) throw new Error(`포인트가 부족합니다. (필요: ${total.toLocaleString()}P — 배팅 ${amount.toLocaleString()} + ⚡수수료 ${fee.toLocaleString()})`);
+          if (r.changes === 0) throw new Error(`포인트가 부족합니다. (필요: ${total.toLocaleString()}P)`);
           const u = queries.getUser.get(discordId);
-          queries.logTransaction.run(user.id, 'prag_bet', -total, u.balance, `라이트닝 바카라 배팅 (${betType}${fee ? ` +⚡수수료${fee}` : ''})`, `prag_${roundId}`);
-          queries.createBet.run(gameId, roundId, user.id, discordId, betType, amount);
+          queries.logTransaction.run(user.id, 'prag_bet', -total, u.balance, `라이트닝 바카라 배팅 (${betType} 배팅${bet}${fee ? ` +⚡수수료${fee}` : ''})`, `prag_${roundId}`);
+          queries.createBet.run(gameId, roundId, user.id, discordId, betType, bet);
           if (fee > 0) require('./src/bank').bankDeposit(db, queries, fee, '라이트닝 수수료');
           return u.balance;
         })();
         poller.emit('bet_placed', { gameId, roundId });
         await interaction.editReply(
-          `✅ **${BET_TYPE_KO[betType] || betType}** ${amount.toLocaleString()}P 배팅 완료!` +
-          (fee > 0 ? ` (⚡수수료 ${fee.toLocaleString()}P 포함 · 총 ${total.toLocaleString()}P 차감)` : '') + '\n' +
+          `✅ **${BET_TYPE_KO[betType] || betType}** 배팅 **${bet.toLocaleString()}P**!` +
+          (fee > 0 ? ` (⚡수수료 ${fee.toLocaleString()}P · 총 ${total.toLocaleString()}P 차감)` : ` (${total.toLocaleString()}P 차감)`) + '\n' +
           `라운드: \`${roundId}\` | 잔액: **${newBalance.toLocaleString()}P**`
         );
       } catch (e) {
