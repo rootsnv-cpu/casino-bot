@@ -351,6 +351,7 @@ function initGameSchema(db) {
   alterSafe('ALTER TABLE shop_items ADD COLUMN role_days       INTEGER DEFAULT 7');
   alterSafe('ALTER TABLE shop_items ADD COLUMN role_max_stack  INTEGER DEFAULT 2');
   alterSafe('ALTER TABLE shop_items ADD COLUMN role_max_holders INTEGER DEFAULT 0');
+  alterSafe("ALTER TABLE shop_items ADD COLUMN prize_config TEXT DEFAULT ''"); // 통합복권 JSON 확률표
   // payback/comp 등이 사용하는 추가 컬럼 (운영 DB엔 이미 존재할 수 있음)
   alterSafe('ALTER TABLE users ADD COLUMN payback_last_at INTEGER DEFAULT 0');
   alterSafe('ALTER TABLE loans       ADD COLUMN front_fee     INTEGER DEFAULT 0');
@@ -591,15 +592,12 @@ function buildGameQueries(db) {
     updateRoleLotteryMeta: db.prepare(`UPDATE shop_items SET
                             role_id = ?, role_win_chance = ?, role_days = ?, role_max_stack = ?, lotto_daily_limit = ?, role_max_holders = ?
                             WHERE id = ?`),
-    // Unified Lottery (통합복권: 탐아권/방어권/역할/꽝 한 장에서)
+    // Unified Lottery (통합복권: JSON 확률표 prize_config 로 탐아권/방어권/역할여러개/환급/꽝 자유조합)
     addUnifiedLotteryItem: db.prepare(`INSERT INTO shop_items
-                            (name, description, price, item_type, stock, is_enabled,
-                             lotto_timeout_chance, lotto_defense_chance, lotto_timeout_item, lotto_defense_item, lotto_daily_limit,
-                             role_id, role_win_chance, role_days, role_max_stack, role_max_holders)
-                            VALUES (?, ?, ?, 'unified', -1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+                            (name, description, price, item_type, stock, is_enabled, prize_config, lotto_daily_limit)
+                            VALUES (?, ?, ?, 'unified', -1, 1, ?, ?)`),
     updateUnifiedLotteryMeta: db.prepare(`UPDATE shop_items SET
-                            lotto_timeout_chance = ?, lotto_defense_chance = ?, lotto_timeout_item = ?, lotto_defense_item = ?, lotto_daily_limit = ?,
-                            role_id = ?, role_win_chance = ?, role_days = ?, role_max_stack = ?, role_max_holders = ?
+                            name = ?, price = ?, prize_config = ?, lotto_daily_limit = ?, is_enabled = ?
                             WHERE id = ?`),
     countActiveRoleHolders: db.prepare("SELECT COUNT(*) AS cnt FROM role_grants WHERE role_id = ? AND expires_at > ?"),
     // Role Grants

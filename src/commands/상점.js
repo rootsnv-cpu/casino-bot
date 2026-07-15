@@ -287,26 +287,27 @@ module.exports = {
         return interaction.editReply({ components: [] });
       }
 
-      // 역할 당첨 시 실제 역할 부여 (재시도 3회 — 실패해도 3분 리컨실러가 자동 재부여)
-      if (res.roleWon) {
-        let granted = false;
-        for (let attempt = 1; attempt <= 3 && !granted; attempt++) {
-          try {
-            const member = await interaction.guild.members.fetch(interaction.user.id);
-            await member.roles.add(res.roleId, '통합복권 역할 당첨');
-            granted = true;
-          } catch (e) {
-            console.error(`[UnifiedLottery] 역할 부여 실패(시도 ${attempt}/3):`, e.code || e.message);
-            if (attempt < 3) await new Promise(r => setTimeout(r, 800 * attempt));
+      // 역할 당첨 시 실제 역할 부여 (여러 역할 가능, 재시도 3회 — 실패해도 3분 리컨실러가 자동 재부여)
+      if (res.roleWins.length) {
+        const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
+        for (const rw of res.roleWins) {
+          let granted = false;
+          for (let attempt = 1; member && attempt <= 3 && !granted; attempt++) {
+            try { await member.roles.add(rw.role, '통합복권 역할 당첨'); granted = true; }
+            catch (e) {
+              console.error(`[UnifiedLottery] 역할 부여 실패(시도 ${attempt}/3):`, e.code || e.message);
+              if (attempt < 3) await new Promise(r => setTimeout(r, 800 * attempt));
+            }
           }
+          if (!granted) console.error('[UnifiedLottery] 역할 부여 최종 실패 → 리컨실러가 자동 재부여 예정:', interaction.user.id, rw.role);
         }
-        if (!granted) console.error('[UnifiedLottery] 역할 부여 최종 실패 → 리컨실러가 자동 재부여 예정:', interaction.user.id, res.roleId);
       }
 
       const wonLines = [];
-      if (res.timeoutWins > 0) wonLines.push(`⏱️ **${res.tItemName}** ${res.timeoutWins}개`);
-      if (res.defenseWins > 0) wonLines.push(`🛡️ **${res.dItemName}** ${res.defenseWins}개`);
-      if (res.roleWon)         wonLines.push(`🎭 <@&${res.roleId}> 역할 (만료 <t:${res.roleExpiresAt}:R>)`);
+      for (const t of res.timeoutWins) wonLines.push(`⏱️ **${t.name}** ${t.count}개`);
+      for (const d of res.defenseWins) wonLines.push(`🛡️ **${d.name}** ${d.count}개`);
+      for (const rw of res.roleWins)   wonLines.push(`🎭 <@&${rw.role}> 역할 (만료 <t:${rw.expiresAt}:R>)`);
+      if (res.refundTotal > 0)         wonLines.push(`💰 환급 **${res.refundTotal.toLocaleString()}P**`);
       const won = wonLines.length > 0;
 
       const selfEmbed = new EmbedBuilder()

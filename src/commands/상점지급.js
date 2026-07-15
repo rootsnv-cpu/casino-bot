@@ -168,16 +168,18 @@ module.exports = {
           ? `❌ 오늘 판매 한정 수량 초과! 남은 수량: **${res.remain}장** (관리자패널 🔄 복권 리필로 충전 가능)`
           : '❌ 처리 중 오류가 발생했어요.');
       }
-      if (res.roleWon) {
-        try {
-          const member = await interaction.guild.members.fetch(target.id);
-          await member.roles.add(res.roleId, '통합복권 지급 자동사용 당첨');
-        } catch (e) { console.error('[UnifiedLottery] 역할 부여 실패(상점지급):', e.message); }
+      if (res.roleWins.length) {
+        const member = await interaction.guild.members.fetch(target.id).catch(() => null);
+        for (const rw of res.roleWins) {
+          try { if (member) await member.roles.add(rw.role, '통합복권 지급 자동사용 당첨'); }
+          catch (e) { console.error('[UnifiedLottery] 역할 부여 실패(상점지급):', e.message); }
+        }
       }
       const wonLines = [];
-      if (res.timeoutWins > 0) wonLines.push(`⏱️ **${res.tItemName}** ${res.timeoutWins}개`);
-      if (res.defenseWins > 0) wonLines.push(`🛡️ **${res.dItemName}** ${res.defenseWins}개`);
-      if (res.roleWon)         wonLines.push(`🎭 <@&${res.roleId}> 역할 (만료 <t:${res.roleExpiresAt}:R>)`);
+      for (const t of res.timeoutWins) wonLines.push(`⏱️ **${t.name}** ${t.count}개`);
+      for (const d of res.defenseWins) wonLines.push(`🛡️ **${d.name}** ${d.count}개`);
+      for (const rw of res.roleWins)   wonLines.push(`🎭 <@&${rw.role}> 역할 (만료 <t:${rw.expiresAt}:R>)`);
+      if (res.refundTotal > 0)         wonLines.push(`💰 환급 **${res.refundTotal.toLocaleString()}P**`);
       const won = wonLines.length > 0;
       const embed = new EmbedBuilder()
         .setColor(won ? 0x57f287 : 0x6b7280)
