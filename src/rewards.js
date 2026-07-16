@@ -8,6 +8,8 @@ const { chargeGameTax, BANK_BOT_ID } = require('./bank');
 
 // ─── 포인트 적립 제외 채널 (블랙리스트) ───
 const REWARD_BLACKLIST_CHANNELS = new Set(['1501216584830816387', '1513554971222872109']);
+// 착용 시 /부스트 효과가 상시 적용되는 역할 (/부스트 활성화와 곱연산으로 중복 적용)
+const BOOST_ROLE_ID = '1527118770722570360';
 // DB(allowed_channels type='blacklist') 적립 제외 채널 캐시 — 길드별 (30초 TTL)
 const _blCache = new Map(); // guildId → { set, at }
 
@@ -80,7 +82,7 @@ class RewardManager {
 
     this.chatCooldowns.set(discordId, now);
     const tagMult   = await this._getTagMultiplier(discordId, message.author);
-    const boostMult = this._getBoostMultiplier(discordId);
+    const boostMult = this._getBoostMultiplier(discordId, message.member);
     this._givePoints(discordId, message.author.username, points, 'chat_reward', '채팅 활동 보상', tagMult * boostMult);
   }
 
@@ -121,7 +123,7 @@ class RewardManager {
 
       // 서버태그 배율(기본 적용) × 부스트 배율 — 둘 다 잭팟 당첨금에 반영
       const tagMult     = await this._getTagMultiplier(discordId, message.author);
-      const boostMult   = this._getBoostMultiplier(discordId);
+      const boostMult   = this._getBoostMultiplier(discordId, message.member);
       const jackpotMult = tagMult * boostMult;
       const amount      = Math.floor(baseAmount * jackpotMult);
 
@@ -198,7 +200,7 @@ class RewardManager {
           const allowed = this._getAllowedVoiceChannels();
           if (allowed !== null && session.channelId && !allowed.has(session.channelId)) return;
           const tagMult   = await this._getTagMultiplier(discordId, session.member?.user);
-          const boostMult = this._getBoostMultiplier(discordId);
+          const boostMult = this._getBoostMultiplier(discordId, session.member);
           this._givePoints(discordId, session.username, points, 'voice_reward', '보이스 활동 보상 (1분)', tagMult * boostMult);
           paid++;
         });
@@ -287,18 +289,26 @@ class RewardManager {
     return c.set.has(channelId);
   }
 
-  // ─── 적립률 부스트 배율 (24시간, /부스트) ───
-  // 활성 부스트가 있으면 multiplier(기본 3), 없으면 1
-  _getBoostMultiplier(discordId) {
+  // ─── 적립률 부스트 배율 (/부스트 24h + 상시 부스트 역할) ───
+  //   둘 다 보유 시 곱연산으로 중복 적용 (예: 3배 × 3배 = 9배)
+  _getBoostMultiplier(discordId, member = null) {
+    let mult = 1;
+    // 1) /부스트 활성 (boosts 테이블)
     try {
       const row = queries.getBoost.get(discordId);
-      if (!row) return 1;
       const nowSec = Math.floor(Date.now() / 1000);
-      if (row.expires_at > nowSec) return (parseFloat(row.multiplier) || 3);
+      if (row && row.expires_at > nowSec) mult *= (parseFloat(row.multiplier) || 3);
     } catch (e) {
       console.error('[Reward] 부스트 배율 체크 실패:', e.message);
     }
-    return 1;
+    // 2) 상시 부스트 역할 착용
+    try {
+      if (member && member.roles && member.roles.cache.has(BOOST_ROLE_ID)) {
+        const r = queries.getSetting.get('boost_multiplier');
+        mult *= (r && parseFloat(r.value)) || 3;
+      }
+    } catch (e) { /* 역할 체크 실패 무시 */ }
+    return mult;
   }
 
   // ─── 서버 태그 배율 ───

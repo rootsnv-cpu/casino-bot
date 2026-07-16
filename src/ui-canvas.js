@@ -484,7 +484,7 @@ async function drawBoostStatus(o) {
     gtext(ctx, text, W-46, y+21, f(15,'bold'), ok ? col : C.dim, ok ? 4 : 0, 'right','middle');
   };
   statusRow(214, '서버 태그', o.tagActive, o.tagActive ? `${o.tagMultLabel}배 적용 중` : '없음 · 태그 달면 1.5배!', C.gold);
-  statusRow(262, '부스트',    o.boostActive, o.boostActive ? `${o.boostMultLabel}배 · ${fmtDurShort(o.boostRemainSec)} 남음` : '없음 · /부스트로 활성화', C.purple);
+  statusRow(262, '부스트',    o.boostActive, o.boostActive ? `${o.boostMultLabel}배 · ${o.boostRemainSec > 0 ? fmtDurShort(o.boostRemainSec) + ' 남음' : '상시(역할)'}` : '없음 · /부스트로 활성화', C.purple);
   return canvas.toBuffer('image/png');
 }
 

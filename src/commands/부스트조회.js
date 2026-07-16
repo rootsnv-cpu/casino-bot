@@ -31,9 +31,16 @@ module.exports = {
       }
     } catch (_) {}
 
-    // ── 부스트 배율 체크 ──
-    const boost     = db.prepare('SELECT * FROM boosts WHERE discord_id = ? AND expires_at > ?').get(userId, now);
-    const boostMult = boost ? boost.multiplier : 1;
+    // ── 부스트 배율 체크 (/부스트 24h + 상시 부스트 역할, 곱연산 중복) ──
+    const BOOST_ROLE_ID = '1527118770722570360';
+    const boost       = db.prepare('SELECT * FROM boosts WHERE discord_id = ? AND expires_at > ?').get(userId, now);
+    const activeBoost = boost ? (parseFloat(boost.multiplier) || 3) : 1;
+    let   roleBoost   = 1;
+    if (interaction.member?.roles?.cache?.has(BOOST_ROLE_ID)) {
+      const mr = queries.getSetting.get('boost_multiplier');
+      roleBoost = mr ? (parseFloat(mr.value) || 3) : 3;
+    }
+    const boostMult = activeBoost * roleBoost;
     const totalMult = tagMult * boostMult;
 
     const nick = (interaction.member && interaction.member.displayName) || interaction.user.username;
@@ -46,7 +53,7 @@ module.exports = {
         username: nick, avatarUrl,
         totalMult, totalMultLabel: fmt(totalMult),
         tagActive: tagMult > 1, tagMultLabel: fmt(tagMult),
-        boostActive: !!boost, boostMultLabel: fmt(boostMult),
+        boostActive: !!boost || roleBoost > 1, boostMultLabel: fmt(boostMult),
         boostRemainSec: boost ? boost.expires_at - now : 0,
       });
       return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'boost-status.png' })] }).catch(() => {});
