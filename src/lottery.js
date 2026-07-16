@@ -179,15 +179,21 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
     if (b.t === 'timeout' || b.t === 'defense') b._shop = b.item ? getItemAny.get(b.item) : null;
     if (b.t === 'role') {
       b._eligible = !!b.role;
+      b._full = null;
       if (b._eligible) {
         const mine = queries.getRoleGrant.get(user.discord_id, b.role);
-        if (mine && mine.expires_at > nowSec) b._eligible = false;
+        if (mine && mine.expires_at > nowSec) b._eligible = false; // 이미 보유
         const max = parseInt(b.max) || 0;
-        if (b._eligible && max > 0 && queries.countActiveRoleHolders.get(b.role, nowSec).cnt >= max) b._eligible = false;
+        if (b._eligible && max > 0) {
+          const holders = queries.countActiveRoleHolders.get(b.role, nowSec).cnt;
+          if (holders >= max) { b._eligible = false; b._full = { holders, max }; } // 정원 마감
+        }
       }
       b._won = false;
     }
   }
+  // 정원 마감된 역할 밴드 (구매 결과에 안내)
+  const fullRoles = bands.filter(b => b.t === 'role' && b._full).map(b => ({ role: b.role, holders: b._full.holders, max: b._full.max }));
 
   const timeoutW = {}, defenseW = {}; // itemId -> count
   let refundTotal = 0, blanks = 0;
@@ -238,7 +244,7 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
   const timeoutWins = Object.entries(timeoutW).map(([id, c]) => ({ name: nameOf(id), count: c }));
   const defenseWins = Object.entries(defenseW).map(([id, c]) => ({ name: nameOf(id), count: c }));
   const balance = queries.getUser.get(user.discord_id).balance;
-  return { ok: true, timeoutWins, defenseWins, roleWins, refundTotal, blanks, spent: total, balance };
+  return { ok: true, timeoutWins, defenseWins, roleWins, refundTotal, blanks, spent: total, balance, fullRoles };
 }
 
 // 리필(충전): 오늘 판매량을 차감해서 더 팔 수 있게. qty=null이면 전량 리셋(sold=0)

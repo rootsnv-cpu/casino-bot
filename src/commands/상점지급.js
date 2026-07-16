@@ -189,6 +189,7 @@ module.exports = {
         .setDescription(
           `<@${target.id}> 님에게 **${item.name}** ${qty}장 지급 → 즉시 추첨!\n` +
           (won ? `\n${wonLines.join('\n')}\n` : '\n아쉽게도 전부 꽝이에요... 😢\n') +
+          ((res.fullRoles && res.fullRoles.length) ? `\n${res.fullRoles.map(f => `⚠️ <@&${f.role}> 은 현재 정원 (${f.holders}/${f.max})이 다 차서 나오지 않아요`).join('\n')}\n` : '') +
           `\n🎫 꽝 ${res.blanks}장`
         )
         .setFooter({ text: `지급자: ${interaction.user.tag} · 🔒 봇 소유자 전용` })

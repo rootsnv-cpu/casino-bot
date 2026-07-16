@@ -318,10 +318,11 @@ module.exports = {
         .setDescription(
           `**${selectedItem.name}** ${qty}장 구매!\n` +
           (won ? `\n${wonLines.join('\n')}\n` : '\n아쉽게도 전부 꽝이에요... 😢\n') +
+          ((res.fullRoles && res.fullRoles.length) ? `\n${res.fullRoles.map(f => `⚠️ <@&${f.role}> 은 현재 정원 (${f.holders}/${f.max})이 다 차서 이번엔 나오지 않아요`).join('\n')}\n` : '') +
           `\n🎫 꽝 ${res.blanks}장 · 💸 ${res.spent.toLocaleString()}P · 잔액 ${res.balance.toLocaleString()}P`
         )
         .setTimestamp();
-      await submit.reply({ embeds: [selfEmbed], flags: 64 });
+      await submit.reply({ embeds: [selfEmbed], flags: 64, allowedMentions: { parse: [] } });
       interaction.editReply({ content: '✅ 처리 완료!', embeds: [], components: [] }).catch(() => {});
 
       if (won) {
