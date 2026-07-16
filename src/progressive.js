@@ -246,7 +246,7 @@ function statusEmbed() {
       { name: '🌱 시작 상금(시드)', value: `${gi('prog_seed', DEFAULTS.seed).toLocaleString()}P`, inline: true },
       { name: '⚖️ 수동 조정',   value: `${gi('prog_adjust', '0').toLocaleString()}P`, inline: true },
       { name: '📅 기간',        value: `${gi('prog_period_days', DEFAULTS.period_days)}일`, inline: true },
-      { name: '📊 게임별 적립률', value: `블랙잭 ${gv('prog_rate_blackjack', DEFAULTS.rate_blackjack)}% · 가위바위보 ${gv('prog_rate_rps', DEFAULTS.rate_rps)}% · 바카라 ${gv('prog_rate_baccarat', DEFAULTS.rate_baccarat)}% · 로또 ${gv('prog_rate_lotto', DEFAULTS.rate_lotto)}% · 홀짝 ${gv('prog_rate_oddeven', DEFAULTS.rate_oddeven)}% · 하이로우 ${gv('prog_rate_highlow', DEFAULTS.rate_highlow)}% (슬롯 제외)`, inline: false },
+      { name: '📊 게임별 적립률', value: `블랙잭 ${gv('prog_rate_blackjack', DEFAULTS.rate_blackjack)}% · 가위바위보 ${gv('prog_rate_rps', DEFAULTS.rate_rps)}% · 바카라 ${gv('prog_rate_baccarat', DEFAULTS.rate_baccarat)}% · 로또 ${gv('prog_rate_lotto', DEFAULTS.rate_lotto)}% · 홀짝 ${gv('prog_rate_oddeven', DEFAULTS.rate_oddeven)}% · 하이로우 ${gv('prog_rate_highlow', DEFAULTS.rate_highlow)}% · 슬롯 ${gv('prog_rate_slot', DEFAULTS.rate_slot)}%`, inline: false },
       { name: '🏆 등수 분배',   value: `\`${gv('prog_dist', DEFAULTS.dist)}\``, inline: true },
       { name: '🎯 최소 베팅(랭크 자격)', value: `${gi('prog_min_bet', DEFAULTS.min_bet).toLocaleString()}P`, inline: true },
     )
@@ -391,7 +391,7 @@ async function announceStart(client, guildId) {
         { name: '🏆 등수 분배', value: `\`${dist}\``, inline: true },
         { name: '🎯 최소 베팅(랭크 자격)', value: `${minBet.toLocaleString()}P`, inline: true },
       )
-      .setFooter({ text: '등수 = 라운드 누적 베팅액 순 · /등수 로 실시간 순위 확인 · 슬롯은 풀 적립 제외' })
+      .setFooter({ text: '등수 = 라운드 누적 베팅액 순 · /등수 로 실시간 순위 확인 · 슬롯 포함' })
       .setTimestamp();
     brand.applyBrand(embed);
     await ch.send({ embeds: [embed] }).catch(e => console.error('[Prog] 시작 공지 전송 실패:', e.message));
