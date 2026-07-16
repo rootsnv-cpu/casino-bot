@@ -135,8 +135,7 @@ class AdminPanel {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('ap_newstatus').setLabel('📊 신규기능 현황').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('ap_comp_cfg').setLabel('💎 콤프 설정').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('ap_lotto_status').setLabel('🎟️ 복권 현황').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('ap_lotto_refill').setLabel('🔄 복권 리필').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('ap_lotto_status').setLabel('🎰 복권 관리').setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId('ap_prog').setLabel('🎰 프로그레시브').setStyle(ButtonStyle.Primary),
       ),
       // ── 4행: 경마 / 슬롯 ──

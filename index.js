@@ -1360,7 +1360,7 @@ client.on('interactionCreate', async interaction => {
       // ──────────────────────────────────────────────
       // 관리자 패널 버튼
       // ──────────────────────────────────────────────
-      if (customId.startsWith('ap_')) {
+      if (customId.startsWith('ap_') || customId.startsWith('lotto_')) {
         const isOwner = interaction.user.id === OWNER_ID;
         const isAdmin = interaction.member?.permissions.has('Administrator');
         if (!isOwner && !isAdmin) {
@@ -1907,6 +1907,10 @@ async function handleAdminPanelButton(interaction, customId) {
     return modal;
   };
 
+  // 통합복권이 1개면 그 번호를 placeholder로 힌트
+  const _uni = require('./src/lottery-panel').getUnifiedItems();
+  const _defLotto = _uni.length ? String(_uni[0].id) : '현황 #번호';
+
   const modals = {
     ap_give:         () => makeModal('give',         '💰 포인트 지급',    [{ id: 'userId', label: '유저 ID (Discord ID)', placeholder: '123456789...' }, { id: 'amount', label: '금액 (P)' }]),
     ap_take:         () => makeModal('take',         '💸 포인트 차감',    [{ id: 'userId', label: '유저 ID' }, { id: 'amount', label: '금액 (P)' }]),
@@ -1937,7 +1941,18 @@ async function handleAdminPanelButton(interaction, customId) {
     ap_comp_cfg:     () => makeModal('comp_cfg',     '💎 롤링 콤프 설정',  [{ id: 'enabled', label: '자동지급 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'rate', label: '콤프율 % (예: 3)', placeholder: '3', required: false }, { id: 'hour', label: '지급 시각 시 (KST 0~23)', placeholder: '10', required: false }, { id: 'minute', label: '지급 시각 분 (0~59)', placeholder: '30', required: false }]),
     ap_jackpot_cfg:  () => makeModal('jackpot_cfg',  '🎰 채팅 잭팟 설정', [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'chance', label: '당첨 확률 % (예: 2)', placeholder: '2', required: false }, { id: 'min', label: '최소 당첨금 (P)', placeholder: '1', required: false }, { id: 'max', label: '최대 당첨금 (P)', placeholder: '55', required: false }, { id: 'cooldown', label: '쿨다운 (초)', placeholder: '60', required: false }]),
     ap_jackpot_drop: () => makeModal('jackpot_drop', '🎁 잭팟 아이템 드랍', [{ id: 'timeout', label: '탐아권 1분 드랍 확률 % (0=끄기)', placeholder: '예: 10', required: false }, { id: 'defense', label: '방어권 1분 드랍 확률 % (0=끄기)', placeholder: '예: 10', required: false }]),
-    ap_lotto_refill: () => makeModal('lotto_refill', '🔄 복권 리필',      [{ id: 'itemId', label: '복권 번호 (🎟️ 복권 현황 참고)', placeholder: '예: 18' }, { id: 'qty', label: '리필 수량 (비우면 오늘 판매량 전량 리셋)', placeholder: '예: 50', required: false }]),
+    ap_lotto_refill: () => makeModal('lotto_refill', '🔄 복권 리필',      [{ id: 'itemId', label: '복권 번호 (🎰 복권관리 참고)', placeholder: _defLotto }, { id: 'qty', label: '리필 수량 (비우면 오늘 판매량 전량 리셋)', placeholder: '예: 50', required: false }]),
+    // ── 🎰 통합복권 관리 GUI 모달 ──
+    lotto_new:         () => makeModal('lotto_new',         '➕ 통합복권 생성',    [{ id: 'name', label: '복권 이름' }, { id: 'price', label: '1장 가격 (P)', placeholder: '예: 300' }, { id: 'daily', label: '하루 판매 한도 (0=무제한)', placeholder: '0', required: false }]),
+    lotto_edit:        () => makeModal('lotto_edit',        '✏️ 복권 이름/가격 수정', [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'name', label: '새 이름 (비우면 유지)', required: false }, { id: 'price', label: '새 가격 P (비우면 유지)', required: false }, { id: 'daily', label: '하루한정 (비우면 유지)', required: false }]),
+    lotto_delprize:    () => makeModal('lotto_delprize',    '🗑️ 상품 삭제',       [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'idx', label: '삭제할 상품 번호 (현황의 1,2,3..)', placeholder: '예: 3' }]),
+    lotto_delete:      () => makeModal('lotto_delete',      '❌ 복권 삭제',        [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'confirm', label: '"삭제" 입력 시 완전 삭제', placeholder: '삭제' }]),
+    lotto_toggle:      () => makeModal('lotto_toggle',      '🔘 활성/비활성 토글',  [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }]),
+    lotto_refill_g:    () => makeModal('lotto_refill',      '🔄 복권 리필',        [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'qty', label: '리필 수량 (비우면 전량 리셋)', required: false }]),
+    lotto_add_timeout: () => makeModal('lotto_add_timeout', '⏱️ 탐아권 상품 추가',  [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'pct', label: '당첨 확률 % (예: 10)' }, { id: 'prize', label: '지급할 탐아권 아이템 번호', placeholder: '예: 7' }]),
+    lotto_add_defense: () => makeModal('lotto_add_defense', '🛡️ 방어권 상품 추가',  [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'pct', label: '당첨 확률 % (예: 10)' }, { id: 'prize', label: '지급할 방어권 아이템 번호', placeholder: '예: 8' }]),
+    lotto_add_role:    () => makeModal('lotto_add_role',    '🎭 역할 상품 추가',    [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'pct', label: '당첨 확률 % (예: 5)' }, { id: 'roleId', label: '역할 ID (역할 우클릭→ID 복사)' }, { id: 'days', label: '지속 일수 (기본 7)', required: false }, { id: 'max', label: '정원 (0=무제한)', required: false }]),
+    lotto_add_refund:  () => makeModal('lotto_add_refund',  '💰 환급 상품 추가',    [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'pct', label: '당첨 확률 % (예: 20)' }, { id: 'back', label: '환급 비율 % — 구매액의 (예: 50)' }]),
     ap_boost_cfg:    () => makeModal('boost_cfg',    '⚡ 부스트 설정',     [{ id: 'cost', label: '사용 비용 (P)', placeholder: '100', required: false }, { id: 'mult', label: '적립 배율 (예: 3)', placeholder: '3', required: false }, { id: 'hours', label: '지속 시간 (시간)', placeholder: '24', required: false }]),
     ap_bankloan_cfg: () => makeModal('bankloan_cfg', '🏦 셀프대출 설정',   [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'amount', label: '기본 대출금액 (P, 3등급 기준)', placeholder: '10000', required: false }, { id: 'rate', label: '기본 일이자율 % (예: 1)', placeholder: '1', required: false }, { id: 'autorepay', label: '자동상환 비율 % (잭팟/범프/출석)', placeholder: '50', required: false }, { id: 'duedays', label: '상환 권장기한 (일, 초과 시 연체)', placeholder: '14', required: false }]),
     ap_credit_adjust:() => makeModal('credit_adjust','📊 신용도 조정',     [{ id: 'userId', label: '유저 ID 또는 닉네임' }, { id: 'adjust', label: '조정값 (+50 / -30 / =700 / 삭제)', placeholder: '삭제 입력 시 변동기록 전체 삭제 (점수 유지)' }, { id: 'reason', label: '사유', placeholder: '예: 이벤트 보상', required: false }]),
@@ -2072,38 +2087,16 @@ async function handleAdminPanelButton(interaction, customId) {
     return;
   }
 
-  // 🎟️ ap_lotto_status: 복권 현황 (읽기 전용) — 일반 복권 + 역할 복권
+  // 🎰 ap_lotto_status: 통합복권 관리 GUI (프로그레시브식 버튼 관리)
   if (customId === 'ap_lotto_status') {
-    const lottos     = queries.getLotteryItems.all();
-    const roleLottos = queries.getRoleLotteryItems.all();
-    if (!lottos.length && !roleLottos.length) {
-      await interaction.reply({ content: '🎟️ 등록된 복권이 없습니다. `/상점수정 추가 복권` 또는 `추가 역할복권`으로 추가하세요.', flags: 64 }).catch(() => {});
-      return;
-    }
-    const nameOf = (id) => { if (!id) return '미설정'; const r = queries.getShopItem.get(id); return r ? r.name : `#${id}(없음)`; };
-    const dailyText = (it) => { const sold = lottery.getSoldToday(it.id); const lim = it.lotto_daily_limit || 0; return lim === 0 ? `오늘 ${sold}장 (무제한)` : `오늘 ${sold}/${lim}장`; };
-
-    const lottoLines = lottos.map(it =>
-      `${it.is_enabled ? '✅' : '❌'} **#${it.id} ${it.name}** — ${it.price.toLocaleString()}P\n` +
-      `  └ ⏱️ ${it.lotto_timeout_chance}% → ${nameOf(it.lotto_timeout_item)} · 🛡️ ${it.lotto_defense_chance}% → ${nameOf(it.lotto_defense_item)}\n` +
-      `  └ 📅 ${dailyText(it)}`);
-    const roleLines = roleLottos.map(it =>
-      `${it.is_enabled ? '✅' : '❌'} **#${it.id} ${it.name}** — ${it.price.toLocaleString()}P\n` +
-      `  └ 🎭 <@&${it.role_id}> · 당첨 ${it.role_win_chance}% · ${it.role_days}일 · 최대 ${it.role_max_stack}회\n` +
-      `  └ 📅 ${dailyText(it)}`);
-
-    const desc = [
-      lottoLines.length ? `**[🎟️ 일반 복권]**\n${lottoLines.join('\n\n')}` : '',
-      roleLines.length  ? `**[🎭 역할 복권]**\n${roleLines.join('\n\n')}`  : '',
-    ].filter(Boolean).join('\n\n');
-
-    const embed = new EmbedBuilder()
-      .setColor(0xa855f7)
-      .setTitle('🎟️ 복권 현황')
-      .setDescription(desc)
-      .setFooter({ text: '추가/수정: /상점수정 추가 복권·역할복권 / 복권수정·역할복권수정 · 리필: 🔄' })
-      .setTimestamp();
-    await interaction.reply({ embeds: [embed], flags: 64, allowedMentions: { parse: [] } }).catch(() => {});
+    const lp = require('./src/lottery-panel');
+    await interaction.reply({ embeds: [lp.statusEmbed(interaction.guild)], components: lp.buildRows(), flags: 64, allowedMentions: { parse: [] } }).catch(() => {});
+    return;
+  }
+  // 🔃 복권관리 새로고침
+  if (customId === 'lotto_refresh') {
+    const lp = require('./src/lottery-panel');
+    await interaction.update({ embeds: [lp.statusEmbed(interaction.guild)], components: lp.buildRows() }).catch(() => {});
     return;
   }
 
@@ -2648,6 +2641,88 @@ async function handleAdminPanelModal(interaction, rawId) {
       `⏱️ 탐아권 1분 **${parseFloat(g('jackpot_timeout_chance') || '0')}%** · 🛡️ 방어권 1분 **${parseFloat(g('jackpot_defense_chance') || '0')}%**\n` +
       `(각각 독립 판정 · 0%면 꺼짐)`
     );
+  }
+
+  // ── 🎰 통합복권 관리 GUI ──
+  if (type.startsWith('lotto_')) {
+    const lp = require('./src/lottery-panel');
+    if (type === 'lotto_new') {
+      const name  = get('name');
+      const price = parseInt(get('price'));
+      const daily = get('daily') === '' ? 0 : parseInt(get('daily'));
+      if (!name) return interaction.editReply('❌ 이름을 입력하세요.');
+      if (!Number.isFinite(price) || price < 1) return interaction.editReply('❌ 가격은 1 이상이어야 해요.');
+      const r = queries.addUnifiedLotteryItem.run(name, '', price, '[]', Number.isFinite(daily) ? daily : 0);
+      return interaction.editReply(`✅ 통합복권 생성: **#${r.lastInsertRowid} ${name}** (${price.toLocaleString()}P)\n이제 하단 상품 버튼(⏱️🛡️🎭💰)으로 채워주세요! · 🔃 새로고침`);
+    }
+    if (type === 'lotto_edit') {
+      const id = parseInt(get('itemId'));
+      const it = queries.getShopItem.get(id);
+      if (!it || it.item_type !== 'unified') return interaction.editReply(`❌ #${id}은(는) 통합복권이 아니에요.`);
+      const name  = get('name') || it.name;
+      const price = get('price') === '' ? it.price : parseInt(get('price'));
+      const daily = get('daily') === '' ? it.lotto_daily_limit : parseInt(get('daily'));
+      if (!Number.isFinite(price) || price < 1) return interaction.editReply('❌ 가격 오류.');
+      db.prepare('UPDATE shop_items SET name = ?, price = ?, lotto_daily_limit = ? WHERE id = ?').run(name, price, Number.isFinite(daily) ? daily : 0, id);
+      return interaction.editReply(`✅ **#${id} ${name}** 수정 완료 (${price.toLocaleString()}P · 하루한정 ${(Number.isFinite(daily) ? daily : 0) === 0 ? '무제한' : daily + '장'}) · 🔃 새로고침`);
+    }
+    if (type === 'lotto_toggle') {
+      const id = parseInt(get('itemId'));
+      const it = queries.getShopItem.get(id);
+      if (!it || it.item_type !== 'unified') return interaction.editReply(`❌ #${id}은(는) 통합복권이 아니에요.`);
+      const nv = it.is_enabled ? 0 : 1;
+      db.prepare('UPDATE shop_items SET is_enabled = ? WHERE id = ?').run(nv, id);
+      return interaction.editReply(`✅ **#${id} ${it.name}** → ${nv ? '활성 ✅ (상점 노출)' : '비활성 ❌ (상점 숨김)'} · 🔃 새로고침`);
+    }
+    if (type === 'lotto_delete') {
+      const id = parseInt(get('itemId'));
+      if (get('confirm') !== '삭제') return interaction.editReply('❌ 확인란에 "삭제"를 정확히 입력해야 삭제돼요.');
+      const it = queries.getShopItem.get(id);
+      if (!it || it.item_type !== 'unified') return interaction.editReply(`❌ #${id}은(는) 통합복권이 아니에요.`);
+      db.transaction(() => { db.prepare('DELETE FROM user_inventory WHERE item_id = ?').run(id); queries.deleteShopItem.run(id); })();
+      return interaction.editReply(`✅ **#${id} ${it.name}** 통합복권 삭제 완료. · 🔃 새로고침`);
+    }
+    if (type === 'lotto_delprize') {
+      const id = parseInt(get('itemId'));
+      const idx = parseInt(get('idx'));
+      const res = lp.removeBand(id, idx);
+      if (!res.ok) return interaction.editReply(`❌ ${res.error}`);
+      return interaction.editReply(`✅ **#${id} ${res.item.name}**에서 상품 \`${idx}\`번 삭제 완료. · 🔃 새로고침`);
+    }
+    if (type === 'lotto_add_timeout' || type === 'lotto_add_defense') {
+      const id = parseInt(get('itemId'));
+      const pct = parseFloat(get('pct'));
+      const prize = parseInt(get('prize'));
+      if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return interaction.editReply('❌ 확률은 0~100 사이여야 해요.');
+      if (!Number.isFinite(prize)) return interaction.editReply('❌ 지급 아이템 번호를 입력하세요.');
+      const res = lp.addBand(id, { t: type === 'lotto_add_timeout' ? 'timeout' : 'defense', item: prize, pct });
+      if (!res.ok) return interaction.editReply(`❌ ${res.error}`);
+      return interaction.editReply(`✅ ${type === 'lotto_add_timeout' ? '⏱️ 탐아권' : '🛡️ 방어권'} 상품 추가! **${pct}%** → #${prize} · 🔃 새로고침`);
+    }
+    if (type === 'lotto_add_role') {
+      const id = parseInt(get('itemId'));
+      const pct = parseFloat(get('pct'));
+      const roleId = get('roleId').replace(/[^0-9]/g, '');
+      const days = get('days') === '' ? 7 : parseInt(get('days'));
+      const max  = get('max') === '' ? 0 : parseInt(get('max'));
+      if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return interaction.editReply('❌ 확률은 0~100 사이여야 해요.');
+      if (!roleId) return interaction.editReply('❌ 역할 ID를 입력하세요.');
+      const role = interaction.guild && interaction.guild.roles.cache.get(roleId);
+      if (!role) return interaction.editReply(`❌ 역할 ID \`${roleId}\`를 이 서버에서 못 찾았어요.`);
+      const res = lp.addBand(id, { t: 'role', role: roleId, pct, days: Number.isFinite(days) ? days : 7, max: Number.isFinite(max) ? max : 0 });
+      if (!res.ok) return interaction.editReply(`❌ ${res.error}`);
+      return interaction.editReply(`✅ 🎭 역할 상품 추가! **${role.name}** ${pct}% (${Number.isFinite(days) ? days : 7}일) · 🔃 새로고침`);
+    }
+    if (type === 'lotto_add_refund') {
+      const id = parseInt(get('itemId'));
+      const pct = parseFloat(get('pct'));
+      const back = parseFloat(get('back'));
+      if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return interaction.editReply('❌ 확률은 0~100 사이여야 해요.');
+      if (!Number.isFinite(back) || back <= 0) return interaction.editReply('❌ 환급 비율을 입력하세요.');
+      const res = lp.addBand(id, { t: 'refund', pct, back });
+      if (!res.ok) return interaction.editReply(`❌ ${res.error}`);
+      return interaction.editReply(`✅ 💰 환급 상품 추가! **${pct}%** (구매액의 ${back}%) · 🔃 새로고침`);
+    }
   }
 
   return interaction.editReply('❌ 알 수 없는 동작');
