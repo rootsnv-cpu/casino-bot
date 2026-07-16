@@ -544,6 +544,7 @@ function buildGameQueries(db) {
     // Shop Items
     getShopItems:      db.prepare("SELECT * FROM shop_items WHERE is_enabled = 1 ORDER BY id"),
     getShopItem:       db.prepare("SELECT * FROM shop_items WHERE id = ? AND is_enabled = 1"),
+    getShopItemAny:    db.prepare("SELECT * FROM shop_items WHERE id = ?"),
     getAllShopItems:    db.prepare("SELECT * FROM shop_items ORDER BY id"),
     addShopItem:       db.prepare("INSERT INTO shop_items (name, description, price, item_type, duration_minutes, stock, duration_seconds) VALUES (?, ?, ?, ?, ?, ?, ?)"),
     updateShopItem:    db.prepare("UPDATE shop_items SET name=?, description=?, price=?, item_type=?, duration_minutes=?, duration_seconds=?, stock=?, is_enabled=? WHERE id=?"),

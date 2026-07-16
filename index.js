@@ -2657,7 +2657,7 @@ async function handleAdminPanelModal(interaction, rawId) {
     }
     if (type === 'lotto_edit') {
       const id = parseInt(get('itemId'));
-      const it = queries.getShopItem.get(id);
+      const it = queries.getShopItemAny.get(id);
       if (!it || it.item_type !== 'unified') return interaction.editReply(`❌ #${id}은(는) 통합복권이 아니에요.`);
       const name  = get('name') || it.name;
       const price = get('price') === '' ? it.price : parseInt(get('price'));
@@ -2668,7 +2668,7 @@ async function handleAdminPanelModal(interaction, rawId) {
     }
     if (type === 'lotto_toggle') {
       const id = parseInt(get('itemId'));
-      const it = queries.getShopItem.get(id);
+      const it = queries.getShopItemAny.get(id);
       if (!it || it.item_type !== 'unified') return interaction.editReply(`❌ #${id}은(는) 통합복권이 아니에요.`);
       const nv = it.is_enabled ? 0 : 1;
       db.prepare('UPDATE shop_items SET is_enabled = ? WHERE id = ?').run(nv, id);
@@ -2677,7 +2677,7 @@ async function handleAdminPanelModal(interaction, rawId) {
     if (type === 'lotto_delete') {
       const id = parseInt(get('itemId'));
       if (get('confirm') !== '삭제') return interaction.editReply('❌ 확인란에 "삭제"를 정확히 입력해야 삭제돼요.');
-      const it = queries.getShopItem.get(id);
+      const it = queries.getShopItemAny.get(id);
       if (!it || it.item_type !== 'unified') return interaction.editReply(`❌ #${id}은(는) 통합복권이 아니에요.`);
       db.transaction(() => { db.prepare('DELETE FROM user_inventory WHERE item_id = ?').run(id); queries.deleteShopItem.run(id); })();
       return interaction.editReply(`✅ **#${id} ${it.name}** 통합복권 삭제 완료. · 🔃 새로고침`);

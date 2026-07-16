@@ -13,8 +13,8 @@ function getUnifiedItems() {
 function parseBands(it) { try { const b = JSON.parse(it.prize_config || '[]'); return Array.isArray(b) ? b : []; } catch { return []; } }
 
 function bandLabel(b, guild) {
-  if (b.t === 'timeout') { const s = queries.getShopItem.get(b.item); return `⏱️ 탐아권 ${b.pct}% → ${s ? s.name : '#' + b.item}`; }
-  if (b.t === 'defense') { const s = queries.getShopItem.get(b.item); return `🛡️ 방어권 ${b.pct}% → ${s ? s.name : '#' + b.item}`; }
+  if (b.t === 'timeout') { const s = queries.getShopItemAny.get(b.item); return `⏱️ 탐아권 ${b.pct}% → ${s ? s.name : '#' + b.item}`; }
+  if (b.t === 'defense') { const s = queries.getShopItemAny.get(b.item); return `🛡️ 방어권 ${b.pct}% → ${s ? s.name : '#' + b.item}`; }
   if (b.t === 'role')    { const r = guild && guild.roles && guild.roles.cache.get(b.role); return `🎭 ${r ? r.name : b.role} ${b.pct}% (${b.days || 7}일${b.max ? `, 정원 ${b.max}` : ''})`; }
   if (b.t === 'refund')  return `💰 환급 ${b.pct}% (구매액의 ${b.back}%)`;
   return `${b.t} ${b.pct}%`;
@@ -64,10 +64,10 @@ function buildRows() {
 
 // 상품(밴드) 추가 — 확률 합 100 초과/아이템 없음 검증
 function addBand(itemId, band) {
-  const it = queries.getShopItem.get(itemId);
+  const it = queries.getShopItemAny.get(itemId);
   if (!it || it.item_type !== 'unified') return { ok: false, error: `#${itemId}은(는) 통합복권이 아니에요.` };
   if ((band.t === 'timeout' || band.t === 'defense')) {
-    const s = queries.getShopItem.get(band.item);
+    const s = queries.getShopItemAny.get(band.item);
     if (!s) return { ok: false, error: `지급 아이템 #${band.item}이(가) 없어요.` };
   }
   const bands  = parseBands(it);
@@ -79,7 +79,7 @@ function addBand(itemId, band) {
 }
 
 function removeBand(itemId, idx) {
-  const it = queries.getShopItem.get(itemId);
+  const it = queries.getShopItemAny.get(itemId);
   if (!it || it.item_type !== 'unified') return { ok: false, error: `#${itemId}은(는) 통합복권이 아니에요.` };
   const bands = parseBands(it);
   if (!Number.isInteger(idx) || idx < 1 || idx > bands.length) return { ok: false, error: `상품 번호는 1~${bands.length} 범위여야 해요.` };
