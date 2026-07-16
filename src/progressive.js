@@ -56,6 +56,7 @@ const DEFAULTS = {
   rate_lotto: '1',
   rate_oddeven: '1',
   rate_highlow: '1',
+  rate_slot: '1',
 };
 
 function isRunning() { return gv('prog_running', '0') === '1'; }
@@ -79,8 +80,8 @@ function poolContrib(since) {
   const lotto = one("SELECT COALESCE(SUM(-amount),0) s FROM transactions WHERE type='scratch_lose' AND description LIKE '로또 구매%' AND created_at>=?", since);
   const oe    = one("SELECT COALESCE(SUM(amount),0) s FROM game_stats WHERE game_type='oddeven' AND created_at>=?", since);
   const hl    = one("SELECT COALESCE(SUM(amount),0) s FROM game_stats WHERE game_type='highlow' AND created_at>=?", since);
-  // 슬롯은 풀 적립 제외 — 인플레 방지 싱크 구조 (2026-07-12 확정)
-  return Math.floor(bj * rate('blackjack') + rps * rate('rps') + bac * rate('baccarat') + lotto * rate('lotto') + oe * rate('oddeven') + hl * rate('highlow'));
+  const slot  = one("SELECT COALESCE(SUM(amount),0) s FROM game_stats WHERE game_type='slot' AND created_at>=?", since);
+  return Math.floor(bj * rate('blackjack') + rps * rate('rps') + bac * rate('baccarat') + lotto * rate('lotto') + oe * rate('oddeven') + hl * rate('highlow') + slot * rate('slot'));
 }
 
 function getPool() {
@@ -97,7 +98,7 @@ function ranking(since, minBet) {
   try {
     return db.prepare(`
       SELECT did, SUM(t) AS turnover, MAX(last_at) AS last_at FROM (
-          SELECT discord_id AS did, amount AS t, created_at AS last_at FROM game_stats WHERE game_type != 'slot' AND created_at >= @since
+          SELECT discord_id AS did, amount AS t, created_at AS last_at FROM game_stats WHERE created_at >= @since
           UNION ALL
           SELECT discord_id AS did, amount AS t, created_at AS last_at FROM prag_bets  WHERE created_at >= @since
           UNION ALL

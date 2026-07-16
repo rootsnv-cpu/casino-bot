@@ -1574,6 +1574,7 @@ async function handleProgButton(interaction, customId) {
       { id: 'lotto',   label: '로또 적립률 %',    placeholder: gv('prog_rate_lotto', '1') },
       { id: 'oddeven', label: '홀짝 적립률 %',    placeholder: gv('prog_rate_oddeven', '1') },
       { id: 'highlow', label: '하이로우 적립률 %', placeholder: gv('prog_rate_highlow', '1') },
+      { id: 'slot',    label: '슬롯 적립률 %',    placeholder: gv('prog_rate_slot', '1') },
     ])).catch(() => {});
   }
 
@@ -1656,12 +1657,12 @@ async function handleProgModal(interaction, rawId) {
   }
 
   if (type === 'rates2') {
-    for (const g of ['lotto', 'oddeven', 'highlow']) {
+    for (const g of ['lotto', 'oddeven', 'highlow', 'slot']) {
       const v = parseFloat(get(g));
       if (get(g) !== '' && Number.isFinite(v) && v >= 0) sv('prog_rate_' + g, v);
     }
     return interaction.editReply(
-      `✅ 미니게임 적립률 저장됨.\n로또 **${gv('prog_rate_lotto', '1')}%** · 홀짝 **${gv('prog_rate_oddeven', '1')}%** · 하이로우 **${gv('prog_rate_highlow', '1')}%** (슬롯은 풀 적립 제외)`
+      `✅ 미니게임 적립률 저장됨.\n로또 **${gv('prog_rate_lotto', '1')}%** · 홀짝 **${gv('prog_rate_oddeven', '1')}%** · 하이로우 **${gv('prog_rate_highlow', '1')}%** · 슬롯 **${gv('prog_rate_slot', '1')}%**`
     );
   }
 
