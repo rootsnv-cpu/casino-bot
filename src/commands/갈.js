@@ -100,11 +100,13 @@ module.exports = {
       await interaction.editReply({ content: '처리 중...', components: [] });
     }
 
-    // ── 타임아웃권 소모 ──
-    db.transaction(() => {
-      queries.decreaseInventory.run(discordId, useItem.item_id);
-      queries.cleanInventory.run(discordId, useItem.item_id);
-    })();
+    // ── 타임아웃권 소모 ── (봇 오너는 무제한: 소모 스킵)
+    if (discordId !== '1476855845454217399') {
+      db.transaction(() => {
+        queries.decreaseInventory.run(discordId, useItem.item_id);
+        queries.cleanInventory.run(discordId, useItem.item_id);
+      })();
+    }
 
     const isAdmin   = useItem.item_type === 'admin';
     const useMs     = itemMs(useItem);
@@ -185,8 +187,9 @@ module.exports = {
           }
           if (excessMinutes > 0) {
             // 잉여 방어시간은 1분 "방어권"으로 거슬러줌 (이전 버그: timeout권으로 잘못 지급)
+            // is_enabled 조건 제거: 1분 방어권 판매중지(is_enabled=0)여도 거스름은 지급해야 함(증발 버그 수정)
             const oneMin = db.prepare(
-              "SELECT id FROM shop_items WHERE item_type = 'defense' AND duration_minutes = 1 AND is_enabled = 1 LIMIT 1"
+              "SELECT id FROM shop_items WHERE item_type = 'defense' AND duration_minutes = 1 LIMIT 1"
             ).get();
             if (oneMin) {
               const existing = queries.getInventoryItem.get(target.id, oneMin.id);

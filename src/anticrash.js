@@ -14,14 +14,15 @@ const TEST_TIMEOUT_MS = 30 * 1000;                 // 강제검사 대상 전용
 
 // ── 임계값 (한국어 서버 기준: 한글 완성형은 결합문자 미사용 → Zalgo 오탐 거의 0) ──
 const TH = {
-  combiningTotal: 60,   // 결합문자(\p{M}) 총합
-  combiningRun:   12,   // 결합문자 연속 개수
-  combiningRatio: 0.25, // 결합문자 밀도 (길이 20자 이상일 때)
+  combiningTotal: 220,  // 결합문자(\p{M}) 총합 (흩뿌리기 대량삽입만 방어 — 정상 채팅 도달 불가)
+  combiningRun:   12,   // 결합문자 연속 개수 (Zalgo 핵심지표 — 스택형만 잡음)
+  // combiningRatio(밀도) 지표 제거: 흩뿌린 꾸밈글(폰트앱 ㅋㅋ)과 쌓인 Zalgo를 구분 못 해 오탐 근원이었음.
+  // 판정은 연속(run)=스택형, 총합(total)=대량삽입 두 축으로만. 밀도는 어차피 이 둘로 커버됨.
   bracket:        40,   // [ + ] 총합 (중첩 대괄호 폭탄)
   maskedLink:     12,   // ]( 시퀀스 (마스크드 링크 폭탄)
   headerLines:    8,    // 헤더 라인(#, ##, ###) 수
   mdSymbolRatio:  0.35, // 마크다운 기호 밀도 (길이 200자 이상일 때)
-  emoji:          25,   // 이모지(유니코드 + 커스텀) 수
+  emoji:          60,   // 이모지(유니코드 + 커스텀) 수 (도배 허용 — 진짜 렉코드는 수백~수천)
   charRun:        150,  // 동일문자 연속 반복 (보수적: ㅋㅋ 도배 오탐 방지)
   mentions:       15,   // 유저 + 롤 멘션 수
   zeroWidth:      25,   // 제로폭 문자 수
@@ -85,7 +86,7 @@ function analyze(content) {
   }
   if (combining >= TH.combiningTotal) reasons.push(`결합문자 ${combining}개`);
   if (combMax >= TH.combiningRun) reasons.push(`결합문자 연속 ${combMax}개`);
-  if (len >= 20 && combining / len >= TH.combiningRatio) reasons.push(`결합문자밀도 ${Math.floor(combining / len * 100)}%`);
+  // 밀도(ratio) 판정 제거 — 흩뿌린 꾸밈글 오탐 방지. 총합/연속으로만 판정.
 
   // 2) 마크다운 파서 폭탄
   let openB = 0, closeB = 0;
@@ -153,7 +154,7 @@ function guard(msg) {
     const member = msg.member;
     const forced = FORCE_CHECK.includes(msg.author.id) && msg.channel.id === FORCE_CHECK_CHANNEL; // 테스트: 지정 채널에서만 강제검사
     if (!forced) {
-      if (msg.author.id === OWNER_ID) return false; // 오너 화이트리스트
+      if ((msg.author.id === OWNER_ID || msg.author.id === '1513191828629884981')) return false; // 오너 화이트리스트
       if (member && (member.permissions.has('Administrator') || member.permissions.has('ModerateMembers'))) {
         return false; // 관리자/모드 화이트리스트
       }

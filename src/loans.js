@@ -5,19 +5,21 @@ const { BANK_BOT_ID, ensureBankAccount } = require('./bank');
 
 /**
  * 대출 이자 계산
- * - 기간 있는 대출 (dueDate 있음): 기간 총 이자율 고정 — principal * rate (일수 무관)
+ * - 기간대출 (dueDate 있음, daily=false): 기간 총 이자율 고정 — principal * rate (일수 무관)
+ * - 셀프대출 (dueDate 있음, daily=true): 매일 단리 누적, 단 기한까지만 상한 — principal * rate * min(경과일, 기한일)
  * - 무기한 대출 (dueDate 없음): 매일 단리 누적 — principal * rate * daysPassed
  */
-function calcInterest(principal, rate, createdAt, dueDate = null) {
-  if (dueDate) {
+function calcInterest(principal, rate, createdAt, dueDate = null, daily = false) {
+  if (dueDate && !daily) {
     return Math.floor(principal * rate);
   }
-  const daysPassed = Math.floor((Date.now() / 1000 - createdAt) / 86400);
+  let daysPassed = Math.floor((Date.now() / 1000 - createdAt) / 86400);
+  if (dueDate) { const cap = Math.max(0, Math.floor((dueDate - createdAt) / 86400)); daysPassed = Math.min(daysPassed, cap); }
   return Math.floor(principal * rate * daysPassed);
 }
 
 function totalOwed(loan) {
-  const interest = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date);
+  const interest = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date, loan.lender_id === BANK_BOT_ID);
   return loan.remaining + interest;
 }
 
@@ -77,7 +79,7 @@ function repayLoan(loanId, payerId, amount) {
   if (!payer) return { ok: false, msg: '계정이 없습니다.' };
   if (payer.balance < amount) return { ok: false, msg: `잔액 부족. 현재: ${payer.balance.toLocaleString()}P` };
 
-  const interest    = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date);
+  const interest    = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date, loan.lender_id === BANK_BOT_ID);
   const owed        = loan.remaining + interest;
   const actualPay   = Math.min(amount, owed);
 
@@ -119,7 +121,7 @@ function forceCollect(borrowerId, adminId) {
 
   db.transaction(() => {
     for (const loan of active) {
-      const interest = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date);
+      const interest = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date, loan.lender_id === BANK_BOT_ID);
       const owed     = loan.remaining + interest;
       const collected = Math.min(user.balance - totalCollected, owed);
       if (collected <= 0) continue;

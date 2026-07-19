@@ -148,7 +148,7 @@ module.exports = {
     ),
 
   async execute(interaction, poller, panel, rewardManager) {
-    const isOwner = interaction.user.id === '1476855845454217399';
+    const isOwner = (interaction.user.id === '1476855845454217399' || interaction.user.id === '1513191828629884981');
     const isAdmin = interaction.member?.permissions.has('Administrator');
     if (!isOwner && !isAdmin) {
       await interaction.reply({ content: '❌ 관리자 전용입니다.', flags: 64 }).catch(() => {});

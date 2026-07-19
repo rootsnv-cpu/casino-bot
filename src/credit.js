@@ -2,6 +2,7 @@
 
 const { db, queries, runWithGuild, listGuildDbIds } = require('./database');
 const { BANK_BOT_ID } = require('./bank');
+const { EmbedBuilder } = require('discord.js');
 
 // ─── 신용점수 상수 ───
 const START_SCORE = 500;
@@ -18,6 +19,11 @@ const TIERS = [
 ];
 
 const OVERDUE_DAILY_PENALTY = 10; // 연체 시 매일 차감
+
+// ─── 신용불량(파산) 처리 상수 ───
+const RESET_SCORE          = START_SCORE;              // 파산 시 신용점수 원복값
+const BANKRUPT_TIMEOUT_MS  = 28 * 24 * 60 * 60 * 1000; // 28일 이용정지(타임아웃)
+const BANKRUPT_ANNOUNCE_CH = '1513554970992181339';    // 파산 공개 안내 채널(메인)
 
 function getScore(discordId) {
   const row = db.prepare('SELECT credit_score FROM users WHERE discord_id = ?').get(discordId);
@@ -106,28 +112,85 @@ function tierTableText() {
 }
 
 // ─── 연체 체크 (하루 1회 / 길드별) ───
-// 상환 권장기한 초과 대출: status → overdue + 신용점수 매일 차감
+// 셀프대출(운영기금) + 유저간(P2P) 대출 모두 대상.
+//  · 셀프대출(lender = 운영기금): 생성일 + 권장기한(config) 초과분이 연체일수
+//  · P2P 기간대출(lender = 유저, due_date 있음): 상환기한(due_date) 초과분이 연체일수
+//  · P2P 무기한대출(due_date 없음): 상환기한이 없어 연체 대상 아님
+// 연체 시 차용인 신용점수 매일 -OVERDUE_DAILY_PENALTY, 0 도달 시 파산 대상으로 수집.
+// 반환: { flipped, penalized, bankrupted:[{borrowerId, loanId}] }
 function checkOverdueGuild(guildId) {
   const bankLoan = require('./bank-loan'); // lazy — 순환 require 방지
   const { dueDays } = bankLoan.getConfig();
   const now = Math.floor(Date.now() / 1000);
   const loans = db.prepare(
-    "SELECT * FROM loans WHERE lender_id = ? AND status IN ('active','overdue')"
-  ).all(BANK_BOT_ID);
+    "SELECT * FROM loans WHERE status IN ('active','overdue')"
+  ).all();
 
   let flipped = 0, penalized = 0;
+  const bankrupted = [];
   for (const loan of loans) {
-    const overdueDays = Math.floor((now - loan.created_at) / 86400) - dueDays;
+    let overdueDays;
+    if (loan.due_date) {
+      // 상환기한(due_date)이 명시된 대출은 셀프/P2P 공통으로 그 기한 기준
+      overdueDays = Math.floor((now - loan.due_date) / 86400);
+    } else if (loan.lender_id === BANK_BOT_ID) {
+      // 셀프 대출 기한 미지정 → 생성일 + 설정 기한(dueDays)
+      overdueDays = Math.floor((now - loan.created_at) / 86400) - dueDays;
+    } else {
+      continue; // 무기한 P2P·기한없음 → 연체 대상 아님
+    }
     if (overdueDays <= 0) continue;
     if (loan.status === 'active') {
       queries.updateLoanStatus.run('overdue', loan.id);
       flipped++;
     }
-    addScore(loan.borrower_id, -OVERDUE_DAILY_PENALTY, `연체 ${overdueDays}일차 (대출 #${loan.id})`);
+    const res = addScore(loan.borrower_id, -OVERDUE_DAILY_PENALTY, `연체 ${overdueDays}일차 (대출 #${loan.id})`);
     penalized++;
+    // 신용점수 0 도달 → 신용불량(파산): 즉시 원복하고 파산 대상으로 수집(디스코드 제재는 상위에서)
+    if (res && res.after <= MIN_SCORE) {
+      setScore(loan.borrower_id, RESET_SCORE, '신용불량 파산 — 신용점수 초기화');
+      bankrupted.push({ borrowerId: loan.borrower_id, loanId: loan.id });
+    }
   }
   if (penalized > 0) {
-    console.log(`[Credit] ${guildId} 연체 처리 — 신규연체 ${flipped}건 / 감점 ${penalized}명`);
+    console.log(`[Credit] ${guildId} 연체 처리 — 신규연체 ${flipped}건 / 감점 ${penalized}명 / 파산 ${bankrupted.length}명`);
+  }
+  return { flipped, penalized, bankrupted };
+}
+
+// ─── 파산자 디스코드 제재 (28일 이용정지 + 공개 안내) ───
+// DB 컨텍스트(runWithGuild) 밖에서 실행 — await 이후 길드 DB 컨텍스트가 이탈하므로 순수 디스코드 작업만 수행.
+async function handleBankruptcies(client, guildId, bankrupted) {
+  if (!client || !bankrupted || !bankrupted.length) return;
+  const guild = await client.guilds.fetch(guildId).catch(() => null);
+  if (!guild) return;
+  const seen = new Set();
+  for (const b of bankrupted) {
+    if (seen.has(b.borrowerId)) continue; // 유저별 1회
+    seen.add(b.borrowerId);
+
+    const member = await guild.members.fetch(b.borrowerId).catch(() => null);
+    let timedOut = false;
+    if (member) {
+      timedOut = await member.timeout(BANKRUPT_TIMEOUT_MS, '신용점수 0 — 신용불량 28일 이용정지')
+        .then(() => true).catch(() => false);
+    }
+
+    const ch = await client.channels.fetch(BANKRUPT_ANNOUNCE_CH).catch(() => null);
+    if (ch) {
+      const embed = new EmbedBuilder()
+        .setColor(0x111827)
+        .setTitle('💥 신용불량 발생')
+        .setDescription(`<@${b.borrowerId}> 님의 신용점수가 **0점**에 도달했습니다.`)
+        .addFields(
+          { name: '⛔ 제재',     value: timedOut ? '**28일 이용정지** 적용' : '이용정지 적용 실패(봇 권한 확인 필요)', inline: false },
+          { name: '🔄 신용점수', value: `**0점 → ${RESET_SCORE}점** 초기화`, inline: false },
+          { name: '📌 사유',     value: '대출 연체 누적으로 신용점수 소진', inline: false },
+        )
+        .setFooter({ text: '대출은 기한 내 상환하세요 — 연체 시 매일 신용점수가 차감됩니다' })
+        .setTimestamp();
+      await ch.send({ embeds: [embed] }).catch(() => {});
+    }
   }
 }
 
@@ -142,16 +205,23 @@ function startScheduler(client) {
     try {
       const date = kstDateKey();
       const last = queries.getSetting.get('credit_overdue_last_batch');
-      if (last && last.value === date) return;
-      checkOverdueGuild(guildId);
+      if (last && last.value === date) return null;
+      const result = checkOverdueGuild(guildId);
       queries.setSetting.run('credit_overdue_last_batch', date);
+      return result;
     } catch (e) {
       console.error(`[Credit] ${guildId} 연체 체크 오류:`, e.message);
+      return null;
     }
   };
   const tickAll = () => {
     for (const gid of listGuildDbIds()) {
-      runWithGuild(gid, () => tickGuild(gid));
+      const result = runWithGuild(gid, () => tickGuild(gid));
+      // 디스코드 제재(async)는 DB 컨텍스트 밖에서 처리
+      if (result && result.bankrupted && result.bankrupted.length) {
+        handleBankruptcies(client, gid, result.bankrupted)
+          .catch(e => console.error(`[Credit] ${gid} 파산 처리 오류:`, e.message));
+      }
     }
   };
   setInterval(tickAll, 60000);

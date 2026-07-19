@@ -31,8 +31,17 @@ module.exports = {
       ? member.displayAvatarURL({ extension: 'png', size: 128 })
       : target.displayAvatarURL({ extension: 'png', size: 128 });
 
+    // 적립 부스트 잔여 (24h 시간제 /부스트)
+    const nowSec = Math.floor(Date.now() / 1000);
+    const boostRow = queries.getBoost.get(target.id);
+    let boost = null;
+    if (boostRow && boostRow.expires_at > nowSec) {
+      const m = parseFloat(boostRow.multiplier) || 3;
+      boost = { multLabel: Number.isInteger(m) ? String(m) : m.toFixed(1), remainSec: boostRow.expires_at - nowSec };
+    }
+
     try {
-      const buf = await drawBalanceCard({ username: nick, avatarUrl, balance: user.balance, rank });
+      const buf = await drawBalanceCard({ username: nick, avatarUrl, balance: user.balance, rank, boost, isOwner: target.id === '1476855845454217399', isAdmin: !!(member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => member.roles.cache.has(r))) });
       return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'balance.png' })] });
     } catch (e) {
       console.error('[잔액] 캔버스 실패:', e.message);

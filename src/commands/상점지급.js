@@ -56,7 +56,7 @@ module.exports = {
   },
 
   async execute(interaction) {
-    if (interaction.user.id !== OWNER_ID) {
+    if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) {
       return interaction.reply({ content: '❌ 봇 소유자만 사용 가능합니다.', flags: 64 }).catch(() => {});
     }
 

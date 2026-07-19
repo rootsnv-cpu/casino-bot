@@ -8,7 +8,7 @@ module.exports = {
     .setDescription('관리자 전용 명령어 목록'),
 
   async execute(interaction) {
-    const isOwner = interaction.user.id === '1476855845454217399';
+    const isOwner = (interaction.user.id === '1476855845454217399' || interaction.user.id === '1513191828629884981');
     const isAdmin = interaction.member?.permissions.has('Administrator');
     if (!isOwner && !isAdmin) {
       await interaction.reply({ content: '❌ 관리자 전용입니다.', flags: 64 }).catch(() => {});

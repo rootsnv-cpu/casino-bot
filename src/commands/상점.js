@@ -37,6 +37,14 @@ module.exports = {
       ? `\n\n🏷️ 서버 태그 보유 시 포인트 **${tagMult?.value ?? '1.5'}배** 적립!`
       : '';
 
+    const nowSec = Math.floor(Date.now() / 1000);
+    // 역할복권: 유저가 이미 그 역할을 보유(만료 전)하면 grant 반환 (독점 방지 안내/차단용)
+    const ownedGrant = (item) => {
+      if (item.item_type !== 'role_lottery' || !item.role_id) return null;
+      const g = queries.getRoleGrant.get(interaction.user.id, item.role_id);
+      return (g && g.expires_at > nowSec) ? g : null;
+    };
+
     const lines = items.map(item => {
       const typeLabel = TYPE_LABEL[item.item_type] || item.item_type;
       if (LOTTERY_TYPES.has(item.item_type)) {
@@ -46,7 +54,9 @@ module.exports = {
         if ((item.item_type === 'role_lottery' || item.item_type === 'unified') && item.role_id && (parseInt(item.role_max_holders) || 0) > 0) {
           holdersText = ` | 👥 ${lottery.countRoleHolders(item.role_id)}/${item.role_max_holders}명`;
         }
-        return `**#${item.id}** ${item.name} — ${typeLabel} | **${item.price.toLocaleString()}P** | ${remText}${holdersText}`;
+        const og = ownedGrant(item);
+        const ownText = og ? ` | 🔒 이미 보유중 (만료 <t:${og.expires_at}:R>)` : '';
+        return `**#${item.id}** ${item.name} — ${typeLabel} | **${item.price.toLocaleString()}P** | ${remText}${holdersText}${ownText}`;
       }
       const durText   = item.item_type === 'timeout' ? ` (${item.duration_minutes}분)` : '';
       const stockText = item.stock === -1 ? '무제한' : `${item.stock}개`;
@@ -63,10 +73,11 @@ module.exports = {
     const options = items.slice(0, 25).map(item => {
       if (LOTTERY_TYPES.has(item.item_type)) {
         const rem = lottery.remainingToday(item);
+        const og = ownedGrant(item);
         return {
           label: item.name,
           value: String(item.id),
-          description: `${item.price.toLocaleString()}P | ${rem === Infinity ? '무제한' : `오늘 ${rem}장`}`,
+          description: og ? '🔒 이미 보유중 — 구매 불가' : `${item.price.toLocaleString()}P | ${rem === Infinity ? '무제한' : `오늘 ${rem}장`}`,
         };
       }
       const durText   = item.item_type === 'timeout' ? ` (${item.duration_minutes}분)` : '';
@@ -98,6 +109,19 @@ module.exports = {
 
     const itemId       = parseInt(comp.values[0]);
     const selectedItem = items.find(i => i.id === itemId);
+
+    // ── 역할복권 이미 보유 시 구매 전 차단 (독점 방지: 만료 전 재구매 금지) ──
+    if (selectedItem.item_type === 'role_lottery' && selectedItem.role_id) {
+      const g = queries.getRoleGrant.get(interaction.user.id, selectedItem.role_id);
+      if (g && g.expires_at > Math.floor(Date.now() / 1000)) {
+        await comp.reply({
+          content: `🔒 이미 <@&${selectedItem.role_id}> 역할을 보유 중이에요!\n독점 방지를 위해 만료 <t:${g.expires_at}:R> 이후에 다시 구매할 수 있어요.`,
+          flags: 64,
+          allowedMentions: { parse: [] },
+        });
+        return interaction.editReply({ components: [] });
+      }
+    }
 
     // ── Modal: 수량 입력 ──
     const modal = new ModalBuilder()

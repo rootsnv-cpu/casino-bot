@@ -47,7 +47,7 @@ function getActiveUserLoans(discordId) {
 
 // 총 상환액 = 잔여 원금 + 누적 이자 (무기한 일단리)
 function owedOf(loan) {
-  return loan.remaining + calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date);
+  return loan.remaining + calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date, loan.lender_id === BANK_BOT_ID);
 }
 
 // 연체 여부 (뽀찌 제한 등에 사용) — status 플립 전이라도 기한 초과면 연체 취급
@@ -55,6 +55,7 @@ function isOverdue(discordId) {
   const loan = getActiveBankLoan(discordId);
   if (!loan) return false;
   if (loan.status === 'overdue') return true;
+  if (loan.due_date) return Date.now() / 1000 > loan.due_date; // 상환기한 명시 시 우선
   const { dueDays } = getConfig();
   return (Date.now() / 1000 - loan.created_at) > dueDays * 86400;
 }
@@ -106,8 +107,9 @@ function takeLoan(discordId, username) {
 
   let loanId;
   db.transaction(() => {
+    const dueDate = Math.floor(Date.now() / 1000) + cfg.dueDays * 86400; // 셀프대출 상환기한 = 설정일수(기본 14일)
     const info = queries.createLoan.run(
-      discordId, BANK_BOT_ID, amount, amount, ratePerDay, 1, null, 'active', `셀프대출 (${tier.name})`, 0
+      discordId, BANK_BOT_ID, amount, amount, ratePerDay, 1, dueDate, 'active', `셀프대출 (${tier.name})`, 0
     );
     loanId = info.lastInsertRowid;
 

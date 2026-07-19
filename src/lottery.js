@@ -1,6 +1,7 @@
 'use strict';
 
 const { db, queries } = require('./database');
+const { ownerTimeoutImmune } = require('./owner-immune');
 
 const getItemAny = db.prepare('SELECT * FROM shop_items WHERE id = ?');
 
@@ -58,10 +59,11 @@ function draw(user, item, qty, opts = {}) {
   const tShop = tItem ? getItemAny.get(tItem) : null;
   const dShop = dItem ? getItemAny.get(dItem) : null;
 
+  const timeoutImmune = ownerTimeoutImmune(user.discord_id); // 오너 탐아권 면제 시 timeout 당첨→꽝
   let timeoutWins = 0, defenseWins = 0, blanks = 0;
   for (let i = 0; i < qty; i++) {
     const r = Math.random() * 100;
-    if (r < tChance && tShop)                    timeoutWins++;
+    if (r < tChance && tShop)                    { if (timeoutImmune) blanks++; else timeoutWins++; }
     else if (r < tChance + dChance && dShop)     defenseWins++;
     else                                         blanks++;
   }
@@ -174,6 +176,7 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
   if (!Array.isArray(bands)) bands = [];
 
   const nowSec = Math.floor(Date.now() / 1000);
+  const timeoutImmune = ownerTimeoutImmune(user.discord_id); // 오너 탐아권 면제 시 timeout 밴드→꽝
   // 밴드 사전 준비: 상품 유효성 + 역할 수령가능 여부
   for (const b of bands) {
     if (b.t === 'timeout' || b.t === 'defense') b._shop = b.item ? getItemAny.get(b.item) : null;
@@ -204,7 +207,7 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
     let cum = 0, hit = null;
     for (const b of bands) { cum += (parseFloat(b.pct) || 0); if (r < cum) { hit = b; break; } }
     if (!hit) { blanks++; continue; }
-    if (hit.t === 'timeout' && hit._shop)       timeoutW[hit.item] = (timeoutW[hit.item] || 0) + 1;
+    if (hit.t === 'timeout' && hit._shop)       { if (timeoutImmune) blanks++; else timeoutW[hit.item] = (timeoutW[hit.item] || 0) + 1; }
     else if (hit.t === 'defense' && hit._shop)  defenseW[hit.item] = (defenseW[hit.item] || 0) + 1;
     else if (hit.t === 'role' && hit._eligible && !hit._won) hit._won = true;
     else if (hit.t === 'refund')                refundTotal += Math.floor(price * (parseFloat(hit.back) || 0) / 100);

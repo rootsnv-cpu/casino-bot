@@ -32,7 +32,7 @@ module.exports = {
         }
       }
       const buf = await drawProgRank({
-        running: data.running, pool: data.pool, remainSec: data.remainSec, me: data.me, top,
+        running: data.running, pool: data.pool, remainSec: data.remainSec, me: data.me, top, isOwner: uid === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))),
       });
       return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'rank.png' })] });
     } catch (e) {

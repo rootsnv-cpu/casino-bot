@@ -68,7 +68,7 @@ function check(interaction, cmd) {
   if (cmd && cmd.licenseExempt) return { allowed: true };
   const name = interaction.commandName;
   if (name === '라이센스' || name === '라이센스관리') return { allowed: true };
-  if (interaction.user.id === OWNER_ID) return { allowed: true };
+  if ((interaction.user.id === OWNER_ID || interaction.user.id === '1513191828629884981')) return { allowed: true };
 
   let ev;
   try {

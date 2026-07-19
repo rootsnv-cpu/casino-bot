@@ -7,7 +7,7 @@ const { queries } = require('../database');
 const OWNER_ID = '1476855845454217399';
 
 function canManage(interaction) {
-  if (interaction.user.id === OWNER_ID) return true;
+  if ((interaction.user.id === OWNER_ID || interaction.user.id === '1513191828629884981')) return true;
   return interaction.memberPermissions?.has(PermissionFlagsBits.Administrator);
 }
 

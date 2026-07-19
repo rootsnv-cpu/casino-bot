@@ -50,7 +50,7 @@ module.exports = {
 
     try {
       const buf = await drawBoostStatus({
-        username: nick, avatarUrl,
+        username: nick, avatarUrl, isOwner: userId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))),
         totalMult, totalMultLabel: fmt(totalMult),
         tagActive: tagMult > 1, tagMultLabel: fmt(tagMult),
         boostActive: !!boost || roleBoost > 1, boostMultLabel: fmt(boostMult),

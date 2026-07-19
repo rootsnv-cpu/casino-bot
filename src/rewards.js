@@ -5,6 +5,7 @@ const { db, queries, runWithGuild, currentGuild } = require('./database');
 const { boostBreakdown } = require('./boost-format');
 const { drawChatWin } = require('./ui-canvas');
 const { chargeGameTax, BANK_BOT_ID } = require('./bank');
+const { ownerTimeoutImmune } = require('./owner-immune');
 
 // ─── 포인트 적립 제외 채널 (블랙리스트) ───
 const REWARD_BLACKLIST_CHANNELS = new Set(['1501216584830816387', '1513554971222872109']);
@@ -241,6 +242,10 @@ class RewardManager {
       if (tChance <= 0 && dChance <= 0) return;
       if (!queries.getUser.get(discordId)) return; // 미가입 스킵
 
+      // 특정 칭호 역할(1524416172836261908) 보유 시 아이템 드랍 확률 +3%p
+      let dropBonus = 0;
+      try { if (message.member && message.member.roles.cache.has('1524416172836261908')) dropBonus = 3; } catch {}
+
       const giveItem = (row) => {
         if (!row) return null;
         const ex = db.prepare('SELECT quantity FROM user_inventory WHERE discord_id = ? AND item_id = ?').get(discordId, row.id);
@@ -250,11 +255,11 @@ class RewardManager {
       };
 
       const drops = [];
-      if (tChance > 0 && Math.random() * 100 < tChance) {
+      if (tChance > 0 && !ownerTimeoutImmune(discordId) && Math.random() * 100 < tChance + dropBonus) {
         const it = db.prepare("SELECT id, name FROM shop_items WHERE item_type = 'timeout' AND duration_minutes = 1 AND (duration_seconds = 0 OR duration_seconds IS NULL) ORDER BY id LIMIT 1").get();
         const n = giveItem(it); if (n) drops.push(`⏱️ **${n}**`);
       }
-      if (dChance > 0 && Math.random() * 100 < dChance) {
+      if (dChance > 0 && Math.random() * 100 < dChance + dropBonus) {
         const it = db.prepare("SELECT id, name FROM shop_items WHERE item_type = 'defense' AND duration_minutes = 1 ORDER BY id LIMIT 1").get();
         const n = giveItem(it); if (n) drops.push(`🛡️ **${n}**`);
       }

@@ -4,7 +4,8 @@ const { SlashCommandBuilder, AttachmentBuilder } = require('discord.js');
 const { queries } = require('../database');
 const { drawInventory } = require('../ui-canvas');
 
-const TYPE_LABEL = { general: '일반', timeout: '타임아웃', defense: '방어' };
+const TYPE_LABEL = { general: '일반', timeout: '타임아웃', defense: '방어', admin: '타임아웃' };
+const OWNER_ID = '1476855845454217399'; // 봇 오너 — 타임아웃권 무제한(∞) 표시
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -37,13 +38,22 @@ module.exports = {
         return { name: r ? r.name : '역할', color: (r && r.color) ? r.hexColor : null, expiresSec: g.expires_at };
       });
       const itemData = items.map(it => ({
-        name: it.name, typeLabel: TYPE_LABEL[it.item_type] || it.item_type,
+        name: it.name, typeLabel: TYPE_LABEL[it.item_type] || it.item_type, itemType: it.item_type,
         dur: it.item_type === 'timeout' ? it.duration_minutes : null, qty: it.quantity,
       }));
       const avatarUrl = (member && member.displayAvatarURL)
         ? member.displayAvatarURL({ extension: 'png', size: 128 })
         : target.displayAvatarURL({ extension: 'png', size: 128 });
-      const buf = await drawInventory({ username: nick, avatarUrl, items: itemData, roles: roleData });
+      // 적립 부스트 잔여 (24h 시간제 /부스트)
+      const boostRow = queries.getBoost.get(target.id);
+      let boost = null;
+      if (boostRow && boostRow.expires_at > now) {
+        const m = parseFloat(boostRow.multiplier) || 3;
+        boost = { multLabel: Number.isInteger(m) ? String(m) : m.toFixed(1), remainSec: boostRow.expires_at - now };
+      }
+      const isOwner = target.id === OWNER_ID;
+      const isAdmin = !!(member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => member.roles.cache.has(r)));
+      const buf = await drawInventory({ username: nick, avatarUrl, items: itemData, roles: roleData, boost, isOwner, isAdmin });
       return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'inventory.png' })] });
     } catch (e) {
       console.error('[인벤토리] 캔버스 실패:', e.message);

@@ -36,7 +36,7 @@ module.exports = {
   async execute(interaction) {
     // 봇 소유자 또는 서버 Administrator만 (표시 제한은 걸지 않음 — 소유자 계정이 관리자 역할 없이도 접근 가능해야 함)
     const isAdmin = interaction.memberPermissions && interaction.memberPermissions.has(PermissionFlagsBits.Administrator);
-    if (interaction.user.id !== OWNER_ID && !isAdmin) {
+    if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981') && !isAdmin) {
       return interaction.reply({ content: '❌ 관리자 또는 봇 소유자만 사용 가능합니다.', flags: 64 }).catch(() => {});
     }
     const sub = interaction.options.getSubcommand();

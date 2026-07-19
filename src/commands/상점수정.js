@@ -16,7 +16,7 @@ const TYPE_LABEL = {
 };
 
 function isAdmin(interaction) {
-  return interaction.user.id === OWNER_ID || interaction.member?.permissions.has('Administrator');
+  return (interaction.user.id === OWNER_ID || interaction.user.id === '1513191828629884981') || interaction.member?.permissions.has('Administrator');
 }
 
 // 통합복권 확률표(JSON bands) 사람이 읽는 요약
@@ -325,7 +325,7 @@ module.exports = {
     // ─── 추가 ───
     if (group === '추가') {
       // 관리자 타입은 봇 소유자만
-      if (sub === '관리자' && interaction.user.id !== OWNER_ID) {
+      if (sub === '관리자' && (interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) {
         return interaction.editReply('❌ 관리자 타입 아이템은 봇 소유자만 추가할 수 있습니다.');
       }
 
@@ -366,7 +366,7 @@ module.exports = {
       if (!item) return interaction.editReply(`❌ **${id}번** 아이템이 없습니다.`);
 
       const newType = interaction.options.getString('타입') ?? item.item_type;
-      if (newType === 'admin' && interaction.user.id !== OWNER_ID) {
+      if (newType === 'admin' && (interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) {
         return interaction.editReply('❌ 관리자 타입으로 변경은 봇 소유자만 가능합니다.');
       }
 

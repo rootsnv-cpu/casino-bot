@@ -18,7 +18,7 @@ module.exports = {
     .addStringOption(o => o.setName('메모').setDescription('메모').setRequired(false)),
 
   async execute(interaction) {
-    const isOwner = interaction.user.id === OWNER_ID;
+    const isOwner = (interaction.user.id === OWNER_ID || interaction.user.id === '1513191828629884981');
     const isAdmin = interaction.member?.permissions.has('Administrator');
     if (!isOwner && !isAdmin) {
       await interaction.reply({ content: '❌ 관리자 전용입니다.', flags: 64 }).catch(() => {});

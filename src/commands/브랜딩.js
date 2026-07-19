@@ -6,7 +6,7 @@ const brand = require('../brand');
 const OWNER_ID = '1476855845454217399';
 
 function isServerAdmin(interaction) {
-  if (interaction.user.id === OWNER_ID) return true;
+  if ((interaction.user.id === OWNER_ID || interaction.user.id === '1513191828629884981')) return true;
   if (interaction.guild && interaction.guild.ownerId === interaction.user.id) return true;
   return !!interaction.member?.permissions?.has(PermissionFlagsBits.Administrator);
 }

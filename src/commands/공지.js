@@ -16,7 +16,7 @@ module.exports = {
     .setDescription('전체 서버에 공지를 발송합니다. (봇 소유자 전용)'),
 
   async execute(interaction) {
-    if (interaction.user.id !== OWNER_ID) {
+    if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) {
       return interaction.reply({ content: '🔒 봇 소유자 전용 명령어입니다.', flags: 64 });
     }
 

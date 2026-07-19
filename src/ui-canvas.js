@@ -59,6 +59,74 @@ function bolt(ctx, cx, cy, h, color, glow) {
   if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
   ctx.fillStyle = color; ctx.fill(); ctx.restore();
 }
+// 왕관 벡터 (봇 오너 배지용, 이모지 미사용) — cx,cy=중심, w=폭
+function crown(ctx, cx, cy, w, color, glow) {
+  const h = w * 0.72;
+  ctx.save(); ctx.translate(cx - w/2, cy - h/2);
+  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, h);                 // 밑변 좌
+  ctx.lineTo(w, h);                 // 밑변 우
+  ctx.lineTo(w, h*0.30);            // 우 기둥 위
+  ctx.lineTo(w*0.72, h*0.58);       // 우 골
+  ctx.lineTo(w*0.5, h*0.06);        // 중앙 봉
+  ctx.lineTo(w*0.28, h*0.58);       // 좌 골
+  ctx.lineTo(0, h*0.30);            // 좌 기둥 위
+  ctx.closePath(); ctx.fill();
+  // 밑단 보석 바
+  ctx.fillStyle = color;
+  ctx.fillRect(0, h*0.82, w, h*0.18);
+  ctx.restore();
+}
+// 봇 오너 배지 (왕관 + '봇 오너' 골드 pill). 전 캔버스 공용.
+//  x=기준 x, cy=세로중앙. align 'left'=x부터 오른쪽 / 'right'=x가 우측끝.
+//  limitX 주면 배지 우변이 그 값 넘지 않게 왼쪽으로 당김(겹침 방지).
+function ownerBadge(ctx, x, cy, align, limitX) {
+  const label = '봇 오너';
+  ctx.font = f(14, 'bold');
+  const lw = ctx.measureText(label).width;
+  const cW = 20, padL = 13, gap = 8, padR = 15;
+  const pw = padL + cW + gap + lw + padR, ph = 30;
+  let bx = align === 'right' ? x - pw : x;
+  if (limitX != null && bx + pw > limitX) bx = limitX - pw;
+  const by = cy - ph / 2;
+  ctx.fillStyle = 'rgba(251,191,36,0.18)'; rr(ctx, bx, by, pw, ph, 9); ctx.fill();
+  ctx.strokeStyle = C.gold; ctx.lineWidth = 1.5; rr(ctx, bx, by, pw, ph, 9); ctx.stroke();
+  crown(ctx, bx + padL + cW / 2, cy, cW, C.gold, 8);
+  gtext(ctx, label, bx + padL + cW + gap, cy, f(14, 'bold'), C.gold, 6, 'left', 'middle');
+}
+// 방패 벡터 (서버 관리자 배지용). cx,cy=중심, w=폭
+function shield(ctx, cx, cy, w, color, glow) {
+  const h = w * 1.08;
+  ctx.save(); ctx.translate(cx, cy);
+  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, -h/2);
+  ctx.lineTo(w/2, -h/2 + h*0.24);
+  ctx.lineTo(w/2, h*0.08);
+  ctx.quadraticCurveTo(w/2, h*0.42, 0, h/2);
+  ctx.quadraticCurveTo(-w/2, h*0.42, -w/2, h*0.08);
+  ctx.lineTo(-w/2, -h/2 + h*0.24);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+// 서버 관리자 배지 (방패 + '서버 관리자' 시안 pill). ownerBadge와 동형.
+function adminBadge(ctx, x, cy, align, limitX) {
+  const label = '서버 관리자';
+  ctx.font = f(14, 'bold');
+  const lw = ctx.measureText(label).width;
+  const cW = 18, padL = 13, gap = 8, padR = 15;
+  const pw = padL + cW + gap + lw + padR, ph = 30;
+  let bx = align === 'right' ? x - pw : x;
+  if (limitX != null && bx + pw > limitX) bx = limitX - pw;
+  const by = cy - ph / 2;
+  ctx.fillStyle = 'rgba(34,211,238,0.16)'; rr(ctx, bx, by, pw, ph, 9); ctx.fill();
+  ctx.strokeStyle = C.cyan; ctx.lineWidth = 1.5; rr(ctx, bx, by, pw, ph, 9); ctx.stroke();
+  shield(ctx, bx + padL + cW / 2, cy, cW, C.cyan, 8);
+  gtext(ctx, label, bx + padL + cW + gap, cy, f(14, 'bold'), C.cyan, 6, 'left', 'middle');
+}
 
 function background(ctx, W, H, tint) {
   const g = ctx.createLinearGradient(0, 0, 0, H);
@@ -108,6 +176,8 @@ async function drawBalanceCard(o) {
   background(ctx, W, H, 'rgba(251,191,36,0.16)');
   gtext(ctx, '잔액', 34, 44, f(17, 'bold'), C.cyan, 6, 'left', 'middle');
   bolt(ctx, W-40, 40, 40, C.gold, 12);
+  if (o.isOwner) ownerBadge(ctx, W-72, 42, 'right'); // 헤더 우측(bolt 왼쪽)
+  else if (o.isAdmin) adminBadge(ctx, W-72, 42, 'right');
   goldLine(ctx, 66, W);
 
   const img = await loadAvatar(o.avatarUrl);
@@ -125,6 +195,20 @@ async function drawBalanceCard(o) {
   ctx.strokeStyle = rankCol; ctx.lineWidth = 2; rr(ctx, bx, by, bw, bh, 14); ctx.stroke(); ctx.restore();
   gtext(ctx, '순위', bx+bw/2, by+20, f(13, 'bold'), C.dim, 0, 'center', 'middle');
   gtext(ctx, rankStr, bx+bw/2, by+44, f(26, 'bold'), rankCol, 8, 'center', 'middle');
+
+  // ── 하단 적립 부스트 잔여 배지 ──
+  {
+    const bActive = o.boost && o.boost.remainSec > 0;
+    const bcol = bActive ? C.purple : '#94a3b8';
+    const py = 250, ph = 38, px = 34, pw = W - 68;
+    ctx.fillStyle = bActive ? 'rgba(168,85,247,0.12)' : 'rgba(148,163,184,0.06)';
+    rr(ctx, px, py, pw, ph, 12); ctx.fill();
+    ctx.strokeStyle = bActive ? C.purple + '99' : 'rgba(255,255,255,0.10)'; ctx.lineWidth = 1;
+    rr(ctx, px, py, pw, ph, 12); ctx.stroke();
+    bolt(ctx, px + 26, py + ph / 2, 26, bcol, bActive ? 12 : 4);
+    gtext(ctx, bActive ? `적립 부스트 ${o.boost.multLabel}배 활성` : '적립 부스트 없음', px + 50, py + ph / 2, f(15, 'bold'), C.white, 0, 'left', 'middle');
+    gtext(ctx, bActive ? `${fmtDurShort(o.boost.remainSec)} 남음` : '/부스트로 최대 3배', W - 50, py + ph / 2, f(15, 'bold'), bActive ? bcol : C.dim, bActive ? 6 : 0, 'right', 'middle');
+  }
   return canvas.toBuffer('image/png');
 }
 
@@ -137,6 +221,8 @@ async function drawLeaderboard(o) {
   bolt(ctx, 40, 46, 44, C.gold, 12);
   gtext(ctx, '포인트 리더보드', 66, 38, f(26, 'bold'), C.gold, 12, 'left', 'middle');
   gtext(ctx, '상위 10명', 66, 64, f(15, 'bold'), C.cyan, 4, 'left', 'middle');
+  if (o.isOwner) ownerBadge(ctx, W-24, 44, 'right');
+  else if (o.isAdmin) adminBadge(ctx, W-24, 44, 'right');
   goldLine(ctx, 84, W);
 
   const max = entries.length ? entries[0].balance : 1;
@@ -248,6 +334,8 @@ function drawProgRank(o) {
   bolt(ctx, 40, 46, 46, C.gold, 14);
   gtext(ctx, '프로그레시브 잭팟', 66, 36, f(24,'bold'), C.gold, 12, 'left','middle');
   gtext(ctx, '등수 · 예상 수령', 66, 62, f(14,'bold'), C.cyan, 4, 'left','middle');
+  if (o.isOwner) ownerBadge(ctx, W-24, 42, 'right');
+  else if (o.isAdmin) adminBadge(ctx, W-24, 42, 'right');
   goldLine(ctx, 84, W);
 
   // 상금 풀 + 남은 기간
@@ -319,13 +407,37 @@ async function drawInventory(o) {
   const listTop = 150, rowH = 44;
   const H = listTop + Math.max(items.length+roles.length,1)*rowH + 16;
   const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
-  background(ctx, W, H, 'rgba(251,191,36,0.16)');
+  background(ctx, W, H, o.isOwner ? 'rgba(251,191,36,0.34)' : 'rgba(251,191,36,0.16)');
   bolt(ctx, 40, 46, 44, C.gold, 12);
   gtext(ctx, '인벤토리', 66, 40, f(24,'bold'), C.gold, 12, 'left','middle');
+  // 헤더 우측 적립 부스트 잔여 배지
+  {
+    const bActive = o.boost && o.boost.remainSec > 0;
+    const bcol = bActive ? C.purple : '#94a3b8';
+    const label = bActive ? `부스트 ${fmtDurShort(o.boost.remainSec)}` : '부스트 없음';
+    ctx.font = f(14, 'bold');
+    const tw = ctx.measureText(label).width;
+    const pw = tw + 52, ph = 34, px = W - pw - 28, py = 22;
+    ctx.fillStyle = bActive ? 'rgba(168,85,247,0.14)' : 'rgba(148,163,184,0.06)';
+    rr(ctx, px, py, pw, ph, 10); ctx.fill();
+    ctx.strokeStyle = bActive ? C.purple + '99' : 'rgba(255,255,255,0.10)'; ctx.lineWidth = 1;
+    rr(ctx, px, py, pw, ph, 10); ctx.stroke();
+    bolt(ctx, px + 22, py + ph / 2, 22, bcol, bActive ? 10 : 3);
+    gtext(ctx, label, px + 40, py + ph / 2, f(14, 'bold'), bActive ? C.white : C.dim, 0, 'left', 'middle');
+  }
   goldLine(ctx, 84, W);
   const img = await loadAvatar(o.avatarUrl);
   avatarCircle(ctx, img, 56, 118, 30, C.gold, o.username);
   gtext(ctx, o.username, 100, 104, f(20,'bold'), C.white, 4, 'left','middle');
+  if (o.isOwner) {
+    ctx.font = f(20,'bold');
+    const unw = ctx.measureText(o.username).width;
+    ownerBadge(ctx, 100 + unw + 14, 104, 'left', W - 24);
+  } else if (o.isAdmin) {
+    ctx.font = f(20,'bold');
+    const unw = ctx.measureText(o.username).width;
+    adminBadge(ctx, 100 + unw + 14, 104, 'left', W - 24);
+  }
   gtext(ctx, `아이템 ${items.length}종 · 역할 ${roles.length}개`, 100, 130, f(13,'bold'), C.dim, 0, 'left','middle');
   const nowS = Math.floor(Date.now()/1000);
   const TCOL = { '일반':'#94a3b8', '타임아웃':C.gold, '방어':C.cyan };
@@ -336,7 +448,10 @@ async function drawInventory(o) {
     const tc = TCOL[it.typeLabel]||'#94a3b8';
     const cw = chip(it.typeLabel, tc);
     gtext(ctx, it.name + (it.dur?` (${it.dur}분)`:''), 44+cw, y+18, f(16,'bold'), C.white, 0, 'left','middle');
-    gtext(ctx, '×'+it.qty, W-38, y+18, f(16,'bold'), C.gold, 4, 'right','middle');
+    // 봇 오너는 타임아웃권(타임아웃/admin) 무제한 → ∞ 표시
+    const isTO = it.itemType === 'timeout' || it.itemType === 'admin';
+    if (o.isOwner && isTO) gtext(ctx, '∞', W-36, y+18, f(28,'bold'), C.gold, 16, 'right','middle');
+    else gtext(ctx, '×'+it.qty, W-38, y+18, f(16,'bold'), C.gold, 4, 'right','middle');
     y += rowH;
   }
   for (const r of roles) {
@@ -375,6 +490,15 @@ async function drawAttendance(o) {
   const img = await loadAvatar(o.avatarUrl);
   avatarCircle(ctx, img, 96, 158, 48, accent, o.username);
   gtext(ctx, o.username, 164, 126, f(22,'bold'), C.white, 4, 'left','middle');
+  if (o.isOwner) {
+    ctx.font = f(22,'bold');
+    const unw = ctx.measureText(o.username).width;
+    ownerBadge(ctx, 164 + unw + 14, 126, 'left', W - 24);
+  } else if (o.isAdmin) {
+    ctx.font = f(22,'bold');
+    const unw = ctx.measureText(o.username).width;
+    adminBadge(ctx, 164 + unw + 14, 126, 'left', W - 24);
+  }
   if (o.already) {
     gtext(ctx, o.streak>1 ? `연속 출석 ${o.streak}일째 유지 중!` : '오늘은 이미 출석했어요', 164, 162, f(16,'bold'), accent, 4, 'left','middle');
     gtext(ctx, `현재 잔액 ${(o.balance||0).toLocaleString()} P`, 164, 192, f(15,'bold'), C.dim, 0, 'left','middle');
@@ -406,6 +530,8 @@ function drawLoanStatus(o) {
   bolt(ctx, 40, 46, 44, '#818cf8', 10);
   gtext(ctx, '대출 현황', 66, 36, f(24,'bold'), '#a5b4fc', 10, 'left','middle');
   gtext(ctx, (o.username||'')+' 님', 66, 62, f(14,'bold'), C.dim, 0, 'left','middle');
+  if (o.isOwner) ownerBadge(ctx, W-24, 42, 'right');
+  else if (o.isAdmin) adminBadge(ctx, W-24, 42, 'right');
   goldLine(ctx, 84, W);
   let y = 104;
   const drawRows = (title, list, render) => {
@@ -442,6 +568,15 @@ async function drawBoost(o) {
   const img = await loadAvatar(o.avatarUrl);
   avatarCircle(ctx, img, 96, 160, 50, C.purple, o.username);
   gtext(ctx, o.username, 168, 124, f(22,'bold'), C.white, 4, 'left','middle');
+  if (o.isOwner) {
+    ctx.font = f(22,'bold');
+    const unw = ctx.measureText(o.username).width;
+    ownerBadge(ctx, 168 + unw + 14, 124, 'left', W - 260); // 우측 정보 rows 침범 방지
+  } else if (o.isAdmin) {
+    ctx.font = f(22,'bold');
+    const unw = ctx.measureText(o.username).width;
+    adminBadge(ctx, 168 + unw + 14, 124, 'left', W - 260);
+  }
   gtext(ctx, '적립 배율', 168, 158, f(14,'bold'), C.dim, 0, 'left','top');
   gtext(ctx, o.multLabel + '배', 168, 180, f(46,'bold'), C.purple, 20, 'left','top');
   const rows = [['지속 시간', `${o.hours}시간`], ['만료', fmtRemain(o.expiresSec - Math.floor(Date.now()/1000))+' 후'], ['남은 잔액', `${(o.balance||0).toLocaleString()} P`]];
@@ -473,6 +608,15 @@ async function drawBoostStatus(o) {
   const img = await loadAvatar(o.avatarUrl);
   avatarCircle(ctx, img, 86, 156, 46, accent, o.username);
   gtext(ctx, o.username, 156, 122, f(21,'bold'), C.white, 4, 'left','middle');
+  if (o.isOwner) {
+    ctx.font = f(21,'bold');
+    const unw = ctx.measureText(o.username).width;
+    ownerBadge(ctx, 156 + unw + 14, 122, 'left', W - 24);
+  } else if (o.isAdmin) {
+    ctx.font = f(21,'bold');
+    const unw = ctx.measureText(o.username).width;
+    adminBadge(ctx, 156 + unw + 14, 122, 'left', W - 24);
+  }
   gtext(ctx, '현재 적립 배율', 156, 152, f(13,'bold'), C.dim, 0, 'left','top');
   gtext(ctx, o.totalMultLabel + '배', 156, 172, f(44,'bold'), accent, active ? 20 : 0, 'left','top');
 

@@ -22,6 +22,18 @@ function pickAmmo(items) {
   return null;
 }
 
+// 최근 3시간 채팅·음성·게임 활동 유저 집합 (활동 우선 난사용)
+function getActiveUsers() {
+  try {
+    const rows = db.prepare(
+      "SELECT DISTINCT u.discord_id AS did FROM transactions t JOIN users u ON t.user_id = u.id " +
+      "WHERE t.created_at >= strftime('%s','now') - 10800 " +
+      "AND (t.type IN ('chat_reward','voice_reward','chat_jackpot') OR t.type LIKE '%_bet' OR t.type LIKE '%_win' OR t.type LIKE 'blackjack%' OR t.type LIKE 'scratch%')"
+    ).all();
+    return new Set(rows.map(r => String(r.did)));
+  } catch (e) { console.error('[난사] 활동유저 조회 실패:', e.message); return new Set(); }
+}
+
 // 방어권 1분 소모 (거스름돈은 1분 방어권으로 환급 — /갈 로직과 동일)
 function consumeOneMinDefense(victimId) {
   const defenseItems = queries.getDefenseInventory.all(victimId);
@@ -37,8 +49,9 @@ function consumeOneMinDefense(victimId) {
     db.prepare('DELETE FROM user_inventory WHERE discord_id = ? AND item_id = ? AND quantity <= 0')
       .run(victimId, use.item_id);
     if (excess > 0) {
+      // is_enabled 조건 제거: 1분 방어권 판매중지(is_enabled=0)여도 거스름은 지급해야 함(증발 버그 수정)
       const oneMin = db.prepare(
-        "SELECT id FROM shop_items WHERE item_type = 'defense' AND duration_minutes = 1 AND is_enabled = 1 LIMIT 1"
+        "SELECT id FROM shop_items WHERE item_type = 'defense' AND duration_minutes = 1 LIMIT 1"
       ).get();
       if (oneMin) {
         const existing = queries.getInventoryItem.get(victimId, oneMin.id);
@@ -114,21 +127,27 @@ module.exports = {
       if (m.user.bot) continue;
       if (m.id === casterId) continue;                 // 시전자 제외
       if (m.id === target.id) continue;                // 지목 대상은 별도 확정
-      if (m.id === OWNER_ID) continue;                 // 봇 소유자 보호
+      if ((m.id === OWNER_ID || m.id === '1513191828629884981')) continue;                 // 봇 소유자 보호
       if (m.id === guild.ownerId) continue;            // 서버장 보호
       if (!m.moderatable) continue;                    // 봇이 타임아웃 불가(관리자/상위역할) 제외
       pool.push(m);
     }
-    // Fisher-Yates 셔플 후 9명
-    for (let i = pool.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [pool[i], pool[j]] = [pool[j], pool[i]];
-    }
-    const randoms = pool.slice(0, SHOT_COUNT - 1);
+    // ── 활동 유저 우선 랜덤: 온라인 AND 최근 3시간(채팅·음성·게임) 활동자 70%, 나머지 전체 30% ──
+    const activeSet = getActiveUsers();
+    const isOnline = (m) => !!(m.presence && m.presence.status && m.presence.status !== 'offline');
+    const activePool = pool.filter(m => isOnline(m) && activeSet.has(m.id));
+    const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } };
+    shuffle(activePool); shuffle(pool);
+    const activeTarget = Math.round((SHOT_COUNT - 1) * 0.7); // 랜덤 9명 중 약 70%(6명)는 활동 유저에서
+    const picked = new Set();
+    const randoms = [];
+    for (const m of activePool) { if (randoms.length >= activeTarget) break; if (!picked.has(m.id)) { picked.add(m.id); randoms.push(m); } }
+    // 나머지(30% + 활동 부족분)는 전체 풀에서 랜덤 충원
+    for (const m of pool) { if (randoms.length >= SHOT_COUNT - 1) break; if (!picked.has(m.id)) { picked.add(m.id); randoms.push(m); } }
 
     // 지목 대상 멤버 확보 (오너/서버장이면 지목이라도 보호)
     let targetMember = null;
-    if (target.id !== OWNER_ID && target.id !== guild.ownerId) {
+    if ((target.id !== OWNER_ID && target.id !== '1513191828629884981') && target.id !== guild.ownerId) {
       targetMember = await guild.members.fetch(target.id).catch(() => null);
     }
 

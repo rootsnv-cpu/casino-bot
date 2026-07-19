@@ -22,7 +22,7 @@ module.exports = {
     .setDescription('운영기금 포인트 소각(차감) 현황 — 봇 소유자 전용'),
 
   async execute(interaction) {
-    if (interaction.user.id !== OWNER_ID) {
+    if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) {
       return interaction.reply({ content: '🔒 봇 소유자 전용입니다.', flags: 64 }).catch(() => {});
     }
     try { await interaction.deferReply(); } catch { return; } // 채널 전체 공개

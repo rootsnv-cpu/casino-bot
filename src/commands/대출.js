@@ -54,11 +54,11 @@ module.exports = {
 
       const amount     = interaction.options.getInteger('금액');
       const lenderUser = interaction.options.getUser('대출자');
-      const days       = interaction.options.getInteger('기간');
+      let days = interaction.options.getInteger('기간'); days = days ? Math.min(days, 14) : 14;
       const rateInput  = interaction.options.getNumber('이자율');
       const note       = interaction.options.getString('메모') || '';
       const rate       = rateInput !== null ? rateInput / 100 : 0.05;
-      const dueDate    = days ? Math.floor(Date.now() / 1000) + days * 86400 : null;
+      const dueDate = Math.floor(Date.now() / 1000) + days * 86400;
       const lenderId   = lenderUser ? lenderUser.id : null;
 
       if (!lenderId) return interaction.editReply('❌ 관리자 대출 신청은 운영하지 않습니다. `대출자` 항목에 유저를 지정해서 P2P 대출을 이용하세요.');
@@ -114,11 +114,11 @@ module.exports = {
     if (sub === '제의') {
       const targetUser = interaction.options.getUser('대상');
       const amount     = interaction.options.getInteger('금액');
-      const days       = interaction.options.getInteger('기간');
+      let days = interaction.options.getInteger('기간'); days = days ? Math.min(days, 14) : 14;
       const rateInput  = interaction.options.getNumber('이자율');
       const note       = interaction.options.getString('메모') || '';
       const rate       = rateInput !== null ? rateInput / 100 : 0.05;
-      const dueDate    = days ? Math.floor(Date.now() / 1000) + days * 86400 : null;
+      const dueDate = Math.floor(Date.now() / 1000) + days * 86400;
 
       if (targetUser.id === discordId) return interaction.editReply('❌ 본인에게 제의할 수 없습니다.');
       if (targetUser.bot)             return interaction.editReply('❌ 봇에게 제의할 수 없습니다.');
@@ -190,7 +190,7 @@ module.exports = {
         });
         const lent = [];
         for (const l of asLender) lent.push({ id: l.id, borrowerName: await nameOf(l.borrower_id), statusText: LOAN_ST[l.status] || l.status, owed: totalOwed(l) });
-        const buf = await drawLoanStatus({ username: nick, borrowed, lent });
+        const buf = await drawLoanStatus({ username: nick, borrowed, lent, isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))) });
         return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'loans.png' })] });
       } catch (e) {
         console.error('[대출목록] 캔버스 실패:', e.message);

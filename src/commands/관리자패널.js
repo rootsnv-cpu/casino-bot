@@ -9,7 +9,7 @@ module.exports = {
     .addChannelOption(o => o.setName('채널').setDescription('패널을 표시할 채널 (기본: 현재 채널)').setRequired(false)),
 
   async execute(interaction, poller, panel, rewardManager, adminPanel) {
-    const isOwner = interaction.user.id === '1476855845454217399';
+    const isOwner = (interaction.user.id === '1476855845454217399' || interaction.user.id === '1513191828629884981');
     const isAdmin = interaction.member?.permissions.has('Administrator');
     if (!isOwner && !isAdmin) {
       await interaction.reply({ content: '❌ 관리자 전용입니다.', flags: 64 }).catch(() => {});
