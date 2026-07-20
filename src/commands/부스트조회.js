@@ -49,7 +49,7 @@ module.exports = {
       : interaction.user.displayAvatarURL({ extension: 'png', size: 128 });
 
     try {
-      const buf = await drawBoostStatus({
+      const buf = await drawBoostStatus({ titles: require('../challenge').getTitles(userId),
         username: nick, avatarUrl, isOwner: userId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))),
         totalMult, totalMultLabel: fmt(totalMult),
         tagActive: tagMult > 1, tagMultLabel: fmt(tagMult),
@@ -62,7 +62,7 @@ module.exports = {
       const embed = new EmbedBuilder()
         .setColor(totalMult > 1 ? 0xa855f7 : 0x6b7280)
         .setTitle('⚡ 내 적립 배율 현황')
-        .setDescription(`현재 배율 **${fmt(totalMult)}배**${boostBreakdown(tagMult, boostMult) ? `\n${boostBreakdown(tagMult, boostMult)}` : ''}`)
+        .setDescription(`현재 배율 **${fmt(totalMult)}배**${boostBreakdown(tagMult, activeBoost, roleBoost) ? `\n${boostBreakdown(tagMult, activeBoost, roleBoost)}` : ''}`)
         .setTimestamp();
       return interaction.editReply({ embeds: [embed] }).catch(() => {});
     }

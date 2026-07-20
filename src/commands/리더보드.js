@@ -29,7 +29,7 @@ module.exports = {
           if (m && m.displayName) name = m.displayName;
         } catch (_) { /* 서버 이탈 등 → username 유지 */ }
       }
-      entries.push({ username: name, balance: u.balance });
+      entries.push({ username: name, balance: u.balance, titles: require('../challenge').getTitles(u.discord_id) });
     }
 
     try {

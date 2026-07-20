@@ -95,6 +95,7 @@ function ownerBadge(ctx, x, cy, align, limitX) {
   ctx.strokeStyle = C.gold; ctx.lineWidth = 1.5; rr(ctx, bx, by, pw, ph, 9); ctx.stroke();
   crown(ctx, bx + padL + cW / 2, cy, cW, C.gold, 8);
   gtext(ctx, label, bx + padL + cW + gap, cy, f(14, 'bold'), C.gold, 6, 'left', 'middle');
+  return pw;
 }
 // 방패 벡터 (서버 관리자 배지용). cx,cy=중심, w=폭
 function shield(ctx, cx, cy, w, color, glow) {
@@ -126,6 +127,46 @@ function adminBadge(ctx, x, cy, align, limitX) {
   ctx.strokeStyle = C.cyan; ctx.lineWidth = 1.5; rr(ctx, bx, by, pw, ph, 9); ctx.stroke();
   shield(ctx, bx + padL + cW / 2, cy, cW, C.cyan, 8);
   gtext(ctx, label, bx + padL + cW + gap, cy, f(14, 'bold'), C.cyan, 6, 'left', 'middle');
+  return pw;
+}
+
+// 별 벡터 (칭호 배지용). cx,cy=중심, w=폭
+function star(ctx, cx, cy, w, color, glow) {
+  const r = w / 2, ri = r * 0.42;
+  ctx.save(); ctx.translate(cx, cy);
+  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
+  ctx.fillStyle = color; ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rad = (i % 2 === 0) ? r : ri;
+    const a = -Math.PI / 2 + i * Math.PI / 5;
+    const px = Math.cos(a) * rad, py = Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath(); ctx.fill(); ctx.restore();
+}
+// 칭호 배지 (별 + '칭호명' 등급색 pill). ownerBadge와 동형. o={title, tier:{color,glow}}
+function titleBadge(ctx, x, cy, o, align, limitX) {
+  if (!o || !o.title) return 0;
+  const tier = o.tier || { color: '#cbd5e1', glow: 4 };
+  const label = o.title;
+  ctx.font = f(14, 'bold');
+  const lw = ctx.measureText(label).width;
+  const cW = 18, padL = 13, gap = 8, padR = 15;
+  const pw = padL + cW + gap + lw + padR, ph = 30;
+  let bx = align === 'right' ? x - pw : x;
+  if (limitX != null && bx + pw > limitX) bx = limitX - pw;
+  const by = cy - ph / 2;
+  ctx.fillStyle = tier.color + '22'; rr(ctx, bx, by, pw, ph, 9); ctx.fill();
+  ctx.strokeStyle = tier.color; ctx.lineWidth = 1.5; rr(ctx, bx, by, pw, ph, 9); ctx.stroke();
+  star(ctx, bx + padL + cW / 2, cy, cW, tier.color, tier.glow);
+  gtext(ctx, label, bx + padL + cW + gap, cy, f(14, 'bold'), tier.color, 6, 'left', 'middle');
+  return pw; // 그린 배지 폭 반환 (레이아웃용)
+}
+// 칭호 배지 여러 개를 왼쪽부터 순차 렌더 (대표 + 커스텀). titles=[{title,tier}, ...]
+function titleBadges(ctx, titles, startX, cy, limitX) {
+  let nx = startX;
+  for (const t of (titles || [])) { if (t) nx += titleBadge(ctx, nx, cy, t, 'left', limitX) + 8; }
+  return nx;
 }
 
 function background(ctx, W, H, tint) {
@@ -184,6 +225,7 @@ async function drawBalanceCard(o) {
   avatarCircle(ctx, img, 110, 176, 64, C.gold, o.username);
 
   gtext(ctx, o.username, 200, 128, f(30, 'bold'), C.white, 4, 'left', 'middle');
+  { ctx.font = f(30, 'bold'); const unw = ctx.measureText(o.username).width; titleBadges(ctx, o.titles, 200 + unw + 16, 128, 700); }
   gtext(ctx, '보유 포인트', 200, 168, f(15, 'bold'), C.dim, 0, 'left', 'middle');
   gtext(ctx, o.balance.toLocaleString() + ' P', 200, 208, f(46, 'bold'), C.gold, 18, 'left', 'middle');
 
@@ -196,9 +238,10 @@ async function drawBalanceCard(o) {
   gtext(ctx, '순위', bx+bw/2, by+20, f(13, 'bold'), C.dim, 0, 'center', 'middle');
   gtext(ctx, rankStr, bx+bw/2, by+44, f(26, 'bold'), rankCol, 8, 'center', 'middle');
 
-  // ── 하단 적립 부스트 잔여 배지 ──
+  // ── 하단 적립 부스트 잔여 배지 (시간제 /부스트 + 상시 역할 부스트) ──
   {
-    const bActive = o.boost && o.boost.remainSec > 0;
+    const b = o.boost;
+    const bActive = !!(b && (b.remainSec > 0 || b.roleActive));
     const bcol = bActive ? C.purple : '#94a3b8';
     const py = 250, ph = 38, px = 34, pw = W - 68;
     ctx.fillStyle = bActive ? 'rgba(168,85,247,0.12)' : 'rgba(148,163,184,0.06)';
@@ -206,8 +249,18 @@ async function drawBalanceCard(o) {
     ctx.strokeStyle = bActive ? C.purple + '99' : 'rgba(255,255,255,0.10)'; ctx.lineWidth = 1;
     rr(ctx, px, py, pw, ph, 12); ctx.stroke();
     bolt(ctx, px + 26, py + ph / 2, 26, bcol, bActive ? 12 : 4);
-    gtext(ctx, bActive ? `적립 부스트 ${o.boost.multLabel}배 활성` : '적립 부스트 없음', px + 50, py + ph / 2, f(15, 'bold'), C.white, 0, 'left', 'middle');
-    gtext(ctx, bActive ? `${fmtDurShort(o.boost.remainSec)} 남음` : '/부스트로 최대 3배', W - 50, py + ph / 2, f(15, 'bold'), bActive ? bcol : C.dim, bActive ? 6 : 0, 'right', 'middle');
+    let leftLabel, rightLabel;
+    if (bActive) {
+      leftLabel = `적립 부스트 ${b.multLabel}배 활성`;
+      if (b.remainSec > 0 && b.roleActive) rightLabel = `상시 + ${fmtDurShort(b.remainSec)}`;
+      else if (b.remainSec > 0)            rightLabel = `${fmtDurShort(b.remainSec)} 남음`;
+      else                                 rightLabel = '상시 적용 (역할)';
+    } else {
+      leftLabel = '적립 부스트 없음';
+      rightLabel = '/부스트로 최대 3배';
+    }
+    gtext(ctx, leftLabel, px + 50, py + ph / 2, f(15, 'bold'), C.white, 0, 'left', 'middle');
+    gtext(ctx, rightLabel, W - 50, py + ph / 2, f(15, 'bold'), bActive ? bcol : C.dim, bActive ? 6 : 0, 'right', 'middle');
   }
   return canvas.toBuffer('image/png');
 }
@@ -241,10 +294,15 @@ async function drawLeaderboard(o) {
     ctx.beginPath(); ctx.arc(52, y+(rowH-8)/2, 15, 0, Math.PI*2);
     ctx.fillStyle = isTop ? col : 'rgba(255,255,255,0.1)'; ctx.fill(); ctx.restore();
     gtext(ctx, rankTxt, 52, y+(rowH-8)/2, f(16,'bold'), isTop ? '#1a1000' : C.white, 0, 'center', 'middle');
-    // 이름 (서버 닉네임)
+    // 이름 (서버 닉네임) + 대표 칭호 배지
     gtext(ctx, e.username || '???', 82, y+(rowH-8)/2, f(18, isTop?'bold':''), C.white, 0, 'left', 'middle');
+    if (e.titles && e.titles[0]) {
+      ctx.font = f(18, isTop ? 'bold' : '');
+      const unw = ctx.measureText(e.username || '???').width;
+      titleBadge(ctx, 82 + unw + 12, y+(rowH-8)/2, e.titles[0], 'left', 424);
+    }
     // 잔액 바
-    const barX = 300, barW = W-300-190, barY = y+(rowH-8)/2-4;
+    const barX = 440, barW = W-440-190, barY = y+(rowH-8)/2-4;
     ctx.fillStyle = 'rgba(255,255,255,0.06)'; rr(ctx, barX, barY, barW, 8, 4); ctx.fill();
     const ratio = max>0 ? Math.max(0.02, e.balance/max) : 0;
     ctx.fillStyle = col; rr(ctx, barX, barY, barW*ratio, 8, 4); ctx.fill();
@@ -279,6 +337,7 @@ async function drawChatWin(o) {
   const img = await loadAvatar(o.avatarUrl);
   avatarCircle(ctx, img, 96, 160, 52, accent, o.username);
   gtext(ctx, o.username, 168, 128, f(24, 'bold'), C.white, 4, 'left', 'middle');
+  { ctx.font = f(24, 'bold'); const unw = ctx.measureText(o.username).width; titleBadges(ctx, o.titles, 168 + unw + 14, 128, W - 30); }
   gtext(ctx, '+' + o.amount.toLocaleString() + ' P', 168, 178, f(48, 'bold'), accent, 20, 'left', 'middle');
 
   let by = blockTop;
@@ -410,11 +469,16 @@ async function drawInventory(o) {
   background(ctx, W, H, o.isOwner ? 'rgba(251,191,36,0.34)' : 'rgba(251,191,36,0.16)');
   bolt(ctx, 40, 46, 44, C.gold, 12);
   gtext(ctx, '인벤토리', 66, 40, f(24,'bold'), C.gold, 12, 'left','middle');
-  // 헤더 우측 적립 부스트 잔여 배지
+  // 헤더 우측 적립 부스트 잔여 배지 (시간제 /부스트 + 상시 역할 부스트)
   {
-    const bActive = o.boost && o.boost.remainSec > 0;
+    const b = o.boost;
+    const bActive = !!(b && (b.remainSec > 0 || b.roleActive));
     const bcol = bActive ? C.purple : '#94a3b8';
-    const label = bActive ? `부스트 ${fmtDurShort(o.boost.remainSec)}` : '부스트 없음';
+    let label;
+    if (!bActive)                              label = '부스트 없음';
+    else if (b.remainSec > 0 && b.roleActive)  label = `부스트 ${b.multLabel}배 상시+${fmtDurShort(b.remainSec)}`;
+    else if (b.remainSec > 0)                  label = `부스트 ${b.multLabel}배 ${fmtDurShort(b.remainSec)}`;
+    else                                       label = `부스트 ${b.multLabel}배 상시`;
     ctx.font = f(14, 'bold');
     const tw = ctx.measureText(label).width;
     const pw = tw + 52, ph = 34, px = W - pw - 28, py = 22;
@@ -429,14 +493,13 @@ async function drawInventory(o) {
   const img = await loadAvatar(o.avatarUrl);
   avatarCircle(ctx, img, 56, 118, 30, C.gold, o.username);
   gtext(ctx, o.username, 100, 104, f(20,'bold'), C.white, 4, 'left','middle');
-  if (o.isOwner) {
+  {
     ctx.font = f(20,'bold');
     const unw = ctx.measureText(o.username).width;
-    ownerBadge(ctx, 100 + unw + 14, 104, 'left', W - 24);
-  } else if (o.isAdmin) {
-    ctx.font = f(20,'bold');
-    const unw = ctx.measureText(o.username).width;
-    adminBadge(ctx, 100 + unw + 14, 104, 'left', W - 24);
+    let nx = 100 + unw + 14;
+    if (o.isOwner) nx += ownerBadge(ctx, nx, 104, 'left', W - 24) + 8;
+    else if (o.isAdmin) nx += adminBadge(ctx, nx, 104, 'left', W - 24) + 8;
+    titleBadges(ctx, o.titles, nx, 104, W - 24);
   }
   gtext(ctx, `아이템 ${items.length}종 · 역할 ${roles.length}개`, 100, 130, f(13,'bold'), C.dim, 0, 'left','middle');
   const nowS = Math.floor(Date.now()/1000);
@@ -490,14 +553,13 @@ async function drawAttendance(o) {
   const img = await loadAvatar(o.avatarUrl);
   avatarCircle(ctx, img, 96, 158, 48, accent, o.username);
   gtext(ctx, o.username, 164, 126, f(22,'bold'), C.white, 4, 'left','middle');
-  if (o.isOwner) {
+  {
     ctx.font = f(22,'bold');
     const unw = ctx.measureText(o.username).width;
-    ownerBadge(ctx, 164 + unw + 14, 126, 'left', W - 24);
-  } else if (o.isAdmin) {
-    ctx.font = f(22,'bold');
-    const unw = ctx.measureText(o.username).width;
-    adminBadge(ctx, 164 + unw + 14, 126, 'left', W - 24);
+    let nx = 164 + unw + 14;
+    if (o.isOwner) nx += ownerBadge(ctx, nx, 126, 'left', W - 24) + 8;
+    else if (o.isAdmin) nx += adminBadge(ctx, nx, 126, 'left', W - 24) + 8;
+    titleBadges(ctx, o.titles, nx, 126, W - 24);
   }
   if (o.already) {
     gtext(ctx, o.streak>1 ? `연속 출석 ${o.streak}일째 유지 중!` : '오늘은 이미 출석했어요', 164, 162, f(16,'bold'), accent, 4, 'left','middle');
@@ -530,6 +592,7 @@ function drawLoanStatus(o) {
   bolt(ctx, 40, 46, 44, '#818cf8', 10);
   gtext(ctx, '대출 현황', 66, 36, f(24,'bold'), '#a5b4fc', 10, 'left','middle');
   gtext(ctx, (o.username||'')+' 님', 66, 62, f(14,'bold'), C.dim, 0, 'left','middle');
+  { ctx.font = f(14,'bold'); const unw = ctx.measureText((o.username||'')+' 님').width; titleBadges(ctx, o.titles, 66 + unw + 12, 62, W - 40); }
   if (o.isOwner) ownerBadge(ctx, W-24, 42, 'right');
   else if (o.isAdmin) adminBadge(ctx, W-24, 42, 'right');
   goldLine(ctx, 84, W);
@@ -608,14 +671,13 @@ async function drawBoostStatus(o) {
   const img = await loadAvatar(o.avatarUrl);
   avatarCircle(ctx, img, 86, 156, 46, accent, o.username);
   gtext(ctx, o.username, 156, 122, f(21,'bold'), C.white, 4, 'left','middle');
-  if (o.isOwner) {
+  {
     ctx.font = f(21,'bold');
     const unw = ctx.measureText(o.username).width;
-    ownerBadge(ctx, 156 + unw + 14, 122, 'left', W - 24);
-  } else if (o.isAdmin) {
-    ctx.font = f(21,'bold');
-    const unw = ctx.measureText(o.username).width;
-    adminBadge(ctx, 156 + unw + 14, 122, 'left', W - 24);
+    let nx = 156 + unw + 14;
+    if (o.isOwner) nx += ownerBadge(ctx, nx, 122, 'left', W - 24) + 8;
+    else if (o.isAdmin) nx += adminBadge(ctx, nx, 122, 'left', W - 24) + 8;
+    titleBadges(ctx, o.titles, nx, 122, W - 24);
   }
   gtext(ctx, '현재 적립 배율', 156, 152, f(13,'bold'), C.dim, 0, 'left','top');
   gtext(ctx, o.totalMultLabel + '배', 156, 172, f(44,'bold'), accent, active ? 20 : 0, 'left','top');
@@ -632,4 +694,175 @@ async function drawBoostStatus(o) {
   return canvas.toBuffer('image/png');
 }
 
-module.exports = { drawBalanceCard, drawLeaderboard, drawChatWin, drawProgRank, drawInventory, drawAttendance, drawLoanStatus, drawBoost, drawBoostStatus };
+// 도전과제 metric별 아이콘
+const METRIC_ICON = {
+  bet_total: '💰', game_play: '🎮', jackpot: '🎰', chat: '💬',
+  attend: '📅', slot: '🍒', highlow: '🪜', oddeven: '🎲', blackjack: '🃏',
+};
+
+// ── 도전과제 (/도전과제) ──
+async function drawChallenges(o) {
+  const W = 760;
+  const daily = o.daily || [], weekly = o.weekly || [], achieve = o.achieve || [];
+  const achMore = o.achieveMore || 0, achGot = o.achieveGot || 0;
+  const headH = 132, secH = 40, rowH = 46;
+  const medalCols = 2, medalGap = 12, medalW = (W - 56 - 16) / 2, medalH = 66;
+  const medalRows = Math.ceil(achieve.length / medalCols) || 0;
+
+  let H = headH;
+  H += secH + daily.length * rowH + 6;
+  H += secH + weekly.length * rowH + 6;
+  H += secH + medalRows * (medalH + medalGap) + (achMore > 0 ? 28 : 0);
+  H += 22;
+
+  const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
+  background(ctx, W, H, 'rgba(168,85,247,0.18)');
+
+  // ── 헤더밴드 ──
+  const img = await loadAvatar(o.avatarUrl);
+  avatarCircle(ctx, img, 62, 62, 38, C.gold, o.username);
+  gtext(ctx, o.username, 118, 46, f(26, 'bold'), C.white, 6, 'left', 'middle');
+  if (o.dailyTheme) {
+    const tt = '오늘 · ' + o.dailyTheme;
+    ctx.font = f(14, 'bold'); const tw = ctx.measureText(tt).width;
+    const px = 118, py = 70, pw = tw + 28, ph = 30;
+    ctx.fillStyle = 'rgba(34,211,238,0.15)'; rr(ctx, px, py, pw, ph, 15); ctx.fill();
+    ctx.strokeStyle = C.cyan + '88'; ctx.lineWidth = 1; rr(ctx, px, py, pw, ph, 15); ctx.stroke();
+    gtext(ctx, tt, px + pw / 2, py + ph / 2, f(14, 'bold'), C.cyan, 4, 'center', 'middle');
+  }
+  // 우측 요약 pill 2개
+  const pill = (t, rightX, cy, col, bg, strong) => {
+    ctx.font = f(14, 'bold'); const tw = ctx.measureText(t).width;
+    const pw = tw + 28, px = rightX - pw, ph = 30;
+    ctx.fillStyle = bg; rr(ctx, px, cy, pw, ph, 15); ctx.fill();
+    ctx.strokeStyle = col + '99'; ctx.lineWidth = 1; rr(ctx, px, cy, pw, ph, 15); ctx.stroke();
+    gtext(ctx, t, px + pw / 2, cy + ph / 2, f(14, 'bold'), col, strong ? 6 : 0, 'center', 'middle');
+  };
+  pill(`🏆 칭호 ${achGot}개 보유`, W - 28, 38, C.gold, 'rgba(251,191,36,0.14)', true);
+  const has = (o.claimable || 0) > 0;
+  pill(has ? `🎁 +${(o.totalClaimable || 0).toLocaleString()}P 수령가능` : '수령 대기 없음',
+    W - 28, 74, has ? C.green : '#94a3b8', has ? 'rgba(34,197,94,0.16)' : 'rgba(148,163,184,0.06)', has);
+  goldLine(ctx, headH - 8, W);
+
+  let y = headH;
+  const secHead = (label, col) => { gtext(ctx, label, 30, y + secH / 2 - 2, f(17, 'bold'), col, 8, 'left', 'middle'); y += secH; };
+  const missionRow = (m, col) => {
+    const x = 28, w = W - 56, ch = rowH - 8, cy = y + ch / 2;
+    const sc = m.claimed ? C.dim : m.done ? C.green : col;
+    ctx.fillStyle = m.claimed ? 'rgba(148,163,184,0.05)' : 'rgba(255,255,255,0.045)';
+    rr(ctx, x, y, w, ch, 12); ctx.fill();
+    ctx.fillStyle = sc + '22'; ctx.beginPath(); ctx.arc(x + 24, cy, 15, 0, Math.PI * 2); ctx.fill();
+    gtext(ctx, METRIC_ICON[m.metric] || '•', x + 24, cy, f(15, 'bold'), sc, 0, 'center', 'middle');
+    gtext(ctx, m.title, x + 50, y + 12, f(15, 'bold'), m.claimed ? C.dim : C.white, 0, 'left', 'middle');
+    const stat = m.claimed ? '수령완료 ✓' : m.done ? `+${m.reward.toLocaleString()}P 수령가능` : `${m.current.toLocaleString()} / ${m.target.toLocaleString()}`;
+    gtext(ctx, stat, x + w - 16, y + 12, f(12.5, 'bold'), sc, (m.done && !m.claimed) ? 6 : 0, 'right', 'middle');
+    const bx = x + 50, bw = w - 66, by = y + 26, bh = 6, ratio = Math.max(0, Math.min(1, m.target ? m.current / m.target : 0));
+    ctx.fillStyle = 'rgba(255,255,255,0.08)'; rr(ctx, bx, by, bw, bh, 3); ctx.fill();
+    if (ratio > 0) { ctx.fillStyle = sc; rr(ctx, bx, by, Math.max(bw * ratio, 5), bh, 3); ctx.fill(); }
+    y += rowH;
+  };
+
+  secHead('📅 일일 미션' + (o.dailyTheme ? ' · ' + o.dailyTheme : ''), C.cyan);
+  for (const m of daily) missionRow(m, C.cyan);
+  y += 6;
+  secHead('🗓️ 주간 챌린지', C.purple);
+  for (const m of weekly) missionRow(m, C.purple);
+  y += 6;
+
+  // ── 칭호 컬렉션 (메달 그리드 2열) ──
+  secHead('🏆 칭호 컬렉션', C.gold);
+  achieve.forEach((m, i) => {
+    const col = i % medalCols, ri = Math.floor(i / medalCols);
+    const mx = 28 + col * (medalW + 16), my = y + ri * (medalH + medalGap);
+    const state = m.claimed ? 'got' : m.done ? 'ready' : 'lock';
+    const mc = state === 'got' ? C.gold : state === 'ready' ? C.green : (m.current > 0 ? C.purple : '#64748b');
+    ctx.save();
+    if (state === 'lock') ctx.globalAlpha = 0.55;
+    ctx.fillStyle = state === 'got' ? 'rgba(251,191,36,0.12)' : state === 'ready' ? 'rgba(34,197,94,0.10)' : 'rgba(255,255,255,0.03)';
+    rr(ctx, mx, my, medalW, medalH, 14); ctx.fill();
+    ctx.strokeStyle = state === 'lock' ? 'rgba(255,255,255,0.09)' : mc + '99'; ctx.lineWidth = state === 'got' ? 2 : 1;
+    rr(ctx, mx, my, medalW, medalH, 14); ctx.stroke();
+    const cx = mx + 36, cy = my + medalH / 2;
+    if (state !== 'lock') { ctx.save(); ctx.shadowColor = mc; ctx.shadowBlur = 12; }
+    ctx.fillStyle = mc + '2a'; ctx.beginPath(); ctx.arc(cx, cy, 23, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = mc; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, 23, 0, Math.PI * 2); ctx.stroke();
+    if (state !== 'lock') ctx.restore();
+    if (state === 'lock' && m.current > 0) {
+      ctx.strokeStyle = C.purple; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(cx, cy, 23, -Math.PI / 2, -Math.PI / 2 + Math.min(1, m.current / m.target) * Math.PI * 2); ctx.stroke();
+    }
+    gtext(ctx, METRIC_ICON[m.metric] || '🏅', cx, cy, f(19, 'bold'), mc, 0, 'center', 'middle');
+    gtext(ctx, m.title, mx + 68, my + 23, f(15, 'bold'), state === 'lock' ? C.dim : C.white, 0, 'left', 'middle');
+    const sub = state === 'got' ? '✓ 보유 중' : state === 'ready' ? `수령가능 +${m.reward.toLocaleString()}P` : `${m.current.toLocaleString()} / ${m.target.toLocaleString()}`;
+    gtext(ctx, sub, mx + 68, my + 45, f(12, 'bold'), mc, 0, 'left', 'middle');
+    ctx.restore();
+  });
+  y += medalRows * (medalH + medalGap);
+  if (achMore > 0) gtext(ctx, `…외 ${achMore}개 칭호 더 도전 가능!`, W / 2, y + 8, f(13, 'bold'), C.dim, 0, 'center', 'middle');
+
+  return canvas.toBuffer('image/png');
+}
+
+// ── 김히히 스탯카드 (!히히, 재미용 네온 RPG 카드) ──
+async function drawHihi() {
+  const W = 640;
+  const stats = [
+    ['근 력', '측정 불가', C.red],
+    ['민 첩', '왔다리갔다리 분당 3회', C.cyan],
+    ['체 력', '25  ( 꼴초라 낮을듯 )', C.gold],
+    ['지 능', '0', '#64748b'],
+  ];
+  // D-day 계산 (KST 자정 기준)
+  const now = Date.now();
+  const dday = (iso) => Math.max(0, Math.ceil((new Date(iso).getTime() - now) / 86400000));
+  const dEnlist = dday('2026-08-10T00:00:00+09:00');
+  const dDischarge = dday('2028-02-09T00:00:00+09:00');
+  const statEndY = 296 + stats.length * 40; // 456
+  const showEnlist = dEnlist > 0; // 입대일 지나면 입대 라인 자동 숨김
+  const H = statEndY + (showEnlist ? 540 : 404); // 입대 섹션(라벨64+숫자72=136) 없으면 축소
+
+  const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
+  background(ctx, W, H, 'rgba(168,85,247,0.16)');
+  // 외곽 네온 프레임
+  ctx.save(); ctx.shadowColor = C.purple; ctx.shadowBlur = 24;
+  ctx.strokeStyle = C.purple; ctx.lineWidth = 2.5; rr(ctx, 14, 14, W - 28, H - 28, 20); ctx.stroke(); ctx.restore();
+
+  // 이름 헤더
+  gtext(ctx, '김 히 히', W / 2, 62, f(46, 'bold'), C.red, 28, 'center', 'middle');
+  gtext(ctx, '대학생  ( 힘을 숨김 )', W / 2, 108, f(17, 'bold'), C.dim, 4, 'center', 'middle');
+  goldLine(ctx, 138, W);
+
+  // 레벨 + 칭호
+  gtext(ctx, 'LV. 21', 44, 180, f(32, 'bold'), C.gold, 16, 'left', 'middle');
+  gtext(ctx, '도섭의 숫캐구리', W - 44, 168, f(20, 'bold'), C.purple, 12, 'right', 'middle');
+  gtext(ctx, '공격력 +15%', W - 44, 198, f(14, 'bold'), C.cyan, 4, 'right', 'middle');
+  goldLine(ctx, 224, W);
+
+  // 스탯
+  gtext(ctx, '[ 스 탯 ]', 44, 258, f(17, 'bold'), C.cyan, 6, 'left', 'middle');
+  let y = 296;
+  for (const [k, v, col] of stats) {
+    ctx.fillStyle = 'rgba(255,255,255,0.035)'; rr(ctx, 40, y - 18, W - 80, 34, 9); ctx.fill();
+    gtext(ctx, k, 62, y, f(18, 'bold'), C.white, 0, 'left', 'middle');
+    gtext(ctx, v, W - 62, y, f(16, 'bold'), col, col === C.red ? 10 : 4, 'right', 'middle');
+    y += 40;
+  }
+  y += 8; goldLine(ctx, y, W); y += 48;
+
+  // ── D-DAY (존나 크게) — 입대일 지나면 입대 라인 자동 숨김 ──
+  if (showEnlist) {
+    gtext(ctx, '입대까지 남은 날짜', W / 2, y, f(18, 'bold'), C.dim, 4, 'center', 'middle'); y += 64;
+    gtext(ctx, 'D - ' + dEnlist, W / 2, y, f(74, 'bold'), C.red, 28, 'center', 'middle'); y += 72;
+  }
+  gtext(ctx, '전역까지 남은 날짜', W / 2, y, f(18, 'bold'), C.dim, 4, 'center', 'middle'); y += 64;
+  gtext(ctx, 'D - ' + dDischarge, W / 2, y, f(74, 'bold'), C.cyan, 28, 'center', 'middle'); y += 86;
+  goldLine(ctx, y, W); y += 66;
+
+  // ── 대문짝 문구 (존나 크게 두 줄) ──
+  gtext(ctx, '28년은!!!', W / 2, y, f(58, 'bold'), C.gold, 22, 'center', 'middle'); y += 66;
+  gtext(ctx, '안온다!! 게이야!!', W / 2, y, f(46, 'bold'), C.red, 20, 'center', 'middle');
+
+  return canvas.toBuffer('image/png');
+}
+
+module.exports = { drawBalanceCard, drawLeaderboard, drawChatWin, drawProgRank, drawInventory, drawAttendance, drawLoanStatus, drawBoost, drawBoostStatus, drawChallenges, drawHihi };

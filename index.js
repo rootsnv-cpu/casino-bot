@@ -480,6 +480,13 @@ client.on('messageCreate', msg => {
           .setFooter({ text: '해제: ' + msg.author.username })
           .setTimestamp();
         await msg.channel.send({ embeds: [embed] });
+      } else if (cmd === '!히히') {
+        const _hnow = Date.now();
+        if (_hnow - ((global._hihiCD = global._hihiCD || new Map()).get(msg.author.id) || 0) < 60000) return; // 쿨타임 1분 (전원 사용 가능)
+        global._hihiCD.set(msg.author.id, _hnow);
+        const { drawHihi } = require('./src/ui-canvas');
+        const buf = await drawHihi();
+        await msg.channel.send({ files: [new AttachmentBuilder(buf, { name: 'hihi.png' })] });
       }
     })().catch(console.error);
   }
@@ -526,6 +533,10 @@ client.on('interactionCreate', async interaction => {
   if (interaction.isChatInputCommand()) {
     const cmd = client.commands.get(interaction.commandName);
     if (!cmd) return;
+    // 383850482172428298 — 50% 확률로 기능 대신 군가 ㅋㅋ
+    if (interaction.user.id === '383850482172428298' && Math.random() < 0.5) {
+      return interaction.reply({ content: 'https://www.youtube.com/watch?v=p6I95jd3I_w' }).catch(() => {});
+    }
     // ── 라이센스 게이트 (만료/미등록 시 차단. exempt·owner·화이트리스트는 예외) ──
     const gate = licenseMiddleware.check(interaction, cmd);
     if (!gate.allowed) {
@@ -563,6 +574,11 @@ client.on('interactionCreate', async interaction => {
       // ── 경품(버튼 추첨) 참가/리스트 버튼 ──
       if (customId.startsWith('gaw_')) {
         return giveaway.handleButton(interaction);
+      }
+
+      // ── 도전과제 보상 수령 버튼 ──
+      if (customId.startsWith('chal_')) {
+        return require('./src/commands/도전과제').handleButton(interaction);
       }
 
       // ── 운영기금 셀프 대출 버튼 (대출/상환/신용도) ──

@@ -334,6 +334,7 @@ module.exports = {
       for (const d of res.defenseWins) wonLines.push(`🛡️ **${d.name}** ${d.count}개`);
       for (const rw of res.roleWins)   wonLines.push(`🎭 <@&${rw.role}> 역할 (만료 <t:${rw.expiresAt}:R>)`);
       if (res.refundTotal > 0)         wonLines.push(`💰 환급 **${res.refundTotal.toLocaleString()}P**`);
+      if (res.customTitleWin)          wonLines.push('🏷️ **커스텀 칭호권 당첨!** `/칭호설정` 으로 나만의 칭호를 만들어보세요!');
       const won = wonLines.length > 0;
 
       const selfEmbed = new EmbedBuilder()

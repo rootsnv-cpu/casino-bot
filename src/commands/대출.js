@@ -190,7 +190,7 @@ module.exports = {
         });
         const lent = [];
         for (const l of asLender) lent.push({ id: l.id, borrowerName: await nameOf(l.borrower_id), statusText: LOAN_ST[l.status] || l.status, owed: totalOwed(l) });
-        const buf = await drawLoanStatus({ username: nick, borrowed, lent, isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))) });
+        const buf = await drawLoanStatus({ titles: require('../challenge').getTitles(discordId), username: nick, borrowed, lent, isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))) });
         return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'loans.png' })] });
       } catch (e) {
         console.error('[대출목록] 캔버스 실패:', e.message);

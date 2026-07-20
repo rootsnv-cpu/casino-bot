@@ -44,16 +44,27 @@ module.exports = {
       const avatarUrl = (member && member.displayAvatarURL)
         ? member.displayAvatarURL({ extension: 'png', size: 128 })
         : target.displayAvatarURL({ extension: 'png', size: 128 });
-      // 적립 부스트 잔여 (24h 시간제 /부스트)
-      const boostRow = queries.getBoost.get(target.id);
-      let boost = null;
-      if (boostRow && boostRow.expires_at > now) {
-        const m = parseFloat(boostRow.multiplier) || 3;
-        boost = { multLabel: Number.isInteger(m) ? String(m) : m.toFixed(1), remainSec: boostRow.expires_at - now };
+      // 적립 부스트 (24h 시간제 /부스트 × 상시 역할 부스트, 곱연산)
+      const BOOST_ROLE_ID = '1527118770722570360';
+      const roleActive = !!(member && member.roles && member.roles.cache.has(BOOST_ROLE_ID));
+      let roleMult = 1;
+      if (roleActive) {
+        const rs = queries.getSetting.get('boost_multiplier');
+        roleMult = (rs && parseFloat(rs.value)) || 3;
       }
+      const boostRow = queries.getBoost.get(target.id);
+      let timeMult = 1, remainSec = 0;
+      if (boostRow && boostRow.expires_at > now) {
+        timeMult = parseFloat(boostRow.multiplier) || 3;
+        remainSec = boostRow.expires_at - now;
+      }
+      const totalMult = roleMult * timeMult;
+      const fmtM = (m) => Number.isInteger(m) ? String(m) : m.toFixed(1);
+      let boost = null;
+      if (totalMult > 1) boost = { multLabel: fmtM(totalMult), remainSec, roleActive, timeActive: remainSec > 0 };
       const isOwner = target.id === OWNER_ID;
       const isAdmin = !!(member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => member.roles.cache.has(r)));
-      const buf = await drawInventory({ username: nick, avatarUrl, items: itemData, roles: roleData, boost, isOwner, isAdmin });
+      const buf = await drawInventory({ titles: require('../challenge').getTitles(target.id), username: nick, avatarUrl, items: itemData, roles: roleData, boost, isOwner, isAdmin });
       return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'inventory.png' })] });
     } catch (e) {
       console.error('[인벤토리] 캔버스 실패:', e.message);

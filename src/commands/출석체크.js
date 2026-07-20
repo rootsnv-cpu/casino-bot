@@ -36,7 +36,7 @@ module.exports = {
     const res = attendance.doCheckIn(discordId, username);
 
     try {
-      const buf = await drawAttendance({
+      const buf = await drawAttendance({ titles: require('../challenge').getTitles(discordId),
         username: nick, avatarUrl, isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))),
         already: !!res.already,
         reward: res.reward, rank: res.rank, balance: res.balance,

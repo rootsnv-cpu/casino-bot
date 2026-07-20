@@ -122,9 +122,10 @@ class RewardManager {
       const max = Math.max(min, this.getJackpotMax());
       const baseAmount = min + Math.floor(Math.random() * (max - min + 1));
 
-      // 서버태그 배율(기본 적용) × 부스트 배율 — 둘 다 잭팟 당첨금에 반영
+      // 서버태그 배율 × /부스트 × 역할부스트 — 셋 다 잭팟 당첨금에 반영 (구분 표시용 parts)
       const tagMult     = await this._getTagMultiplier(discordId, message.author);
-      const boostMult   = this._getBoostMultiplier(discordId, message.member);
+      const boostParts  = this._getBoostParts(discordId, message.member);
+      const boostMult   = boostParts.timeMult * boostParts.roleMult;
       const jackpotMult = tagMult * boostMult;
       const amount      = Math.floor(baseAmount * jackpotMult);
 
@@ -144,8 +145,9 @@ class RewardManager {
         const buf = await drawChatWin({
           username:  nick,
           avatarUrl,
+          titles: require('./challenge').getTitles(discordId), // 대표 칭호 배지
           amount, baseAmount, hasBonus,
-          bonusText: hasBonus ? boostBreakdown(tagMult, boostMult) : '',
+          bonusText: hasBonus ? boostBreakdown(tagMult, boostParts.timeMult, boostParts.roleMult) : '',
           loan: loanRepay, // 대출 자동상환 캔버스에 표시
         });
         await message.channel.send({
@@ -294,26 +296,31 @@ class RewardManager {
     return c.set.has(channelId);
   }
 
-  // ─── 적립률 부스트 배율 (/부스트 24h + 상시 부스트 역할) ───
-  //   둘 다 보유 시 곱연산으로 중복 적용 (예: 3배 × 3배 = 9배)
-  _getBoostMultiplier(discordId, member = null) {
-    let mult = 1;
-    // 1) /부스트 활성 (boosts 테이블)
+  // ─── 부스트 구성요소 분리 (표시용) — /부스트(시간제)와 역할부스트를 따로 반환 ───
+  _getBoostParts(discordId, member = null) {
+    let timeMult = 1, roleMult = 1;
+    // 1) /부스트 활성 (boosts 테이블, 시간제 24h)
     try {
       const row = queries.getBoost.get(discordId);
       const nowSec = Math.floor(Date.now() / 1000);
-      if (row && row.expires_at > nowSec) mult *= (parseFloat(row.multiplier) || 3);
+      if (row && row.expires_at > nowSec) timeMult = parseFloat(row.multiplier) || 3;
     } catch (e) {
       console.error('[Reward] 부스트 배율 체크 실패:', e.message);
     }
-    // 2) 상시 부스트 역할 착용
+    // 2) 상시 부스트 역할(NFL Booster) 착용
     try {
       if (member && member.roles && member.roles.cache.has(BOOST_ROLE_ID)) {
         const r = queries.getSetting.get('boost_multiplier');
-        mult *= (r && parseFloat(r.value)) || 3;
+        roleMult = (r && parseFloat(r.value)) || 3;
       }
     } catch (e) { /* 역할 체크 실패 무시 */ }
-    return mult;
+    return { timeMult, roleMult };
+  }
+
+  // ─── 적립률 부스트 배율 (/부스트 24h × 상시 역할, 곱연산) ───
+  _getBoostMultiplier(discordId, member = null) {
+    const { timeMult, roleMult } = this._getBoostParts(discordId, member);
+    return timeMult * roleMult;
   }
 
   // ─── 서버 태그 배율 ───
