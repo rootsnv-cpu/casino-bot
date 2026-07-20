@@ -26,8 +26,9 @@ module.exports = {
     const items  = queries.getInventory.all(target.id);
     const now    = Math.floor(Date.now() / 1000);
     const roles  = queries.getUserActiveRoleGrants.all(target.id, now);
+    const cTitles = queries.getCustomTitlesSet.all(target.id);
 
-    if (!items.length && !roles.length) {
+    if (!items.length && !roles.length && !cTitles.length) {
       return interaction.editReply(`📦 **${nick}** 의 인벤토리가 비어있습니다.`);
     }
 
@@ -35,7 +36,7 @@ module.exports = {
       const guild = interaction.guild;
       const roleData = roles.map(g => {
         const r = guild ? guild.roles.cache.get(g.role_id) : null;
-        return { name: r ? r.name : '역할', color: (r && r.color) ? r.hexColor : null, expiresSec: g.expires_at };
+        return { name: r ? r.name : '역할', color: (r && r.color) ? r.hexColor : null, expiresSec: g.expires_at, tradeCount: g.trade_count || 0 };
       });
       const itemData = items.map(it => ({
         name: it.name, typeLabel: TYPE_LABEL[it.item_type] || it.item_type, itemType: it.item_type,
@@ -64,7 +65,7 @@ module.exports = {
       if (totalMult > 1) boost = { multLabel: fmtM(totalMult), remainSec, roleActive, timeActive: remainSec > 0 };
       const isOwner = target.id === OWNER_ID;
       const isAdmin = !!(member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => member.roles.cache.has(r)));
-      const buf = await drawInventory({ titles: require('../challenge').getTitles(target.id), username: nick, avatarUrl, items: itemData, roles: roleData, boost, isOwner, isAdmin });
+      const buf = await drawInventory({ titles: require('../challenge').getTitles(target.id), customTitles: cTitles, username: nick, avatarUrl, items: itemData, roles: roleData, boost, isOwner, isAdmin });
       return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'inventory.png' })] });
     } catch (e) {
       console.error('[인벤토리] 캔버스 실패:', e.message);

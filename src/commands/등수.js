@@ -28,7 +28,7 @@ module.exports = {
               if (m && m.displayName) name = m.displayName;
             } catch (_) { /* 이탈 등 → id 유지 */ }
           }
-          top.push({ name, turnover: r.turnover, payout: r.payout, pos: r.pos, isMe: r.did === uid });
+          top.push({ name, turnover: r.turnover, payout: r.payout, pos: r.pos, isMe: r.did === uid, titles: require('../challenge').getTitles(r.did) });
         }
       }
       const buf = await drawProgRank({

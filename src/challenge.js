@@ -291,20 +291,22 @@ function getTopTitle(discordId) {
 
 // ─── 커스텀(수동 부여) 칭호 — 특정 유저에게 대표 칭호와 별개로 추가 표시 ───
 const CUSTOM_TITLES = {
-  '1220722215293550644': { title: '카부토 애호가', tier: { name: '특별', color: '#f472b6', glow: 14 } },
   '383850482172428298':  { title: '군바리',       tier: { name: '군인', color: '#6b8e23', glow: 14 } },
 };
-// 유저의 모든 칭호 배지 (대표 도전과제 칭호 + 코드 커스텀 + 복권 당첨 유저설정 칭호) — 캔버스 순서대로
+// 유저의 모든 칭호 배지 — 커스텀(복권/설정/거래) 우선, 그다음 대표 도전과제·코드커스텀
+//   공간 부족 시 앞쪽부터 그려지므로 커스텀 칭호를 맨 앞에 둠
 function getTitles(discordId) {
   const arr = [];
+  // ① 커스텀 칭호(통합복권 당첨/칭호설정/거래) — 맨 앞
+  try {
+    const rows = db.prepare("SELECT title, color FROM custom_title_grants WHERE discord_id=? AND title IS NOT NULL AND title != ''").all(discordId);
+    for (const r of rows) arr.push({ title: r.title, tier: { name: '커스텀', color: r.color || '#f472b6', glow: 14 } });
+  } catch (e) { /* 테이블 없으면 무시 */ }
+  // ② 대표 도전과제 칭호
   const top = getTopTitle(discordId);
   if (top) arr.push(top);
+  // ③ 코드 하드코딩 커스텀
   if (CUSTOM_TITLES[discordId]) arr.push(CUSTOM_TITLES[discordId]);
-  // 통합복권 당첨 후 /칭호설정으로 유저가 지정한 칭호
-  try {
-    const rows = db.prepare("SELECT title FROM custom_title_grants WHERE discord_id=? AND title IS NOT NULL AND title != ''").all(discordId);
-    for (const r of rows) arr.push({ title: r.title, tier: { name: '커스텀', color: '#f472b6', glow: 14 } });
-  } catch (e) { /* 테이블 없으면 무시 */ }
   return arr;
 }
 

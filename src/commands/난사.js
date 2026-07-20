@@ -4,6 +4,7 @@ const {
   SlashCommandBuilder, AttachmentBuilder, EmbedBuilder,
 } = require('discord.js');
 const { db, queries } = require('../database');
+const { logNansa } = require('../timeout-log');
 const path = require('path');
 
 const IMG_TIMEOUT = path.join(__dirname, '../../assets/탐아.gif');
@@ -157,6 +158,7 @@ module.exports = {
 
     // ── 5) 발사 ──
     const lines = [];
+    const victimResults = [];
     let hit = 0, blocked = 0, failed = 0;
     for (const v of victims) {
       const m = v.member;
@@ -165,15 +167,18 @@ module.exports = {
       if (consumeOneMinDefense(m.id)) {
         blocked++;
         lines.push(`${tag} <@${m.id}> — 🛡️ **방어 성공!**`);
+        victimResults.push({ id: m.id, username: m.user?.username, result: 'defended', duration: '' });
         continue;
       }
       try {
         await m.timeout(SHOT_MINUTES * 60 * 1000, `난사 by ${interaction.user.username}`);
         hit++;
         lines.push(`${tag} <@${m.id}> — ⏱️ **${SHOT_MINUTES}분** 타임아웃!`);
+        victimResults.push({ id: m.id, username: m.user?.username, result: 'timeout', duration: `${SHOT_MINUTES}분` });
       } catch (e) {
         failed++;
         lines.push(`${tag} <@${m.id}> — ❌ 실패(${e.code || 'ERR'})`);
+        victimResults.push({ id: m.id, username: m.user?.username, result: 'failed', duration: '' });
       }
     }
 
@@ -189,6 +194,8 @@ module.exports = {
       .setImage('attachment://탐아.gif')
       .setFooter({ text: `발사 ${victims.length} · 명중 ${hit} · 방어 ${blocked}${failed ? ` · 실패 ${failed}` : ''} | 탄약: ${ammo.label}` })
       .setTimestamp();
+
+    await logNansa(interaction, { executor: interaction.user, ammoLabel: ammo.label, victims: victimResults }).catch(() => {});
 
     return interaction.followUp({
       embeds: [result],

@@ -113,7 +113,7 @@ module.exports = {
       : interaction.user.displayAvatarURL({ extension: 'png', size: 128 });
     try {
       const buf = await drawBoost({
-        username: nick, avatarUrl, isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))),
+        username: nick, avatarUrl, titles: require('../challenge').getTitles(discordId), isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))),
         cost: BOOST_COST, hours: BOOST_HOURS, multLabel,
         breakdown: boostBreakdown(tagMult, BOOST_MULTIPLIER),
         expiresSec: expiresAt, balance: after.balance,

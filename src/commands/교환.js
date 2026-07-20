@@ -9,7 +9,9 @@ const { db, queries } = require('../database');
 const freeze = require('../freeze');
 
 // 거래 불가 아이템 타입 (관리자 전용 등)
-const NON_TRADEABLE = new Set(['admin']);
+const NON_TRADEABLE = new Set(['admin', 'timeout', 'defense']); // 탐아권·방어권 교환 금지(악용 방지)
+const MAX_TITLE_TRADE = 5; // 칭호 최대 교환 횟수
+const MAX_ROLE_TRADE  = 3; // 역할 최대 교환 횟수(유효기간 중)
 
 function acct(id) { return queries.getUser.get(id); }
 
@@ -29,12 +31,21 @@ function tradeOptions(discordId, guild) {
   // 보유 복권역할 (만료 안 됨)
   const grants = queries.getUserActiveRoleGrants.all(discordId, nowSec);
   for (const g of grants) {
+    if ((g.trade_count || 0) >= MAX_ROLE_TRADE) continue; // 교환 한도 초과 역할 제외
     const role  = guild && guild.roles && guild.roles.cache.get(g.role_id);
     const rname = role ? role.name : g.role_id;
     const dleft = Math.max(0, Math.ceil((g.expires_at - nowSec) / 86400));
     const val   = 'r:' + g.role_id;
     nameMap[val] = `🎭 ${rname}`;
-    options.push({ label: `🎭 ${rname}`.slice(0, 100), value: val, description: `역할 · ${dleft}일 남음`.slice(0, 100) });
+    options.push({ label: `🎭 ${rname}`.slice(0, 100), value: val, description: `역할 · ${dleft}일 · 교환 ${g.trade_count || 0}/${MAX_ROLE_TRADE}`.slice(0, 100) });
+  }
+  // 보유 커스텀 칭호 (설정된 것만 · 유저간 거래 가능)
+  const cTitles = queries.getCustomTitlesSet.all(discordId);
+  for (const t of cTitles) {
+    if ((t.trade_count || 0) >= MAX_TITLE_TRADE) continue; // 교환 한도 초과 칭호 제외
+    const val = 't:' + t.id;
+    nameMap[val] = `🏷️ ${t.title}`;
+    options.push({ label: `🏷️ ${t.title}`.slice(0, 100), value: val, description: `커스텀 칭호 · 교환 ${t.trade_count || 0}/${MAX_TITLE_TRADE}`.slice(0, 100) });
   }
   return { options: options.slice(0, 25), nameMap };
 }
@@ -64,8 +75,8 @@ module.exports = {
     // ── 거래 상태 ──
     const state = {
       phase: 'request', // request → build → done
-      A: { id: a.id, name: a.username, items: [], roles: [], points: 0, ok: false },
-      B: { id: b.id, name: b.username, items: [], roles: [], points: 0, ok: false },
+      A: { id: a.id, name: a.username, items: [], roles: [], titles: [], points: 0, ok: false },
+      B: { id: b.id, name: b.username, items: [], roles: [], titles: [], points: 0, ok: false },
       names: {}, // item_id → name (양측 통합)
     };
     const side = uid => uid === a.id ? state.A : (uid === b.id ? state.B : null);
@@ -89,6 +100,7 @@ module.exports = {
       const lines = [
         ...s.items.map(id => `· ${state.names['i:' + id] || id}`),
         ...s.roles.map(rid => `· ${state.names['r:' + rid] || '🎭 역할'}`),
+        ...s.titles.map(tid => `· ${state.names['t:' + tid] || '🏷️ 칭호'}`),
       ];
       return lines.length ? lines.join('\n') : '_(없음)_';
     };
@@ -173,6 +185,7 @@ module.exports = {
         const vals = (i.values || []).filter(v => v !== 'none');
         ownerSide.items = vals.filter(v => v.startsWith('i:')).map(v => parseInt(v.slice(2), 10));
         ownerSide.roles = vals.filter(v => v.startsWith('r:')).map(v => v.slice(2));
+        ownerSide.titles = vals.filter(v => v.startsWith('t:')).map(v => parseInt(v.slice(2), 10));
         resetOk();
         return i.update({ embeds: [buildEmbed()], components: buildComponents() }).catch(() => {});
       }
@@ -202,7 +215,7 @@ module.exports = {
       if (i.customId === 'ex_aok' || i.customId === 'ex_bok') {
         const ownerSide = i.customId === 'ex_aok' ? state.A : state.B;
         if (i.user.id !== ownerSide.id) return i.reply({ content: '❌ 본인 확정만 누를 수 있습니다.', flags: 64 }).catch(() => {});
-        const sideEmpty = s => s.items.length === 0 && s.roles.length === 0 && s.points === 0;
+        const sideEmpty = s => s.items.length === 0 && s.roles.length === 0 && s.titles.length === 0 && s.points === 0;
         if (sideEmpty(ownerSide) && sideEmpty(other(ownerSide))) {
           return i.reply({ content: '❌ 양쪽 다 빈 교환은 확정할 수 없습니다.', flags: 64 }).catch(() => {});
         }
@@ -270,6 +283,9 @@ function executeSwap(state, guild) {
       for (const itemId of itemIds) {
         const inv = queries.getInventoryItem.get(fromId, itemId);
         if (!inv || inv.quantity < 1) throw new Error('보유하지 않은 아이템 포함');
+        // 탐아권·방어권 등 거래 금지 타입 이중 차단 (UI 우회 방지)
+        const si = db.prepare('SELECT item_type FROM shop_items WHERE id = ?').get(itemId);
+        if (si && NON_TRADEABLE.has(si.item_type)) throw new Error('탐아권·방어권은 교환할 수 없습니다');
         db.prepare('UPDATE user_inventory SET quantity = quantity - 1 WHERE discord_id = ? AND item_id = ?').run(fromId, itemId);
         db.prepare('DELETE FROM user_inventory WHERE discord_id = ? AND item_id = ? AND quantity <= 0').run(fromId, itemId);
         const dst = queries.getInventoryItem.get(toId, itemId);
@@ -285,15 +301,36 @@ function executeSwap(state, guild) {
       for (const roleId of roleIds) {
         const g = queries.getRoleGrant.get(fromId, roleId);
         if (!g || g.expires_at <= nowSec) throw new Error('보유하지 않은(만료된) 역할 포함');
+        if ((g.trade_count || 0) >= MAX_ROLE_TRADE) throw new Error(`역할 교환 한도(${MAX_ROLE_TRADE}회) 초과 포함`);
         const dst = queries.getRoleGrant.get(toId, roleId);
         if (dst && dst.expires_at > nowSec) throw new Error('상대가 이미 보유한 역할 포함');
         queries.deleteRoleGrantByUserRole.run(fromId, roleId);
         queries.upsertRoleGrant.run(toId, roleId, g.guild_id, g.expires_at);
+        db.prepare('UPDATE role_grants SET trade_count = ? WHERE discord_id = ? AND role_id = ?').run((g.trade_count || 0) + 1, toId, roleId);
         roleMoves.push({ roleId, from: fromId, to: toId });
       }
     };
     moveRoles(state.A.id, state.B.id, state.A.roles);
     moveRoles(state.B.id, state.A.id, state.B.roles);
+
+    // 2.7) 커스텀 칭호 이전 (custom_title_grants discord_id 변경)
+    const moveTitles = (fromId, toId, grantIds) => {
+      for (const gid of grantIds) {
+        const g = db.prepare("SELECT id, title, trade_count FROM custom_title_grants WHERE id = ? AND discord_id = ?").get(gid, fromId);
+        if (!g || !g.title) throw new Error('보유하지 않은 칭호 포함');
+        if ((g.trade_count || 0) >= MAX_TITLE_TRADE) throw new Error(`칭호 교환 한도(${MAX_TITLE_TRADE}회) 초과 포함`);
+        // 교환 시: 소유권 이전 + 교환횟수+1 + 받는 사람 1회 재설정 허용
+        db.prepare("UPDATE custom_title_grants SET discord_id = ?, trade_count = ?, retitle_allowed = 1 WHERE id = ?").run(toId, (g.trade_count || 0) + 1, gid);
+      }
+    };
+    moveTitles(state.A.id, state.B.id, state.A.titles);
+    moveTitles(state.B.id, state.A.id, state.B.titles);
+
+    // 2.9) 1인 1커스텀칭호: 교환 결과 각자 최대 1개 (맞교환은 통과, 한쪽 2개되면 롤백)
+    for (const uid of [state.A.id, state.B.id]) {
+      const cnt = db.prepare("SELECT COUNT(*) c FROM custom_title_grants WHERE discord_id = ? AND title IS NOT NULL AND title != ''").get(uid).c;
+      if (cnt > 1) throw new Error('교환 후 커스텀 칭호가 1개를 초과합니다 (1인 1개 제한)');
+    }
 
     // 3) 포인트 이동 (순액 정산)
     const aNet = state.B.points - state.A.points; // A가 받는 순액

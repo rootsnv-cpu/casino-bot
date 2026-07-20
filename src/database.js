@@ -185,6 +185,7 @@ function initGameSchema(db) {
       guild_id    TEXT    NOT NULL,
       expires_at  INTEGER NOT NULL,
       created_at  INTEGER DEFAULT (unixepoch()),
+      trade_count INTEGER DEFAULT 0,
       UNIQUE(discord_id, role_id)
     );
     CREATE TABLE IF NOT EXISTS scratch_tickets (
@@ -331,10 +332,39 @@ function initGameSchema(db) {
       UNIQUE(invitee_id, guild_id)
     );
     CREATE INDEX IF NOT EXISTS idx_invites_inviter ON invites(inviter_id, guild_id);
+    CREATE TABLE IF NOT EXISTS timeout_log (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id    TEXT,
+      executor_id   TEXT,
+      executor_name TEXT,
+      target_id     TEXT,
+      target_name   TEXT,
+      type          TEXT,
+      result        TEXT,
+      duration      TEXT,
+      detail        TEXT,
+      created_at    INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_timeout_log_channel ON timeout_log(channel_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_timeout_log_exec ON timeout_log(executor_id, created_at);
+    CREATE TABLE IF NOT EXISTS custom_title_grants (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      discord_id TEXT NOT NULL,
+      title TEXT,
+      color TEXT,
+      won_at INTEGER DEFAULT (unixepoch()),
+      set_at INTEGER,
+      trade_count INTEGER DEFAULT 0,
+      retitle_allowed INTEGER DEFAULT 0
+    );
   `);
 
   // ALTER (없을 때만)
   const alterSafe = (sql) => { try { db.exec(sql); } catch (e) { /* 이미 있으면 무시 */ } };
+  alterSafe('ALTER TABLE custom_title_grants ADD COLUMN color TEXT');
+  alterSafe('ALTER TABLE custom_title_grants ADD COLUMN trade_count INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE custom_title_grants ADD COLUMN retitle_allowed INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE role_grants ADD COLUMN trade_count INTEGER DEFAULT 0');
   alterSafe('ALTER TABLE prag_games  ADD COLUMN commission   REAL    DEFAULT 0.05');
   alterSafe("ALTER TABLE prag_rounds ADD COLUMN bead_plate   TEXT    DEFAULT ''");
   alterSafe("ALTER TABLE prag_games  ADD COLUMN game_type2   TEXT    DEFAULT 'baccarat'");
@@ -482,6 +512,12 @@ function buildGameQueries(db) {
     // Settings (길드별)
     getSetting: db.prepare('SELECT value FROM bot_settings WHERE key = ?'),
     setSetting: db.prepare('INSERT OR REPLACE INTO bot_settings (key, value) VALUES (?, ?)'),
+    // Timeout log (타임아웃권 사용 로그)
+    logTimeout: db.prepare('INSERT INTO timeout_log (channel_id, executor_id, executor_name, target_id, target_name, type, result, duration, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    getTimeoutLogsByChannel:  db.prepare('SELECT * FROM timeout_log WHERE channel_id = ? ORDER BY created_at DESC LIMIT ?'),
+    getTimeoutLogsByExecutor: db.prepare('SELECT * FROM timeout_log WHERE executor_id = ? ORDER BY created_at DESC LIMIT ?'),
+    // 커스텀 칭호 (설정된 것만 · 거래/인벤 표시용)
+    getCustomTitlesSet: db.prepare("SELECT id, title, color, trade_count, retitle_allowed FROM custom_title_grants WHERE discord_id = ? AND title IS NOT NULL AND title != '' ORDER BY id"),
     // Allowed Channels
     getAllowedChannels:    db.prepare('SELECT * FROM allowed_channels'),
     getChannel:           db.prepare('SELECT * FROM allowed_channels WHERE channel_id = ?'),

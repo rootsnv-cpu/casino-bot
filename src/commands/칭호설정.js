@@ -23,6 +23,12 @@ module.exports = {
         won_at INTEGER DEFAULT (unixepoch()), set_at INTEGER
       );`);
     } catch (e) {}
+    // ⓪ 교환으로 받은 칭호 재설정권(retitle_allowed=1)이 있으면 우선 처리 — 딱 1회 변경
+    const retitle = db.prepare("SELECT id, title FROM custom_title_grants WHERE discord_id=? AND retitle_allowed=1 ORDER BY id LIMIT 1").get(interaction.user.id);
+    if (retitle) {
+      db.prepare('UPDATE custom_title_grants SET title=?, set_at=?, retitle_allowed=0 WHERE id=?').run(title, Math.floor(Date.now() / 1000), retitle.id);
+      return interaction.reply({ content: `✅ 교환받은 칭호를 **"${title}"** 로 변경했어요! 🏷️\n※ 교환받은 칭호는 **1회만** 변경 가능합니다.`, flags: 64 });
+    }
     // 딱 1회만 — 이미 설정한 칭호가 있으면 재설정 차단
     const already = db.prepare("SELECT title FROM custom_title_grants WHERE discord_id=? AND title IS NOT NULL AND title != '' LIMIT 1").get(interaction.user.id);
     if (already) {

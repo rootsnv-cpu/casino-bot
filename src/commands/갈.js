@@ -5,6 +5,7 @@ const {
   StringSelectMenuBuilder, ActionRowBuilder,
 } = require('discord.js');
 const { db, queries } = require('../database');
+const { logTimeout } = require('../timeout-log');
 const path = require('path');
 
 const IMG_TIMEOUT = path.join(__dirname, '../../assets/탐아.gif');
@@ -132,6 +133,7 @@ module.exports = {
           .setFooter({ text: `${useItem.name} 1개 소모` })
           .setTimestamp();
         await interaction.editReply({ content: '✅', components: [] });
+        await logTimeout(interaction, { executor: interaction.user, target, type: '관리자탐아', result: 'timeout', duration: useDur, detail: '방어 무시(地爆天星)' }).catch(() => {});
         return interaction.followUp({ embeds: [embed], files: [att] });
       }
 
@@ -150,6 +152,7 @@ module.exports = {
         .setFooter({ text: `${useItem.name} 1개 소모` })
         .setTimestamp();
       await interaction.editReply({ content: '✅', components: [] });
+      await logTimeout(interaction, { executor: interaction.user, target, type: '관리자탐아', result: 'timeout', duration: useDur }).catch(() => {});
       return interaction.followUp({ embeds: [embed], files: [att] });
     }
 
@@ -214,6 +217,7 @@ module.exports = {
           .setFooter({ text: `타임아웃권 1개 소모 | 방어권 ${totalConsumed}개 소모${bonusText}` })
           .setTimestamp();
         await interaction.editReply({ content: '✅', components: [] });
+        await logTimeout(interaction, { executor: interaction.user, target, type: '갈', result: 'defended', detail: `방어권 ${totalConsumed}개 소모${bonusText}` }).catch(() => {});
         return interaction.followUp({ embeds: [embed], files: [att] });
 
       } else {
@@ -241,6 +245,7 @@ module.exports = {
           .setFooter({ text: `타임아웃권 1개 소모 | 방어권 ${totalConsumed}개 전부 소모` })
           .setTimestamp();
         await interaction.editReply({ content: '✅', components: [] });
+        await logTimeout(interaction, { executor: interaction.user, target, type: '갈', result: 'partial', duration: `${remainingMinutes}분`, detail: `방어권 ${totalConsumed}개 전부 소모` }).catch(() => {});
         return interaction.followUp({ embeds: [embed], files: [att] });
       }
     }
@@ -260,6 +265,7 @@ module.exports = {
       .setFooter({ text: `${useItem.name} 1개 소모` })
       .setTimestamp();
     await interaction.editReply({ content: '✅', components: [] });
+    await logTimeout(interaction, { executor: interaction.user, target, type: '갈', result: 'timeout', duration: useDur }).catch(() => {});
     return interaction.followUp({ embeds: [embed], files: [att] });
   },
 };

@@ -165,7 +165,21 @@ function titleBadge(ctx, x, cy, o, align, limitX) {
 // 칭호 배지 여러 개를 왼쪽부터 순차 렌더 (대표 + 커스텀). titles=[{title,tier}, ...]
 function titleBadges(ctx, titles, startX, cy, limitX) {
   let nx = startX;
-  for (const t of (titles || [])) { if (t) nx += titleBadge(ctx, nx, cy, t, 'left', limitX) + 8; }
+  const list = (titles || []).filter(t => t && t.title);
+  for (let idx = 0; idx < list.length; idx++) {
+    const t = list[idx];
+    // titleBadge와 동일 공식으로 폭 선계산 (padL13+별18+gap8+글자+padR15)
+    ctx.font = f(14, 'bold');
+    const pw = 13 + 18 + 8 + ctx.measureText(t.title).width + 15;
+    // 공간 부족: clamp(겹침) 대신 중단하고 남은 개수만 +N으로 표기
+    if (limitX != null && nx + pw > limitX) {
+      const remain = list.length - idx;
+      gtext(ctx, `+${remain}`, Math.min(nx, limitX - 26), cy, f(13, 'bold'), C.dim, 0, 'left', 'middle');
+      break;
+    }
+    titleBadge(ctx, nx, cy, t, 'left', null); // limitX=null → clamp 안 함(제 위치에 그림)
+    nx += pw + 8;
+  }
   return nx;
 }
 
@@ -266,6 +280,8 @@ async function drawBalanceCard(o) {
 }
 
 // ── 리더보드 TOP 10 ──
+// 닉네임 4자 초과 시 …컷 (긴 닉이 그래프/레이아웃 침범 방지) — 이모지·한글 안전
+function clipName(s, n = 4) { const a = [...String(s == null ? '' : s)]; return a.length > n ? a.slice(0, n).join('') + '…' : a.join(''); }
 async function drawLeaderboard(o) {
   const entries = o.entries || [];
   const W = 760, rowH = 46, top = 96, H = top + rowH*Math.max(entries.length,1) + 24;
@@ -295,11 +311,12 @@ async function drawLeaderboard(o) {
     ctx.fillStyle = isTop ? col : 'rgba(255,255,255,0.1)'; ctx.fill(); ctx.restore();
     gtext(ctx, rankTxt, 52, y+(rowH-8)/2, f(16,'bold'), isTop ? '#1a1000' : C.white, 0, 'center', 'middle');
     // 이름 (서버 닉네임) + 대표 칭호 배지
-    gtext(ctx, e.username || '???', 82, y+(rowH-8)/2, f(18, isTop?'bold':''), C.white, 0, 'left', 'middle');
-    if (e.titles && e.titles[0]) {
+    const lbName = clipName(e.username || '???');
+    gtext(ctx, lbName, 82, y+(rowH-8)/2, f(18, isTop?'bold':''), C.white, 0, 'left', 'middle');
+    if (e.titles && e.titles.length) {
       ctx.font = f(18, isTop ? 'bold' : '');
-      const unw = ctx.measureText(e.username || '???').width;
-      titleBadge(ctx, 82 + unw + 12, y+(rowH-8)/2, e.titles[0], 'left', 424);
+      const unw = ctx.measureText(lbName).width;
+      titleBadges(ctx, e.titles, 82 + unw + 12, y+(rowH-8)/2, 424);
     }
     // 잔액 바
     const barX = 440, barW = W-440-190, barY = y+(rowH-8)/2-4;
@@ -438,7 +455,13 @@ function drawProgRank(o) {
     ctx.beginPath(); ctx.arc(50, y+(rowH-7)/2, 13, 0, Math.PI*2); ctx.fillStyle = isTop?col:'rgba(255,255,255,0.1)'; ctx.fill(); ctx.restore();
     gtext(ctx, String(r.pos), 50, y+(rowH-7)/2, f(14,'bold'), isTop?'#1a1000':C.white, 0, 'center','middle');
     // 이름 (+나 표시)
-    gtext(ctx, (r.name||'???') + (r.isMe?'  (나)':''), 76, y+(rowH-7)/2, f(16, isTop||r.isMe?'bold':''), r.isMe?C.green:C.white, 0, 'left','middle');
+    const prName = clipName(r.name||'???') + (r.isMe?'  (나)':'');
+    gtext(ctx, prName, 76, y+(rowH-7)/2, f(16, isTop||r.isMe?'bold':''), r.isMe?C.green:C.white, 0, 'left','middle');
+    if (r.titles && r.titles.length) {
+      ctx.font = f(16, isTop||r.isMe?'bold':'');
+      const unw = ctx.measureText(prName).width;
+      titleBadges(ctx, r.titles, 76 + unw + 10, y+(rowH-7)/2, 398);
+    }
     // 베팅
     gtext(ctx, '베팅 '+r.turnover.toLocaleString()+'P', 400, y+(rowH-7)/2, f(13,'bold'), C.dim, 0, 'left','middle');
     // 예상수령
@@ -462,9 +485,9 @@ function infoGrid(ctx, rows, x, y, w, cellH) {
 // ── 인벤토리 ──
 async function drawInventory(o) {
   const W = 720;
-  const items = o.items || [], roles = o.roles || [];
+  const items = o.items || [], roles = o.roles || [], cTitles = o.customTitles || [];
   const listTop = 150, rowH = 44;
-  const H = listTop + Math.max(items.length+roles.length,1)*rowH + 16;
+  const H = listTop + Math.max(items.length+roles.length+cTitles.length,1)*rowH + 16;
   const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
   background(ctx, W, H, o.isOwner ? 'rgba(251,191,36,0.34)' : 'rgba(251,191,36,0.16)');
   bolt(ctx, 40, 46, 44, C.gold, 12);
@@ -501,7 +524,7 @@ async function drawInventory(o) {
     else if (o.isAdmin) nx += adminBadge(ctx, nx, 104, 'left', W - 24) + 8;
     titleBadges(ctx, o.titles, nx, 104, W - 24);
   }
-  gtext(ctx, `아이템 ${items.length}종 · 역할 ${roles.length}개`, 100, 130, f(13,'bold'), C.dim, 0, 'left','middle');
+  gtext(ctx, `아이템 ${items.length}종 · 역할 ${roles.length}개${cTitles.length ? ` · 칭호 ${cTitles.length}개` : ''}`, 100, 130, f(13,'bold'), C.dim, 0, 'left','middle');
   const nowS = Math.floor(Date.now()/1000);
   const TCOL = { '일반':'#94a3b8', '타임아웃':C.gold, '방어':C.cyan };
   let y = listTop;
@@ -522,7 +545,16 @@ async function drawInventory(o) {
     ctx.strokeStyle='rgba(168,85,247,0.3)'; ctx.lineWidth=1; rr(ctx,24,y,W-48,rowH-8,9); ctx.stroke();
     const cw = chip('역할', C.purple);
     gtext(ctx, r.name||'역할', 44+cw, y+18, f(16,'bold'), r.color||C.purple, 4, 'left','middle');
-    gtext(ctx, '만료 '+fmtRemain(r.expiresSec-nowS)+' 후', W-38, y+18, f(13,'bold'), C.dim, 0, 'right','middle');
+    gtext(ctx, '만료 '+fmtRemain(r.expiresSec-nowS)+' 후 · 교환 '+(r.tradeCount||0)+'/3', W-38, y+18, f(13,'bold'), C.dim, 0, 'right','middle');
+    y += rowH;
+  }
+  for (const t of cTitles) {
+    const col = t.color || '#f472b6';
+    ctx.fillStyle='rgba(244,114,182,0.06)'; rr(ctx,24,y,W-48,rowH-8,9); ctx.fill();
+    ctx.strokeStyle='rgba(244,114,182,0.3)'; ctx.lineWidth=1; rr(ctx,24,y,W-48,rowH-8,9); ctx.stroke();
+    const cw = chip('칭호', col);
+    gtext(ctx, '🏷️ '+(t.title||'칭호'), 44+cw, y+18, f(16,'bold'), col, 4, 'left','middle');
+    gtext(ctx, `교환 ${t.trade_count||0}/5`, W-38, y+18, f(12,'bold'), (t.trade_count||0)>=5?C.red:C.dim, 0, 'right','middle');
     y += rowH;
   }
   return canvas.toBuffer('image/png');
@@ -631,14 +663,13 @@ async function drawBoost(o) {
   const img = await loadAvatar(o.avatarUrl);
   avatarCircle(ctx, img, 96, 160, 50, C.purple, o.username);
   gtext(ctx, o.username, 168, 124, f(22,'bold'), C.white, 4, 'left','middle');
-  if (o.isOwner) {
+  {
     ctx.font = f(22,'bold');
     const unw = ctx.measureText(o.username).width;
-    ownerBadge(ctx, 168 + unw + 14, 124, 'left', W - 260); // 우측 정보 rows 침범 방지
-  } else if (o.isAdmin) {
-    ctx.font = f(22,'bold');
-    const unw = ctx.measureText(o.username).width;
-    adminBadge(ctx, 168 + unw + 14, 124, 'left', W - 260);
+    let nx = 168 + unw + 14;
+    if (o.isOwner) nx += ownerBadge(ctx, nx, 124, 'left', W - 260) + 8; // 우측 정보 rows 침범 방지
+    else if (o.isAdmin) nx += adminBadge(ctx, nx, 124, 'left', W - 260) + 8;
+    titleBadges(ctx, o.titles, nx, 124, W - 260);
   }
   gtext(ctx, '적립 배율', 168, 158, f(14,'bold'), C.dim, 0, 'left','top');
   gtext(ctx, o.multLabel + '배', 168, 180, f(46,'bold'), C.purple, 20, 'left','top');

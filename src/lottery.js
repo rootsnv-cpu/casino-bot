@@ -207,9 +207,11 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
     }
     if (b.t === 'custom_title') {
       b._eligible = true;
+      ensureCustomTitleTable();
+      // 1인 1커스텀칭호: 이미 보유(설정/미설정권) 시 꽝 (exe 관리자 지급은 이 경로 아님)
+      if (db.prepare('SELECT COUNT(*) c FROM custom_title_grants WHERE discord_id = ?').get(user.discord_id).c > 0) b._eligible = false;
       const max = parseInt(b.max) || 0;
       if (max > 0) {
-        ensureCustomTitleTable();
         if (db.prepare('SELECT COUNT(*) c FROM custom_title_grants').get().c >= max) b._eligible = false; // 정원 마감 → 꽝
       }
       b._won = false;

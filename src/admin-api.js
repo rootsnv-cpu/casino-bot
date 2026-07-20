@@ -211,7 +211,38 @@ async function getUserDetail(discordId) {
       frozen, freezeExpires, freezePermanent,
     },
     inventory: inv, roles, borrowed, lent, transactions: tx,
+    titles: db.prepare("SELECT id, title, color, won_at, set_at FROM custom_title_grants WHERE discord_id = ? ORDER BY id").all(discordId),
   };
+}
+
+// ─── 커스텀 칭호 관리 (custom_title_grants, 메인 길드 DB) ───
+function titleGrant(b) {
+  const { db } = bundle();
+  const discordId = String(b.discord_id || '').trim();
+  if (!/^\d{5,25}$/.test(discordId)) return { ok: false, error: 'bad_id' };
+  const title = b.title != null && String(b.title).trim() ? String(b.title).trim().slice(0, 12) : null;
+  const color = b.color ? String(b.color).trim().slice(0, 16) : null;
+  const setAt = title ? Math.floor(Date.now() / 1000) : null;
+  const info = db.prepare("INSERT INTO custom_title_grants (discord_id, title, color, set_at) VALUES (?, ?, ?, ?)").run(discordId, title, color, setAt);
+  return { ok: true, id: info.lastInsertRowid };
+}
+function titleUpdate(b) {
+  const { db } = bundle();
+  const id = parseInt(b.id);
+  if (!Number.isFinite(id)) return { ok: false, error: 'bad_id' };
+  if (!db.prepare("SELECT id FROM custom_title_grants WHERE id = ?").get(id)) return { ok: false, error: 'not_found' };
+  const title = b.title != null && String(b.title).trim() ? String(b.title).trim().slice(0, 12) : null;
+  const color = b.color ? String(b.color).trim().slice(0, 16) : null;
+  db.prepare("UPDATE custom_title_grants SET title = ?, color = ?, set_at = ? WHERE id = ?")
+    .run(title, color, title ? Math.floor(Date.now() / 1000) : null, id);
+  return { ok: true };
+}
+function titleDelete(b) {
+  const { db } = bundle();
+  const id = parseInt(b.id);
+  if (!Number.isFinite(id)) return { ok: false, error: 'bad_id' };
+  db.prepare("DELETE FROM custom_title_grants WHERE id = ?").run(id);
+  return { ok: true };
 }
 
 // ─── 포인트 조작 (give/take/set) — 봇 로직과 동일하게 트랜잭션 로그 남김 ───
@@ -712,6 +743,18 @@ async function handle(req, res) {
     if (method === 'POST' && p === '/admin/inventory/clear') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
       return send(res, 200, inventoryClear(b));
+    }
+    if (method === 'POST' && p === '/admin/title/grant') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, titleGrant(b));
+    }
+    if (method === 'POST' && p === '/admin/title/update') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, titleUpdate(b));
+    }
+    if (method === 'POST' && p === '/admin/title/delete') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, titleDelete(b));
     }
     if (method === 'GET' && p === '/admin/settings') return send(res, 200, settingsGet());
     if (method === 'POST' && p === '/admin/settings') {
