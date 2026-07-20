@@ -533,8 +533,8 @@ client.on('interactionCreate', async interaction => {
   if (interaction.isChatInputCommand()) {
     const cmd = client.commands.get(interaction.commandName);
     if (!cmd) return;
-    // 383850482172428298 — 50% 확률로 기능 대신 군가 ㅋㅋ
-    if (interaction.user.id === '383850482172428298' && Math.random() < 0.5) {
+    // 383850482172428298 — 10% 확률로 기능 대신 군가 ㅋㅋ
+    if (interaction.user.id === '383850482172428298' && Math.random() < 0.1) {
       return interaction.reply({ content: 'https://www.youtube.com/watch?v=p6I95jd3I_w' }).catch(() => {});
     }
     // ── 라이센스 게이트 (만료/미등록 시 차단. exempt·owner·화이트리스트는 예외) ──
