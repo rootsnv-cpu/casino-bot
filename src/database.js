@@ -92,6 +92,19 @@ function initGameSchema(db) {
       status TEXT DEFAULT 'playing',
       created_at INTEGER DEFAULT (unixepoch())
     );
+    CREATE TABLE IF NOT EXISTS casino_holdem_games (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      discord_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      message_id TEXT,
+      ante INTEGER NOT NULL,
+      aa INTEGER NOT NULL DEFAULT 0,
+      player_hand TEXT NOT NULL DEFAULT '[]',
+      dealer_hand TEXT NOT NULL DEFAULT '[]',
+      community TEXT NOT NULL DEFAULT '[]',
+      status TEXT DEFAULT 'await_call',
+      created_at INTEGER DEFAULT (unixepoch())
+    );
     CREATE TABLE IF NOT EXISTS rps_games (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       challenger_id TEXT NOT NULL,
@@ -529,6 +542,10 @@ function buildGameQueries(db) {
     getBJGameById:   db.prepare('SELECT * FROM blackjack_games WHERE id = ?'),
     updateBJGame:    db.prepare('UPDATE blackjack_games SET player_hand = ?, dealer_hand = ?, deck = ?, status = ?, message_id = ? WHERE id = ?'),
     updateBJGameSplit: db.prepare('UPDATE blackjack_games SET player_hand=?, dealer_hand=?, deck=?, status=?, message_id=?, split_hand=?, active_hand=? WHERE id=?'),
+    // Casino Hold'em
+    getHoldemGame:     db.prepare("SELECT * FROM casino_holdem_games WHERE discord_id = ? AND status = 'await_call' ORDER BY created_at DESC LIMIT 1"),
+    getHoldemGameById: db.prepare('SELECT * FROM casino_holdem_games WHERE id = ?'),
+    updateHoldemGame:  db.prepare('UPDATE casino_holdem_games SET status = ?, message_id = ? WHERE id = ?'),
     // RPS
     createRPSGame:   db.prepare('INSERT INTO rps_games (challenger_id, opponent_id, channel_id, bet) VALUES (?, ?, ?, ?)'),
     getRPSGame:      db.prepare('SELECT * FROM rps_games WHERE id = ?'),

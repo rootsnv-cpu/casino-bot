@@ -37,6 +37,7 @@ const GAME_TYPES = [
   'oddeven_bet', 'oddeven_win',
   'highlow_bet', 'highlow_win', 'highlow_refund',
   'slot_bet', 'slot_win',
+  'holdem_win', 'holdem_lose', 'holdem_fold', 'holdem_no_qualify', 'holdem_push',
 ];
 const WINDOW_SEC = 86400; // 24h
 

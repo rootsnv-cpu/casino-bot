@@ -2,7 +2,7 @@
 
 // ─────────────────────────────────────────────────────────────
 //  도전과제(미션/업적) 시스템 — 집계 엔진
-//   · 일일: 요일별 테마(월슬롯/화하이로우/수채팅/목블랙잭/금홀짝/토베팅/일종합) + 4주 난이도 변주
+//   · 일일: 요일별 테마(월슬롯/화하이로우/수채팅/목카드/금홀짝/토베팅/일종합) + 4주 난이도 변주
 //   · 주간: 5주 로테이션(매주 다른 세트)
 //   · 업적: 34개 고정(게임별 계단식 시리즈, 1회성 영구)
 //   · 진행도는 실시간 lazy 집계(기존 game_stats/transactions 재활용)
@@ -27,15 +27,16 @@ const slot = n => ({ key: 'd_slot', metric: 'slot',      target: n, reward: 100,
 const hilo = n => ({ key: 'd_hilo', metric: 'highlow',   target: n, reward: 100, title: `하이로우 ${n}판`, desc: `오늘 하이로우 ${n}판 플레이` });
 const oe   = n => ({ key: 'd_oe',   metric: 'oddeven',   target: n, reward: 100, title: `홀짝 ${n}판`,     desc: `오늘 홀짝 ${n}판 플레이` });
 const bj   = n => ({ key: 'd_bj',   metric: 'blackjack', target: n, reward: 100, title: `블랙잭 ${n}판`,   desc: `오늘 블랙잭 ${n}판 플레이` });
+const holdem = n => ({ key: 'd_holdem', metric: 'casino_holdem', target: n, reward: 100, title: `카지노홀덤 ${n}판`, desc: `오늘 카지노 홀덤 ${n}판 플레이` });
 
 // ─── 요일별 테마 (0=일 ~ 6=토) + 주차(wk 0~3) 난이도 변주 ───
-const THEMES = ['🎯 종합 데이', '🎰 슬롯 데이', '🪜 하이로우 데이', '💬 채팅 데이', '🃏 블랙잭 데이', '🎲 홀짝 데이', '💰 베팅 데이'];
+const THEMES = ['🎯 종합 데이', '🎰 슬롯 데이', '🪜 하이로우 데이', '💬 채팅 데이', '🃏 카드 데이', '🎲 홀짝 데이', '💰 베팅 데이'];
 const THEME_BUILDERS = [
   wk => [ATTEND, game(10 + wk * 2), hilo(8 + wk * 2),  chat(30 + wk * 5)],        // 일 종합
   wk => [ATTEND, slot(8 + wk * 2),  chat(30 + wk * 5),  bet(20000 + wk * 5000)],  // 월 슬롯
   wk => [ATTEND, hilo(10 + wk * 2), game(10 + wk * 2),  chat(25 + wk * 5)],       // 화 하이로우
   wk => [ATTEND, chat(35 + wk * 5), game(8 + wk * 2),   bet(15000 + wk * 5000)],  // 수 채팅
-  wk => [ATTEND, bj(5 + wk),        chat(30 + wk * 5),  bet(20000 + wk * 5000)],  // 목 블랙잭
+  wk => [ATTEND, bj(5 + wk),        holdem(4 + wk),     chat(30 + wk * 5)],       // 목 카드(블랙잭+홀덤)
   wk => [ATTEND, oe(10 + wk * 2),   game(10 + wk * 2),  chat(30 + wk * 5)],       // 금 홀짝
   wk => [ATTEND, bet(25000 + wk * 10000), game(12 + wk * 3), slot(10 + wk * 2)],  // 토 베팅
 ];
@@ -49,12 +50,14 @@ const wslot = n => ({ key: 'w_slot', metric: 'slot',      target: n, reward: 300
 const whilo = n => ({ key: 'w_hilo', metric: 'highlow',   target: n, reward: 3000, title: `주간 하이로우 ${n}판`, desc: `이번 주 하이로우 ${n}판 플레이` });
 const woe   = n => ({ key: 'w_oe',   metric: 'oddeven',   target: n, reward: 3000, title: `주간 홀짝 ${n}판`,     desc: `이번 주 홀짝 ${n}판 플레이` });
 const wbj   = n => ({ key: 'w_bj',   metric: 'blackjack', target: n, reward: 3000, title: `주간 블랙잭 ${n}판`,   desc: `이번 주 블랙잭 ${n}판 플레이` });
+const wholdem = n => ({ key: 'w_holdem', metric: 'casino_holdem', target: n, reward: 3000, title: `주간 카지노홀덤 ${n}판`, desc: `이번 주 카지노 홀덤 ${n}판 플레이` });
 const WEEKLY_SCHEDULE = [
   [wturn(500000),  wjack(5), wgame(180)],  // 주기 0
   [wslot(100),     wchat(300), wturn(700000)], // 1
   [whilo(150),     wjack(7), wgame(250)],  // 2
   [wbj(50),        wturn(1000000), wchat(400)], // 3
   [woe(120),       wgame(300), wjack(6)],  // 4
+  [wholdem(40),    wturn(800000), wjack(6)], // 5 (카지노 홀덤)
 ];
 
 // ─── 누적 업적: 이름 있는 마일스톤 34개 (계단식 시리즈, 1회성 영구) ───
@@ -102,6 +105,10 @@ const ACHIEVE_NAMED = [
   { key: 'a_bj50',  metric: 'blackjack', target: 50,  reward: 1000, title: '블랙잭 딜러',   desc: '블랙잭 누적 50판' },
   { key: 'a_bj200', metric: 'blackjack', target: 200, reward: 2000, title: '블랙잭 마스터', desc: '블랙잭 누적 200판' },
   { key: 'a_bj500', metric: 'blackjack', target: 500, reward: 3500, title: '21의 지배자',   desc: '블랙잭 누적 500판' },
+  // 카지노 홀덤
+  { key: 'a_holdem50',  metric: 'casino_holdem', target: 50,  reward: 1000, title: '홀덤 딜러',   desc: '카지노 홀덤 누적 50판' },
+  { key: 'a_holdem200', metric: 'casino_holdem', target: 200, reward: 2000, title: '홀덤 마스터', desc: '카지노 홀덤 누적 200판' },
+  { key: 'a_holdem500', metric: 'casino_holdem', target: 500, reward: 3500, title: '포커페이스',   desc: '카지노 홀덤 누적 500판' },
 ];
 
 // ─── 등급(tier) 체계 ───
@@ -143,8 +150,9 @@ const ACHIEVE_LEVELS = [
   ...genLevels('climber',    'highlow',   40,      128, '클라이머'),   // 하이로우
   ...genLevels('flipper',    'oddeven',   40,      128, '홀짝러'),     // 홀짝
   ...genLevels('carder',     'blackjack', 40,      128, '카드마스터'), // 블랙잭
+  ...genLevels('holder',     'casino_holdem', 40,  128, '홀덤러'),     // 카지노 홀덤
 ];
-// 전체 업적 = 이름 마일스톤 34 + 레벨 시리즈 1156 = 1190개 (기존의 35배)
+// 전체 업적 = 이름 마일스톤 37 + 레벨 시리즈 1284 = 1321개
 const ACHIEVE = [...ACHIEVE_NAMED.map(m => ({ ...m, tierIdx: rewardTierIdx(m.reward) })), ...ACHIEVE_LEVELS];
 
 // 고정 카테고리(achieve)만 key 인덱스 — daily/weekly는 날짜별 동적 조회
@@ -200,6 +208,7 @@ const METRICS = {
   highlow:   (d, u, s) => cntTx(u, s, `type='highlow_bet'`),
   oddeven:   (d, u, s) => cntTx(u, s, `type='oddeven_bet'`),
   blackjack: (d, u, s) => db.prepare(`SELECT COUNT(*) c FROM game_stats WHERE discord_id=? AND game_type='blackjack' AND created_at>=?`).get(d, s).c,
+  casino_holdem: (d, u, s) => db.prepare(`SELECT COUNT(*) c FROM game_stats WHERE discord_id=? AND game_type='casino_holdem' AND created_at>=?`).get(d, s).c,
   attend:    (d, u, s) => db.prepare(`SELECT COUNT(*) c FROM attendance WHERE discord_id=? AND created_at>=?`).get(d, s).c,
 };
 

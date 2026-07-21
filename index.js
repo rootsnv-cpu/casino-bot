@@ -25,6 +25,7 @@ const licenseMiddleware       = require('./src/license-middleware');
 const licenseNotifier         = require('./src/license-notifier');
 const lottery                 = require('./src/lottery');
 const redistribute            = require('./src/redistribute');
+const autoBurn                = require('./src/auto-burn');
 const giveaway                = require('./src/giveaway');
 const help                    = require('./src/help');
 const { approveLoan, repayLoan, forceCollect, loanStatusText, calcInterest } = require('./src/loans');
@@ -33,6 +34,8 @@ const {
 } = require('./src/blackjack');
 const { CHOICES: RPS_CHOICES, getWinner: rpsWinner } = require('./src/commands/가위바위보');
 const { drawBlackjackCanvas } = require('./src/blackjack-canvas');
+const holdem = require('./src/casino-holdem');
+const { drawHoldemCanvas } = require('./src/holdem-canvas');
 const { drawRpsCanvas } = require('./src/rps-canvas');
 const { HorseManager } = require('./src/horse');
 const { startBridge } = require('./src/bridge');
@@ -183,6 +186,7 @@ client.once('ready', async () => {
   comp.startScheduler(client);    // 매일 KST 지정 시각 롤링 콤프
   progressive.startScheduler(client); // 프로그레시브 잭팟 라운드 자동 정산
   giveaway.startScheduler(client); // 경품(버튼 추첨) 마감 자동 추첨
+  autoBurn.startScheduler(client); // 자동 회수·소각 (메인서버, ~2026-08-05, KST 11:00)
   licenseNotifier.startScheduler(client); // 라이센스 만료 D-7/3/1/만료 알림 (KST 10:00)
   require('./src/invites').initCache(client); // 초대 보상: 초대코드 사용횟수 캐시 초기화
   adminPanel.resync().catch(() => {}); // 저장된 관리자 패널을 최신 버튼으로 자동 동기화
@@ -906,6 +910,67 @@ client.on('interactionCreate', async interaction => {
           }
           return;
         }
+      }
+
+      // ──────────────────────────────────────────────
+      // 카지노 홀덤 버튼 (Call / Fold)
+      // ──────────────────────────────────────────────
+      if (customId.startsWith('holdem_')) {
+        const BANK_BOT_ID = '1504131193157849118';
+        const [action, gameIdStr] = customId.split('|');
+        const gameId = parseInt(gameIdStr);
+        const game   = queries.getHoldemGameById.get(gameId);
+        if (!game || game.discord_id !== interaction.user.id) {
+          await interaction.reply({ content: '❌ 본인 게임만 조작할 수 있습니다.', flags: 64 }).catch(() => {});
+          return;
+        }
+        if (game.status !== 'await_call') {
+          await interaction.reply({ content: '❌ 이미 종료된 게임입니다.', flags: 64 }).catch(() => {});
+          return;
+        }
+        try { await interaction.deferUpdate(); } catch { return; }
+
+        const playerHole = JSON.parse(game.player_hand);
+        const dealerHole = JSON.parse(game.dealer_hand);
+        const community  = JSON.parse(game.community);
+        const called     = (action === 'holdem_call');
+
+        // Call 시 추가 베팅(Ante×2) 차감
+        if (called) {
+          const callBet = game.ante * 2;
+          const u2 = queries.getUser.get(game.discord_id);
+          if (!u2 || u2.balance < callBet) {
+            await interaction.followUp({ content: '❌ Call 추가 베팅(' + callBet.toLocaleString() + 'P) 잔액이 부족합니다. Fold 해주세요.', flags: 64 }).catch(() => {});
+            return;
+          }
+          db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(callBet, game.discord_id, callBet);
+        }
+
+        const r = holdem.resolve({ ante: game.ante, aa: game.aa, called, playerHole, dealerHole, community });
+
+        // 정산: payout 지급 + 운영기금(BANK) net 역방향 (총량중립)
+        if (r.payout > 0) {
+          db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(r.payout, game.discord_id);
+        }
+        db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(r.net, BANK_BOT_ID);
+
+        const gameResult = (r.outcome === 'win' || r.outcome === 'no_qualify') ? 'win' : (r.outcome === 'push' ? 'push' : 'lose');
+        const line = holdem.resultLine(r);
+        const finalUser = queries.getUser.get(game.discord_id);
+        if (finalUser) queries.logTransaction.run(finalUser.id, 'holdem_' + r.outcome, r.net, finalUser.balance, line, null);
+        queries.logGameStat.run(game.discord_id, 'casino_holdem', gameResult, game.ante, r.payout);
+        queries.updateHoldemGame.run('done', game.message_id, gameId);
+
+        const buf = drawHoldemCanvas({
+          phase: 'result', playerHole, dealerHole, community,
+          ante: game.ante, call: called ? game.ante * 2 : 0, aa: game.aa,
+          balance: finalUser ? finalUser.balance : 0,
+          outcome: r.outcome, resultText: line,
+          playerName: r.playerName, dealerName: r.dealerName, dealerQual: r.dealerQual,
+          aaName: r.aaName, aaWin: r.aaWin, aaMult: r.aaMult, net: r.net, tieNote: r.tieNote,
+        });
+        await interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'holdem.png' })], embeds: [], components: [] }).catch(() => {});
+        return;
       }
 
       // ──────────────────────────────────────────────
