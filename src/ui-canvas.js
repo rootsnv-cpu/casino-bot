@@ -1,6 +1,7 @@
 'use strict';
 
 const { createCanvas, GlobalFonts, loadImage } = require('@napi-rs/canvas');
+const TB = require('./title-badge'); // 커스텀 칭호 배지(아이콘20×티어5) 정의
 
 // 한글 폰트 등록 (서버 Noto CJK / 로컬 맑은고딕)
 let KR = 'sans-serif';
@@ -13,7 +14,7 @@ try {
     'C:\\Windows\\Fonts\\malgun.ttf',
   ];
   for (const p of candidates) {
-    if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'UiKR'); KR = 'UiKR, sans-serif'; break; }
+    if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'UiKR'); KR = 'UiKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; }
   }
 } catch (_) { /* noop */ }
 
@@ -21,12 +22,26 @@ try {
 //  공용 UI 캔버스 — 잔액 / 리더보드 / 채팅 잭팟 (프리미엄 네온 룩)
 //  이모지 없이 벡터. 바카라 캔버스와 톤 통일.
 // ============================================================
-const C = {
+const BASE_C = {
   gold:'#fbbf24', gold2:'#f59e0b', purple:'#a855f7', cyan:'#22d3ee',
   green:'#22c55e', red:'#ef4444', white:'#f8fafc',
   dim:'rgba(248,250,252,0.55)', faint:'rgba(255,255,255,0.08)',
   silver:'#cbd5e1', bronze:'#d8a05a',
 };
+// 파스텔 핑크 팔레트 (특정 유저 개인 캔버스 전용) — 은은하게: 강조색만 핑크, 승패색(green/red)·순위색 유지
+const PINK_C = {
+  gold:'#f9a8d4', gold2:'#f472b6', purple:'#e879c9', cyan:'#f5b6d8',
+  green:'#22c55e', red:'#ef4444', white:'#fdeef7',
+  dim:'rgba(253,242,248,0.60)', faint:'rgba(255,228,242,0.10)',
+  silver:'#cbd5e1', bronze:'#d8a05a',
+};
+const PINK_ID = '1412364934347624491'; // 이 유저의 개인 캔버스는 파스텔 핑크로 렌더
+let C = BASE_C;          // 렌더 직전 useTheme(o)가 팔레트를 전환
+let PINK_MODE = false;   // 배경 tint 핑크 전환 플래그
+function useTheme(o) {
+  PINK_MODE = !!(o && (o.pink || o.discord_id === PINK_ID));
+  C = PINK_MODE ? PINK_C : BASE_C;
+}
 
 function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
 function rr(ctx, x, y, w, h, r) {
@@ -144,10 +159,169 @@ function star(ctx, cx, cy, w, color, glow) {
   }
   ctx.closePath(); ctx.fill(); ctx.restore();
 }
+
+// 레인보우 그라디언트 (전설 티어 배지)
+function rainbowGrad(ctx, x, y, w) {
+  const g = ctx.createLinearGradient(x, y, x + w, y);
+  g.addColorStop(0, '#f43f5e'); g.addColorStop(0.25, '#fb923c');
+  g.addColorStop(0.5, '#facc15'); g.addColorStop(0.7, '#22c55e');
+  g.addColorStop(0.85, '#22d3ee'); g.addColorStop(1, '#a855f7');
+  return g;
+}
+
+// 커스텀 칭호 효과 요약 텍스트 (명확 표현: "🎉잭팟 +5% · 🏦세금감면 -5%")
+function effectSummaryTxt(effectsJson, taxCut) {
+  let o = {}; try { o = effectsJson ? JSON.parse(effectsJson) : {}; } catch (_) {}
+  if (taxCut && !o.game_tax_cut) o.game_tax_cut = taxCut;
+  const parts = [];
+  for (const e of TB.EFFECTS) {
+    const v = o[e.key]; if (v == null || v === 0) continue;
+    const t = TB.effectText(e.key, v);
+    if (t) parts.push(e.emoji + t);
+  }
+  return parts.join(' · ');
+}
+
+// 커스텀 칭호 배지 아이콘 20종 (벡터). cx,cy=중심, w=폭, color=문자열|그라디언트, glow, glowColor
+function drawTitleIcon(ctx, type, cx, cy, w, color, glow, glowColor) {
+  const r = w / 2;
+  const DARK = '#0e1424'; // 파냄 대용 어두운색(배경 톤)
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (glow) { ctx.shadowColor = glowColor || (typeof color === 'string' ? color : '#a855f7'); ctx.shadowBlur = glow; }
+  ctx.fillStyle = color; ctx.strokeStyle = color;
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const P = () => ctx.beginPath();
+  switch (type) {
+    case 'star': {
+      const ri = r * 0.42; P();
+      for (let i = 0; i < 10; i++) { const rad = i % 2 ? ri : r; const a = -Math.PI/2 + i*Math.PI/5; const x=Math.cos(a)*rad, y=Math.sin(a)*rad; i?ctx.lineTo(x,y):ctx.moveTo(x,y); }
+      ctx.closePath(); ctx.fill(); break;
+    }
+    case 'crown': {
+      P();
+      ctx.moveTo(-r*0.9, r*0.5); ctx.lineTo(-r*0.9, -r*0.2); ctx.lineTo(-r*0.45, r*0.12);
+      ctx.lineTo(0, -r*0.6); ctx.lineTo(r*0.45, r*0.12); ctx.lineTo(r*0.9, -r*0.2); ctx.lineTo(r*0.9, r*0.5);
+      ctx.closePath(); ctx.fill(); break;
+    }
+    case 'heart': {
+      P(); ctx.moveTo(0, r*0.38);
+      ctx.bezierCurveTo(-r*1.15, -r*0.45, -r*0.5, -r*1.05, 0, -r*0.35);
+      ctx.bezierCurveTo(r*0.5, -r*1.05, r*1.15, -r*0.45, 0, r*0.38);
+      ctx.closePath(); ctx.fill(); break;
+    }
+    case 'diamond': { P(); ctx.moveTo(0,-r); ctx.lineTo(r*0.72,0); ctx.lineTo(0,r); ctx.lineTo(-r*0.72,0); ctx.closePath(); ctx.fill(); break; }
+    case 'spade': {
+      P(); ctx.moveTo(0,-r);
+      ctx.bezierCurveTo(r*0.98,-r*0.05, r*0.55,r*0.5, 0,r*0.35);
+      ctx.bezierCurveTo(-r*0.55,r*0.5, -r*0.98,-r*0.05, 0,-r);
+      ctx.closePath(); ctx.fill();
+      P(); ctx.moveTo(-r*0.24,r*0.78); ctx.lineTo(r*0.24,r*0.78); ctx.lineTo(r*0.08,r*0.28); ctx.lineTo(-r*0.08,r*0.28); ctx.closePath(); ctx.fill(); break;
+    }
+    case 'clover': {
+      const cr=r*0.4;
+      for (const [dx,dy] of [[0,-r*0.4],[-r*0.4,r*0.12],[r*0.4,r*0.12]]) { P(); ctx.arc(dx,dy,cr,0,7); ctx.fill(); }
+      P(); ctx.moveTo(-r*0.12,r*0.15); ctx.lineTo(r*0.12,r*0.15); ctx.lineTo(r*0.05,r*0.85); ctx.lineTo(-r*0.05,r*0.85); ctx.closePath(); ctx.fill(); break;
+    }
+    case 'bolt': {
+      const u=w/100; P();
+      ctx.moveTo(6*u,-50*u); ctx.lineTo(-14*u,8*u); ctx.lineTo(-2*u,8*u);
+      ctx.lineTo(-10*u,50*u); ctx.lineTo(16*u,-10*u); ctx.lineTo(2*u,-10*u);
+      ctx.lineTo(12*u,-50*u); ctx.closePath(); ctx.fill(); break;
+    }
+    case 'flame': {
+      P(); ctx.moveTo(0,r);
+      ctx.bezierCurveTo(-r*0.85,r*0.4, -r*0.3,-r*0.2, 0,-r);
+      ctx.bezierCurveTo(r*0.2,-r*0.3, r*0.85,r*0.2, 0,r);
+      ctx.closePath(); ctx.fill(); break;
+    }
+    case 'snow': {
+      ctx.lineWidth = Math.max(1.5, r*0.16);
+      for (let i=0;i<6;i++){ const a=i*Math.PI/3;
+        P(); ctx.moveTo(0,0); ctx.lineTo(Math.cos(a)*r, Math.sin(a)*r); ctx.stroke();
+        const bx=Math.cos(a)*r*0.6, by=Math.sin(a)*r*0.6;
+        P(); ctx.moveTo(bx,by); ctx.lineTo(bx+Math.cos(a+0.6)*r*0.3, by+Math.sin(a+0.6)*r*0.3); ctx.stroke();
+        P(); ctx.moveTo(bx,by); ctx.lineTo(bx+Math.cos(a-0.6)*r*0.3, by+Math.sin(a-0.6)*r*0.3); ctx.stroke();
+      } break;
+    }
+    case 'moon': {
+      P(); ctx.arc(0,0,r,Math.PI*0.35,Math.PI*1.65,false);
+      ctx.arc(r*0.4,0,r*0.92,Math.PI*1.55,Math.PI*0.45,true);
+      ctx.closePath(); ctx.fill(); break;
+    }
+    case 'sun': {
+      ctx.lineWidth=Math.max(1.5,r*0.14);
+      for(let i=0;i<8;i++){const a=i*Math.PI/4; P(); ctx.moveTo(Math.cos(a)*r*0.72,Math.sin(a)*r*0.72); ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r); ctx.stroke();}
+      P(); ctx.arc(0,0,r*0.5,0,7); ctx.fill(); break;
+    }
+    case 'shield': {
+      P(); ctx.moveTo(0,-r); ctx.lineTo(r*0.8,-r*0.55); ctx.lineTo(r*0.8,r*0.15);
+      ctx.quadraticCurveTo(r*0.8,r*0.78, 0,r);
+      ctx.quadraticCurveTo(-r*0.8,r*0.78, -r*0.8,r*0.15);
+      ctx.lineTo(-r*0.8,-r*0.55); ctx.closePath(); ctx.fill(); break;
+    }
+    case 'sword': {
+      P(); ctx.moveTo(0,-r); ctx.lineTo(r*0.18,-r*0.5); ctx.lineTo(r*0.18,r*0.35); ctx.lineTo(-r*0.18,r*0.35); ctx.lineTo(-r*0.18,-r*0.5); ctx.closePath(); ctx.fill();
+      ctx.lineWidth=Math.max(2,r*0.2);
+      P(); ctx.moveTo(-r*0.5,r*0.4); ctx.lineTo(r*0.5,r*0.4); ctx.stroke();
+      P(); ctx.moveTo(0,r*0.4); ctx.lineTo(0,r); ctx.stroke(); break;
+    }
+    case 'wing': {
+      for (const s of [-1,1]) { P();
+        ctx.moveTo(0,-r*0.2);
+        ctx.quadraticCurveTo(s*r, -r*0.6, s*r*0.95, r*0.12);
+        ctx.quadraticCurveTo(s*r*0.6, r*0.02, s*r*0.5, r*0.42);
+        ctx.quadraticCurveTo(s*r*0.3, r*0.1, 0, r*0.3);
+        ctx.closePath(); ctx.fill();
+      } break;
+    }
+    case 'trophy': {
+      P(); ctx.moveTo(-r*0.5,-r*0.7); ctx.lineTo(r*0.5,-r*0.7);
+      ctx.lineTo(r*0.4,r*0.05); ctx.quadraticCurveTo(0,r*0.35, -r*0.4,r*0.05); ctx.closePath(); ctx.fill();
+      ctx.lineWidth=Math.max(1.5,r*0.12);
+      P(); ctx.arc(-r*0.5,-r*0.4,r*0.28,Math.PI*0.5,Math.PI*1.5,true); ctx.stroke();
+      P(); ctx.arc(r*0.5,-r*0.4,r*0.28,Math.PI*1.5,Math.PI*0.5,true); ctx.stroke();
+      P(); ctx.moveTo(-r*0.12,r*0.3); ctx.lineTo(r*0.12,r*0.3); ctx.lineTo(r*0.12,r*0.55); ctx.lineTo(-r*0.12,r*0.55); ctx.closePath(); ctx.fill();
+      P(); ctx.moveTo(-r*0.45,r*0.55); ctx.lineTo(r*0.45,r*0.55); ctx.lineTo(r*0.45,r*0.75); ctx.lineTo(-r*0.45,r*0.75); ctx.closePath(); ctx.fill(); break;
+    }
+    case 'ribbon': {
+      P(); ctx.moveTo(-r*0.35,r*0.1); ctx.lineTo(-r*0.05,r*0.1); ctx.lineTo(-r*0.15,r); ctx.lineTo(-r*0.5,r*0.8); ctx.closePath(); ctx.fill();
+      P(); ctx.moveTo(r*0.35,r*0.1); ctx.lineTo(r*0.05,r*0.1); ctx.lineTo(r*0.15,r); ctx.lineTo(r*0.5,r*0.8); ctx.closePath(); ctx.fill();
+      P(); ctx.arc(0,-r*0.35,r*0.55,0,7); ctx.fill(); break;
+    }
+    case 'hexmedal': {
+      P(); for(let i=0;i<6;i++){const a=-Math.PI/2+i*Math.PI/3; const x=Math.cos(a)*r,y=Math.sin(a)*r; i?ctx.lineTo(x,y):ctx.moveTo(x,y);} ctx.closePath(); ctx.fill();
+      ctx.save(); ctx.shadowBlur=0; ctx.fillStyle=DARK; P(); ctx.arc(0,0,r*0.4,0,7); ctx.fill(); ctx.restore(); break;
+    }
+    case 'cross': {
+      const t=r*0.32; P();
+      ctx.moveTo(-t,-r); ctx.lineTo(t,-r); ctx.lineTo(t,-t); ctx.lineTo(r,-t); ctx.lineTo(r,t); ctx.lineTo(t,t);
+      ctx.lineTo(t,r); ctx.lineTo(-t,r); ctx.lineTo(-t,t); ctx.lineTo(-r,t); ctx.lineTo(-r,-t); ctx.lineTo(-t,-t); ctx.closePath(); ctx.fill(); break;
+    }
+    case 'skull': {
+      P(); ctx.arc(0,-r*0.2,r*0.75,Math.PI,0,false);
+      ctx.lineTo(r*0.45,r*0.4); ctx.lineTo(r*0.2,r*0.4); ctx.lineTo(r*0.2,r*0.72); ctx.lineTo(-r*0.2,r*0.72); ctx.lineTo(-r*0.2,r*0.4); ctx.lineTo(-r*0.45,r*0.4); ctx.closePath(); ctx.fill();
+      ctx.save(); ctx.shadowBlur=0; ctx.fillStyle=DARK;
+      P(); ctx.arc(-r*0.3,-r*0.15,r*0.22,0,7); ctx.fill();
+      P(); ctx.arc(r*0.3,-r*0.15,r*0.22,0,7); ctx.fill();
+      ctx.restore(); break;
+    }
+    case 'flower': {
+      const pr=r*0.42;
+      for(let i=0;i<5;i++){const a=-Math.PI/2+i*2*Math.PI/5; P(); ctx.arc(Math.cos(a)*r*0.5,Math.sin(a)*r*0.5,pr,0,7); ctx.fill();}
+      ctx.save(); ctx.shadowBlur=0; ctx.fillStyle=DARK; P(); ctx.arc(0,0,r*0.26,0,7); ctx.fill(); ctx.restore(); break;
+    }
+    default: {
+      const ri = r * 0.42; P();
+      for (let i = 0; i < 10; i++) { const rad = i % 2 ? ri : r; const a = -Math.PI/2 + i*Math.PI/5; const x=Math.cos(a)*rad, y=Math.sin(a)*rad; i?ctx.lineTo(x,y):ctx.moveTo(x,y); }
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
 // 칭호 배지 (별 + '칭호명' 등급색 pill). ownerBadge와 동형. o={title, tier:{color,glow}}
 function titleBadge(ctx, x, cy, o, align, limitX) {
   if (!o || !o.title) return 0;
-  const tier = o.tier || { color: '#cbd5e1', glow: 4 };
   const label = o.title;
   ctx.font = f(14, 'bold');
   const lw = ctx.measureText(label).width;
@@ -156,10 +330,18 @@ function titleBadge(ctx, x, cy, o, align, limitX) {
   let bx = align === 'right' ? x - pw : x;
   if (limitX != null && bx + pw > limitX) bx = limitX - pw;
   const by = cy - ph / 2;
-  ctx.fillStyle = tier.color + '22'; rr(ctx, bx, by, pw, ph, 9); ctx.fill();
-  ctx.strokeStyle = tier.color; ctx.lineWidth = 1.5; rr(ctx, bx, by, pw, ph, 9); ctx.stroke();
-  star(ctx, bx + padL + cW / 2, cy, cW, tier.color, tier.glow);
-  gtext(ctx, label, bx + padL + cW + gap, cy, f(14, 'bold'), tier.color, 6, 'left', 'middle');
+  // 배지 아이콘/티어색: badge_tier(0~4) 있으면 그 색·발광·아이콘, 없으면 커스텀 색(o.tier)의 별
+  const tinfo    = TB.tierInfo(o.badgeTier);
+  const iconType = TB.iconName(o.badge) || 'star';
+  const baseTier = o.tier || { color: '#cbd5e1', glow: 4 };
+  const glow     = tinfo ? tinfo.glow : (baseTier.glow || 4);
+  const rainbow  = !!(tinfo && tinfo.rainbow);
+  const solid    = tinfo ? tinfo.color : baseTier.color;
+  const paint    = rainbow ? rainbowGrad(ctx, bx, by, pw) : solid;
+  ctx.fillStyle = solid + '22'; rr(ctx, bx, by, pw, ph, 9); ctx.fill();
+  ctx.strokeStyle = paint; ctx.lineWidth = 1.5; rr(ctx, bx, by, pw, ph, 9); ctx.stroke();
+  drawTitleIcon(ctx, iconType, bx + padL + cW / 2, cy, cW, paint, glow, solid);
+  gtext(ctx, label, bx + padL + cW + gap, cy, f(14, 'bold'), rainbow ? '#f8fafc' : solid, 6, 'left', 'middle');
   return pw; // 그린 배지 폭 반환 (레이아웃용)
 }
 // 칭호 배지 여러 개를 왼쪽부터 순차 렌더 (대표 + 커스텀). titles=[{title,tier}, ...]
@@ -188,7 +370,8 @@ function background(ctx, W, H, tint) {
   g.addColorStop(0, '#140b28'); g.addColorStop(0.5, '#0b1020'); g.addColorStop(1, '#06080f');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   const rg = ctx.createRadialGradient(W/2, 30, 20, W/2, 30, W*0.75);
-  rg.addColorStop(0, (tint || 'rgba(168,85,247,0.20)')); rg.addColorStop(1, 'rgba(0,0,0,0)');
+  const _tint = PINK_MODE ? 'rgba(244,114,182,0.18)' : (tint || 'rgba(168,85,247,0.20)');
+  rg.addColorStop(0, _tint); rg.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H*0.7);
 }
 function goldLine(ctx, y, W) {
@@ -225,7 +408,7 @@ function avatarCircle(ctx, img, cx, cy, r, ringColor, name) {
 }
 
 // ── 잔액 카드 ──
-async function drawBalanceCard(o) {
+async function drawBalanceCard(o) { useTheme(o);
   const W = 720, H = 300;
   const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
   background(ctx, W, H, 'rgba(251,191,36,0.16)');
@@ -282,7 +465,7 @@ async function drawBalanceCard(o) {
 // ── 리더보드 TOP 10 ──
 // 닉네임 4자 초과 시 …컷 (긴 닉이 그래프/레이아웃 침범 방지) — 이모지·한글 안전
 function clipName(s, n = 4) { const a = [...String(s == null ? '' : s)]; return a.length > n ? a.slice(0, n).join('') + '…' : a.join(''); }
-async function drawLeaderboard(o) {
+async function drawLeaderboard(o) { useTheme(o);
   const entries = o.entries || [];
   const W = 760, rowH = 46, top = 96, H = top + rowH*Math.max(entries.length,1) + 24;
   const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
@@ -311,7 +494,7 @@ async function drawLeaderboard(o) {
     ctx.fillStyle = isTop ? col : 'rgba(255,255,255,0.1)'; ctx.fill(); ctx.restore();
     gtext(ctx, rankTxt, 52, y+(rowH-8)/2, f(16,'bold'), isTop ? '#1a1000' : C.white, 0, 'center', 'middle');
     // 이름 (서버 닉네임) + 대표 칭호 배지
-    const lbName = clipName(e.username || '???');
+    const lbName = clipName(e.username || '???', 5);
     gtext(ctx, lbName, 82, y+(rowH-8)/2, f(18, isTop?'bold':''), C.white, 0, 'left', 'middle');
     if (e.titles && e.titles.length) {
       ctx.font = f(18, isTop ? 'bold' : '');
@@ -333,7 +516,7 @@ async function drawLeaderboard(o) {
 // ── 채팅 잭팟 당첨 ──
 // o: { username, avatarUrl, amount, baseAmount, hasBonus, bonusText, loan }
 //   loan(자동상환) = { paid, done, owedAfter, credit:{delta,after} } | null
-async function drawChatWin(o) {
+async function drawChatWin(o) { useTheme(o);
   const W = 720;
   const hasBonus = !!(o.hasBonus && o.bonusText);
   const loan = (o.loan && o.loan.paid > 0) ? o.loan : null;
@@ -388,7 +571,7 @@ function fmtRemain(sec) {
   const d = Math.floor(sec/86400), h = Math.floor((sec%86400)/3600), m = Math.floor((sec%3600)/60);
   return `${d}일 ${h}시간 ${m}분`;
 }
-function drawProgRank(o) {
+function drawProgRank(o) { useTheme(o);
   const W = 760;
   if (!o.running) {
     const H = 220; const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
@@ -455,7 +638,7 @@ function drawProgRank(o) {
     ctx.beginPath(); ctx.arc(50, y+(rowH-7)/2, 13, 0, Math.PI*2); ctx.fillStyle = isTop?col:'rgba(255,255,255,0.1)'; ctx.fill(); ctx.restore();
     gtext(ctx, String(r.pos), 50, y+(rowH-7)/2, f(14,'bold'), isTop?'#1a1000':C.white, 0, 'center','middle');
     // 이름 (+나 표시)
-    const prName = clipName(r.name||'???') + (r.isMe?'  (나)':'');
+    const prName = clipName(r.name||'???', 5) + (r.isMe?'  (나)':'');
     gtext(ctx, prName, 76, y+(rowH-7)/2, f(16, isTop||r.isMe?'bold':''), r.isMe?C.green:C.white, 0, 'left','middle');
     if (r.titles && r.titles.length) {
       ctx.font = f(16, isTop||r.isMe?'bold':'');
@@ -483,11 +666,31 @@ function infoGrid(ctx, rows, x, y, w, cellH) {
 }
 
 // ── 인벤토리 ──
-async function drawInventory(o) {
+async function drawInventory(o) { useTheme(o);
   const W = 720;
   const items = o.items || [], roles = o.roles || [], cTitles = o.customTitles || [];
   const listTop = 150, rowH = 44;
-  const H = listTop + Math.max(items.length+roles.length+cTitles.length,1)*rowH + 16;
+  // 칭호 효과 요약이 '교환N/5'와 겹치면(효과 3~4개 이상 등) 효과를 둘째 줄로 내림 → 행 높이 가변
+  const EFF_EXTRA = 22; // 효과 줄바꿈 시 추가되는 행 높이
+  const _mctx = createCanvas(4, 4).getContext('2d');
+  const titleRows = cTitles.map((t) => {
+    const iconType = TB.iconName(t.badge_icon);
+    const _tinfo = TB.tierInfo(t.badge_tier);
+    const _chipLabel = _tinfo ? `칭호·${_tinfo.name}` : '칭호';
+    _mctx.font = f(12,'bold'); const cw = _mctx.measureText(_chipLabel).width + 18;
+    let tx = 44 + cw; if (iconType) tx += 26;
+    const _unset = !t.title;
+    _mctx.font = f(16,'bold'); const _tw = _mctx.measureText(_unset ? '❓ 이름 미설정' : t.title).width;
+    const _right = _unset ? '✏️ /칭호설정' : `교환${t.trade_count||0}/5`;
+    _mctx.font = f(11,'bold'); const exW = _mctx.measureText(_right).width;
+    const exchRight = tx + _tw + 10 + exW; // 우측 라벨 오른쪽 끝 x
+    const effTxt = effectSummaryTxt(t.effects, t.tax_cut || 0);
+    _mctx.font = f(13,'bold'); const effW = effTxt ? _mctx.measureText(effTxt).width : 0;
+    const wrap = !!effTxt && ((W - 30 - effW) < exchRight + 14); // 우측 효과 시작점이 교환수 끝과 겹치면 wrap
+    return { effTxt, wrap };
+  });
+  const titleExtra = titleRows.reduce((s, r) => s + (r.wrap ? EFF_EXTRA : 0), 0);
+  const H = listTop + Math.max(items.length+roles.length+cTitles.length,1)*rowH + titleExtra + 16;
   const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
   background(ctx, W, H, o.isOwner ? 'rgba(251,191,36,0.34)' : 'rgba(251,191,36,0.16)');
   bolt(ctx, 40, 46, 44, C.gold, 12);
@@ -548,20 +751,39 @@ async function drawInventory(o) {
     gtext(ctx, '만료 '+fmtRemain(r.expiresSec-nowS)+' 후 · 교환 '+(r.tradeCount||0)+'/3', W-38, y+18, f(13,'bold'), C.dim, 0, 'right','middle');
     y += rowH;
   }
-  for (const t of cTitles) {
-    const col = t.color || '#f472b6';
-    ctx.fillStyle='rgba(244,114,182,0.06)'; rr(ctx,24,y,W-48,rowH-8,9); ctx.fill();
-    ctx.strokeStyle='rgba(244,114,182,0.3)'; ctx.lineWidth=1; rr(ctx,24,y,W-48,rowH-8,9); ctx.stroke();
-    const cw = chip('칭호', col);
-    gtext(ctx, '🏷️ '+(t.title||'칭호'), 44+cw, y+18, f(16,'bold'), col, 4, 'left','middle');
-    gtext(ctx, `교환 ${t.trade_count||0}/5`, W-38, y+18, f(12,'bold'), (t.trade_count||0)>=5?C.red:C.dim, 0, 'right','middle');
-    y += rowH;
+  for (let i = 0; i < cTitles.length; i++) {
+    const t = cTitles[i];
+    const { effTxt, wrap } = titleRows[i];
+    const tinfo    = TB.tierInfo(t.badge_tier);
+    const iconType = TB.iconName(t.badge_icon);
+    const rb       = !!(tinfo && tinfo.rainbow);
+    const col      = tinfo ? tinfo.color : (t.color || '#f472b6');
+    const boxH     = (rowH - 8) + (wrap ? EFF_EXTRA : 0);
+    const frame    = rb ? rainbowGrad(ctx, 24, y, W-48) : col;
+    ctx.fillStyle = col + '12'; rr(ctx,24,y,W-48,boxH,9); ctx.fill();
+    ctx.strokeStyle = frame; ctx.lineWidth = iconType ? 1.6 : 1; rr(ctx,24,y,W-48,boxH,9); ctx.stroke();
+    const cw = chip(tinfo ? `칭호·${tinfo.name}` : '칭호', col);
+    let tx = 44 + cw;
+    if (iconType) { drawTitleIcon(ctx, iconType, tx + 9, y+18, 18, rb ? rainbowGrad(ctx, tx, y, 18) : col, tinfo ? tinfo.glow : 4, col); tx += 26; }
+    const unset = !t.title;
+    gtext(ctx, unset ? '❓ 이름 미설정' : t.title, tx, y+18, f(16,'bold'), unset ? '#f59e0b' : col, 4, 'left','middle');
+    // 칭호명 옆: 미설정이면 /칭호설정 안내, 아니면 교환수
+    ctx.font = f(16,'bold'); const _tw = ctx.measureText(unset ? '❓ 이름 미설정' : t.title).width;
+    if (unset) gtext(ctx, '✏️ /칭호설정', tx + _tw + 10, y+18, f(11,'bold'), C.gold, 0, 'left','middle');
+    else gtext(ctx, `교환${t.trade_count||0}/5`, tx + _tw + 10, y+18, f(11,'bold'), (t.trade_count||0)>=5?C.red:C.dim, 0, 'left','middle');
+    // 효과 요약: 겹치면(wrap) 둘째 줄 좌측, 아니면 첫 줄 우측
+    if (wrap) {
+      gtext(ctx, effTxt, 44, y+18+EFF_EXTRA, f(13,'bold'), C.green, 5, 'left','middle');
+    } else {
+      gtext(ctx, effTxt || '효과 없음', W-30, y+18, f(13,'bold'), effTxt ? C.green : C.dim, effTxt ? 5 : 0, 'right','middle');
+    }
+    y += rowH + (wrap ? EFF_EXTRA : 0);
   }
   return canvas.toBuffer('image/png');
 }
 
 // ── 출석체크 ──
-async function drawAttendance(o) {
+async function drawAttendance(o) { useTheme(o);
   const W = 720;
   const accent = o.already ? '#94a3b8' : C.green;
   const loan = (o.loan && o.loan.paid>0) ? o.loan : null;
@@ -614,7 +836,7 @@ async function drawAttendance(o) {
 }
 
 // ── 대출 현황 (/대출 목록) ──
-function drawLoanStatus(o) {
+function drawLoanStatus(o) { useTheme(o);
   const W = 760;
   const borrowed = o.borrowed || [], lent = o.lent || [];
   const rowH = 42, secGap = 34;
@@ -653,7 +875,7 @@ function drawLoanStatus(o) {
 }
 
 // ── 부스트 발동 ──
-async function drawBoost(o) {
+async function drawBoost(o) { useTheme(o);
   const W = 720, H = 300;
   const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
   background(ctx, W, H, 'rgba(168,85,247,0.24)');
@@ -690,7 +912,7 @@ function fmtDurShort(sec) {
 }
 
 // ── 적립 배율 현황 (/부스트조회) ──
-async function drawBoostStatus(o) {
+async function drawBoostStatus(o) { useTheme(o);
   const W = 720, H = 320;
   const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
   const active = o.totalMult > 1;
@@ -732,7 +954,7 @@ const METRIC_ICON = {
 };
 
 // ── 도전과제 (/도전과제) ──
-async function drawChallenges(o) {
+async function drawChallenges(o) { useTheme(o);
   const W = 760;
   const daily = o.daily || [], weekly = o.weekly || [], achieve = o.achieve || [];
   const achMore = o.achieveMore || 0, achGot = o.achieveGot || 0;
@@ -896,4 +1118,29 @@ async function drawHihi() {
   return canvas.toBuffer('image/png');
 }
 
-module.exports = { drawBalanceCard, drawLeaderboard, drawChatWin, drawProgRank, drawInventory, drawAttendance, drawLoanStatus, drawBoost, drawBoostStatus, drawChallenges, drawHihi };
+// ── !찐막 대문짝 밈 (글자 최대 크게) ──
+async function drawJjinmak() {
+  const W = 1280, H = 720;
+  const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
+  background(ctx, W, H, 'rgba(239,68,68,0.18)');
+  // 외곽 네온 프레임
+  ctx.save(); ctx.shadowColor = C.red; ctx.shadowBlur = 34;
+  ctx.strokeStyle = C.red; ctx.lineWidth = 5; rr(ctx, 16, 16, W - 32, H - 32, 28); ctx.stroke(); ctx.restore();
+
+  const lines = [
+    ['그런건!!',          C.gold,  150],
+    ['존재하지 않는다!!!', C.white, 122],
+    ['게이야!!!!!',        C.red,   168],
+  ];
+  const maxW = W - 96;
+  const ys = [212, 402, 592];
+  lines.forEach(([t, col, start], i) => {
+    let px = start;
+    ctx.font = f(px, 'bold');
+    while (ctx.measureText(t).width > maxW && px > 30) { px -= 2; ctx.font = f(px, 'bold'); }
+    gtext(ctx, t, W / 2, ys[i], f(px, 'bold'), col, 36, 'center', 'middle');
+  });
+  return canvas.toBuffer('image/png');
+}
+
+module.exports = { drawBalanceCard, drawLeaderboard, drawChatWin, drawProgRank, drawInventory, drawAttendance, drawLoanStatus, drawBoost, drawBoostStatus, drawChallenges, drawHihi, drawJjinmak };

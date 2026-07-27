@@ -45,15 +45,14 @@ function runBurn(memberIdSet) {
     for (const v of victims) {
       db.prepare('UPDATE users SET balance = 0 WHERE id = ?').run(v.id);
       queries.logTransaction.run(v.id, 'auto_reclaim', -v.balance, 0,
-        v.left ? '자동 회수·소각 (서버 탈퇴)' : '자동 회수·소각 (무활동)', null);
+        v.left ? '자동 회수 (서버 탈퇴 → 운영기금)' : '자동 회수 (무활동 → 운영기금)', null);
       total += v.balance;
     }
-    // ② 운영기금 경유 소각 (BANK +total 후 admin_take -total → BANK 순변화 0, /소각현황 집계)
+    // ② 운영기금으로 몰빵 적립 (소각하지 않고 운영기금에 그대로 쌓음)
     db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(total, BANK_BOT_ID);
-    db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(total, BANK_BOT_ID);
     const bank = queries.getUser.get(BANK_BOT_ID);
-    queries.logTransaction.run(bank.id, 'admin_take', -total, bank.balance,
-      `자동 소각 (비활동/이탈 ${victims.length}명 회수분)`, null);
+    queries.logTransaction.run(bank.id, 'auto_reclaim', total, bank.balance,
+      `자동 회수 적립 (비활동/이탈 ${victims.length}명 회수분 → 운영기금)`, null);
   })();
 
   const leftCount = list.filter(v => v.left).length;
@@ -65,14 +64,14 @@ async function announce(client, summary) {
     const ch = await client.channels.fetch(BURN_CHANNEL).catch(() => null);
     if (!ch) { console.error('[AutoBurn] 공지 채널 없음'); return; }
     const embed = new EmbedBuilder()
-      .setColor(0xef4444)
-      .setTitle('🔥  자동 포인트 회수·소각 리포트')
+      .setColor(0x3b82f6)
+      .setTitle('🏦  자동 포인트 회수 리포트')
       .setDescription(
         '> **NFL Automatic System** 이 비활동·이탈 계정의 잔여 포인트를\n' +
-        '> 자동으로 회수하여 **영구 소각**했습니다. _(인플레이션 방지)_')
+        '> 자동으로 회수하여 **운영기금으로 편입**했습니다.')
       .addFields(
-        { name: '🎯 소각 인원', value: `**${summary.count}명**`, inline: true },
-        { name: '🔥 총 소각액', value: `**${summary.total.toLocaleString()}P**`, inline: true },
+        { name: '🎯 회수 인원', value: `**${summary.count}명**`, inline: true },
+        { name: '🏦 총 회수액', value: `**${summary.total.toLocaleString()}P**`, inline: true },
         { name: '📊 구분',     value: `무활동 ${summary.inactiveCount} · 이탈 ${summary.leftCount}`, inline: true },
       )
       .setFooter({ text: 'NFL Automatic System V2 · Automated Deployment' })

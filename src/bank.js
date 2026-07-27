@@ -13,7 +13,13 @@ function ensureBankAccount(db, queries) {
 // netWin <= 0이면 아무것도 안 함. 실제 차감 세액 반환.
 function chargeGameTax(db, queries, discordId, netWin) {
   if (!netWin || netWin <= 0) return 0;
-  const tax = Math.floor(netWin * TAX_RATE);
+  // 커스텀 칭호 세금감면 효과 (tax_cut 0~1) 반영 — 전액면제 시 세금 0
+  let rate = TAX_RATE;
+  try {
+    const cut = require('./title-badge').taxCutFor(db, discordId);
+    if (cut > 0) rate = TAX_RATE * (1 - Math.min(1, cut));
+  } catch (_) { /* 모듈/테이블 없으면 기본 세율 */ }
+  const tax = Math.floor(netWin * rate);
   if (tax <= 0) return 0;
 
   db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(tax, discordId);
@@ -41,4 +47,45 @@ function bankDeposit(db, queries, amount, reason, type = 'bank_income') {
   try { require('./bank-panel').refresh(); } catch (_) {}
 }
 
-module.exports = { BANK_BOT_ID, TAX_RATE, chargeGameTax, ensureBankAccount, bankDeposit };
+// 게임 순손익을 운영기금(BANK_BOT)에 반영 → 완전 총량중립(제로섬).
+//  net = 유저 순손익 (payout - staked).
+//    net > 0 (유저 이득)  → BANK 잔액 감소 (운영기금이 상금 부담)
+//    net < 0 (유저 손실)  → BANK 잔액 증가 (베팅 전액 운영기금 회수)
+//    net = 0 (푸시/무승부) → no-op
+//  카지노홀덤(BANK -= net)과 동일한 정산 방식. 세금(chargeGameTax)과 병행 가능.
+function bankSettle(db, queries, net, reason, type = 'game_settle') {
+  net = Math.trunc(net || 0);
+  if (net === 0) return;
+  ensureBankAccount(db, queries);
+  db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(net, BANK_BOT_ID);
+  const bank = queries.getUser.get(BANK_BOT_ID);
+  if (bank) queries.logTransaction.run(bank.id, type, -net, bank.balance, reason, null);
+  try { require('./bank-panel').refresh(); } catch (_) {}
+}
+
+// 게임 승리 순익에 칭호 game_payout_bonus(%) 추가 → 증액된 payout 반환 (승리 시만)
+//  payout=총 반환액, staked=베팅액. 순익(payout-staked)에만 보너스 적용 → bankSettle/세금 자동 전파.
+function applyPayoutBonus(db, discordId, payout, staked) {
+  if (!payout || payout <= staked) return payout;
+  try {
+    const b = require('./title-badge').effval(db, discordId, 'game_payout_bonus') || 0;
+    if (b > 0) return staked + Math.floor((payout - staked) * (1 + Math.min(0.5, b)));
+  } catch (_) { /* 효과 없으면 원본 */ }
+  return payout;
+}
+
+// 게임 승리 결과 표시용 칭호 효과 라벨 (배당보너스/세금감면, 없으면 '')
+function titleGameLabel(db, discordId) {
+  const parts = [];
+  try {
+    const TB = require('./title-badge');
+    const _pf = (x) => (Math.round(x * 100) / 100).toString();
+    const gpb = TB.effval(db, discordId, 'game_payout_bonus') || 0;
+    if (gpb > 0) parts.push(`🎖️배당 +${_pf(Math.min(0.5, gpb) * 100)}%`);
+    const tc = TB.effval(db, discordId, 'game_tax_cut') || 0;
+    if (tc > 0) parts.push(tc >= 1 ? '🎖️세금면제' : `🎖️세금 ${_pf(tc * 100)}%↓`);
+  } catch (_) {}
+  return parts.join(' · ');
+}
+
+module.exports = { BANK_BOT_ID, TAX_RATE, chargeGameTax, ensureBankAccount, bankDeposit, bankSettle, applyPayoutBonus, titleGameLabel };

@@ -8,14 +8,15 @@ const fmt = (x) => (x % 1 === 0 ? `${x}` : x.toFixed(1));
 //    · 셋 다: "서버태그 1.5배 × /부스트 3배 × 역할부스트 3배 = **13.5배**"
 //    · 하나만: "역할부스트 **3배**" 또는 "/부스트 **3배**"
 //    · 없음:   ""
-function boostBreakdown(tagMult, timeMult = 1, roleMult = 1) {
+function boostBreakdown(tagMult, timeMult = 1, roleMult = 1, titleMult = 1) {
   const parts = [];
-  if (tagMult  > 1) parts.push(`서버태그 ${fmt(tagMult)}배`);
-  if (timeMult > 1) parts.push(`/부스트 ${fmt(timeMult)}배`);
-  if (roleMult > 1) parts.push(`역할부스트 ${fmt(roleMult)}배`);
+  if (tagMult   > 1) parts.push(`서버태그 ${fmt(tagMult)}배`);
+  if (timeMult  > 1) parts.push(`/부스트 ${fmt(timeMult)}배`);
+  if (roleMult  > 1) parts.push(`역할부스트 ${fmt(roleMult)}배`);
+  if (titleMult > 1) parts.push(`🎖️칭호 ${fmt(titleMult)}배`);
   if (!parts.length) return '';
   if (parts.length === 1) return parts[0].replace(/([\d.]+)배/, '**$1배**');
-  const total = tagMult * timeMult * roleMult;
+  const total = tagMult * timeMult * roleMult * titleMult;
   return `${parts.join(' × ')} = **${fmt(total)}배**`;
 }
 

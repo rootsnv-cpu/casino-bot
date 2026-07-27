@@ -1,18 +1,19 @@
 'use strict';
 
 const { AttachmentBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
-const { db, queries } = require('./database');
+const { db, queries, runWithGuild, currentGuild, listGuildDbIds } = require('./database');
 const { BANK_BOT_ID, ensureBankAccount } = require('./bank');
 const { drawBankCanvas } = require('./bank-canvas');
 
-const PANEL_CHANNEL_ID  = '1523149889515552769';
-const PANEL_SETTING_KEY = 'bank_panel_message_id';
-const REFRESH_MS        = 30_000;
+// 멀티테넌트: 길드별 패널 채널/메시지는 각 길드 bot_settings 에 저장
+const CHANNEL_KEY = 'bank_panel_channel';      // 길드별: 운영기금 패널 채널 ID
+const MSG_KEY     = 'bank_panel_message_id';   // 길드별: 패널 메시지 ID
+const REFRESH_MS  = 30_000;
 
-let _client   = null;
-let _message  = null;
-let _timer    = null;
-let _debounce = null;
+let _client = null;
+let _timer  = null;
+const _messages  = new Map(); // guildId → message
+const _debounces = new Map(); // guildId → timer
 
 function kstTodayStart() {
   const now = new Date(Date.now() + 9 * 3600 * 1000);
@@ -22,6 +23,7 @@ function kstTodayStart() {
   return Math.floor(new Date(`${y}-${m}-${d}T00:00:00+09:00`).getTime() / 1000);
 }
 
+// ── 현재 컨텍스트(길드) 기준 운영기금 통계 ──
 function getStats() {
   ensureBankAccount(db, queries);
   const bank    = queries.getUser.get(BANK_BOT_ID);
@@ -35,59 +37,30 @@ function getStats() {
 
   return {
     balance,
-    // 오늘 수입
     todayGameTax:     get(`SELECT COALESCE(SUM(amount),0) v FROM transactions WHERE user_id=? AND type='bank_income' AND created_at>=?`,      uid, today),
     todayBjLoss:      get(`SELECT COALESCE(SUM(amount),0) v FROM transactions WHERE user_id=? AND type='bank_bj_loss' AND created_at>=?`,     uid, today),
     todayTransferTax: get(`SELECT COALESCE(SUM(amount),0) v FROM transactions WHERE user_id=? AND type='bank_transfer_tax' AND created_at>=?`, uid, today),
-    // 오늘 지출
     todayPobchi: get(`SELECT COALESCE(SUM(-amount),0) v FROM transactions WHERE user_id=? AND type='bank_pobchi_out' AND created_at>=?`,  uid, today),
     todayLoan:   get(`SELECT COALESCE(SUM(-amount),0) v FROM transactions WHERE user_id=? AND type='bank_loan_out' AND created_at>=?`,    uid, today),
-    // 누적 수입
     totalGameTax:     get(`SELECT COALESCE(SUM(amount),0) v FROM transactions WHERE user_id=? AND type='bank_income'`,      uid),
     totalBjLoss:      get(`SELECT COALESCE(SUM(amount),0) v FROM transactions WHERE user_id=? AND type='bank_bj_loss'`,     uid),
     totalTransferTax: get(`SELECT COALESCE(SUM(amount),0) v FROM transactions WHERE user_id=? AND type='bank_transfer_tax'`, uid),
-    // 누적 지출
     totalOut: get(`SELECT COALESCE(SUM(-amount),0) v FROM transactions WHERE user_id=? AND type IN ('bank_pobchi_out','bank_loan_out')`, uid),
   };
-}
-
-const fmt = (n) => n.toLocaleString();
-
-// 표시 폭 계산 (한글 등 CJK 전각 = 2칸, ASCII = 1칸)
-function dispWidth(str) {
-  let w = 0;
-  for (const ch of str) {
-    const c = ch.codePointAt(0);
-    if (
-      (c >= 0x1100 && c <= 0x115F) ||   // 한글 자모
-      (c >= 0x2E80 && c <= 0xA4CF) ||   // CJK 부수~한자
-      (c >= 0xAC00 && c <= 0xD7A3) ||   // 한글 음절
-      (c >= 0xF900 && c <= 0xFAFF) ||   // CJK 호환 한자
-      (c >= 0xFE30 && c <= 0xFE4F) ||   // CJK 호환 기호
-      (c >= 0xFF00 && c <= 0xFF60) ||   // 전각 영숫자
-      (c >= 0xFFE0 && c <= 0xFFE6)      // 전각 기호
-    ) w += 2; else w += 1;
-  }
-  return w;
 }
 
 function buildImage() {
   const s = getStats();
   const kstNow  = new Date(Date.now() + 9 * 3600 * 1000);
   const timeStr = kstNow.toISOString().slice(0, 19).replace('T', ' ');
-
   const buf = drawBankCanvas({ balance: s.balance, timeStr });
   return new AttachmentBuilder(buf, { name: 'bank.png' });
 }
 
-// 잔액 이미지를 담는 임베드 (위)
 function buildImageEmbed() {
-  return new EmbedBuilder()
-    .setColor(0x2d5a2d)
-    .setImage('attachment://bank.png');
+  return new EmbedBuilder().setColor(0x2d5a2d).setImage('attachment://bank.png');
 }
 
-// 사용처 + 적립 출처 설명 임베드 (아래)
 function buildInfoEmbed() {
   const bankLoan = require('./bank-loan');
   const credit   = require('./credit');
@@ -118,14 +91,10 @@ function buildInfoEmbed() {
           `⚡ 대출 중엔 잭팟 · 범프 · 출석 적립의 **${Math.round(cfg.autoRepayRatio * 100)}%**가 자동 상환됩니다\n` +
           `1인 1대출 · 📅 출석체크(+2) · 성실 상환으로 신용점수 UP`,
       },
-      {
-        name: '📊 신용등급표',
-        value: credit.tierTableText(),
-      },
+      { name: '📊 신용등급표', value: credit.tierTableText() },
     );
 }
 
-// 셀프 대출 버튼 행
 function buildButtons() {
   return [
     new ActionRowBuilder().addComponents(
@@ -136,65 +105,84 @@ function buildButtons() {
   ];
 }
 
-async function _edit() {
-  if (!_message) return;
-  try {
-    await _message.edit({ content: '', files: [buildImage()], embeds: [buildImageEmbed(), buildInfoEmbed()], components: buildButtons(), attachments: [] });
-  } catch (e) {
-    console.error('[BankPanel] 편집 실패:', e.message);
-    _message = null;
+// 현재 컨텍스트 길드의 패널 채널 ID
+function panelChannelId() { const r = queries.getSetting.get(CHANNEL_KEY); return r && r.value ? r.value : null; }
+
+async function _sendOrFetch(gid) {
+  const channelId = runWithGuild(gid, panelChannelId);
+  if (!channelId) return;
+  const ch = await _client.channels.fetch(channelId).catch(() => null);
+  if (!ch) { console.error(`[BankPanel] ${gid} 채널 못찾음: ${channelId}`); return; }
+
+  const savedId = runWithGuild(gid, () => { const r = queries.getSetting.get(MSG_KEY); return r && r.value ? r.value : null; });
+  if (savedId) {
+    const msg = await ch.messages.fetch(savedId).catch(() => null);
+    if (msg && msg.author.id === _client.user.id) { _messages.set(gid, msg); return; }
   }
+  const payload = runWithGuild(gid, () => ({ files: [buildImage()], embeds: [buildImageEmbed(), buildInfoEmbed()], components: buildButtons() }));
+  const msg = await ch.send(payload);
+  _messages.set(gid, msg);
+  runWithGuild(gid, () => queries.setSetting.run(MSG_KEY, msg.id));
+  console.log(`[BankPanel] ${gid} 패널 신규 생성: ${msg.id}`);
 }
 
-async function _sendOrFetch() {
+async function _edit(gid) {
+  const msg = _messages.get(gid);
+  if (!msg) return;
   try {
-    const ch = await _client.channels.fetch(PANEL_CHANNEL_ID).catch(() => null);
-    if (!ch) { console.error('[BankPanel] 채널을 찾을 수 없음:', PANEL_CHANNEL_ID); return; }
-
-    const saved = queries.getSetting.get(PANEL_SETTING_KEY);
-    if (saved && saved.value) {
-      const msg = await ch.messages.fetch(saved.value).catch(() => null);
-      if (msg && msg.author.id === _client.user.id) {
-        _message = msg;
-        console.log('[BankPanel] 기존 패널 메시지 복구:', saved.value);
-        return;
-      }
-    }
-
-    const msg = await ch.send({ files: [buildImage()], embeds: [buildImageEmbed(), buildInfoEmbed()], components: buildButtons() });
-    _message = msg;
-    queries.setSetting.run(PANEL_SETTING_KEY, msg.id);
-    console.log('[BankPanel] 패널 메시지 신규 생성:', msg.id);
-  } catch (e) {
-    console.error('[BankPanel] 초기화 실패:', e.message);
-  }
+    const payload = runWithGuild(gid, () => ({ content: '', files: [buildImage()], embeds: [buildImageEmbed(), buildInfoEmbed()], components: buildButtons(), attachments: [] }));
+    await msg.edit(payload);
+  } catch (e) { console.error(`[BankPanel] ${gid} 편집 실패:`, e.message); _messages.delete(gid); }
 }
 
-function refresh() {
-  if (_debounce) return;
-  _debounce = setTimeout(async () => {
-    _debounce = null;
-    if (!_message) await _sendOrFetch();
-    await _edit();
-  }, 3000);
+// 패널 채널이 설정된 길드 목록
+function _activeGuilds() {
+  const out = [];
+  for (const gid of listGuildDbIds()) {
+    try { if (runWithGuild(gid, panelChannelId)) out.push(gid); } catch (_) {}
+  }
+  return out;
+}
+
+async function _cycle() {
+  for (const gid of _activeGuilds()) {
+    if (!_messages.get(gid)) await _sendOrFetch(gid);
+    await _edit(gid);
+  }
 }
 
 async function init(client) {
   _client = client;
-  await _sendOrFetch();
-  await _edit();
+  await _cycle();
+  _timer = setInterval(() => { _cycle().catch(() => {}); }, REFRESH_MS);
+  console.log('[BankPanel] 운영기금 패널 시작 (멀티테넌트, 30초 자동 갱신)');
+}
 
-  _timer = setInterval(async () => {
-    if (!_message) await _sendOrFetch();
-    await _edit();
-  }, REFRESH_MS);
+// 이벤트 발생 길드(현재 컨텍스트)의 패널만 debounce 갱신
+function refresh() {
+  const gid = currentGuild();
+  if (_debounces.get(gid)) return;
+  _debounces.set(gid, setTimeout(async () => {
+    _debounces.delete(gid);
+    try {
+      if (!_messages.get(gid)) await _sendOrFetch(gid);
+      await _edit(gid);
+    } catch (_) {}
+  }, 3000));
+}
 
-  console.log('[BankPanel] 운영기금 패널 시작 (30초 자동 갱신)');
+// 관리자패널 등에서 패널 채널 지정 (현재 컨텍스트 길드)
+async function setChannel(guildId, channelId) {
+  runWithGuild(guildId, () => queries.setSetting.run(CHANNEL_KEY, String(channelId)));
+  _messages.delete(guildId); // 새 채널에 재생성 유도
+  if (_client) { await _sendOrFetch(guildId); await _edit(guildId); }
+  return true;
 }
 
 function stop() {
-  if (_timer)    { clearInterval(_timer);   _timer    = null; }
-  if (_debounce) { clearTimeout(_debounce); _debounce = null; }
+  if (_timer) { clearInterval(_timer); _timer = null; }
+  for (const t of _debounces.values()) clearTimeout(t);
+  _debounces.clear();
 }
 
-module.exports = { init, stop, refresh };
+module.exports = { init, stop, refresh, setChannel };

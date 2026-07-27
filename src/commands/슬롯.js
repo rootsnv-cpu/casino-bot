@@ -5,7 +5,7 @@ const {
   AttachmentBuilder, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle,
 } = require('discord.js');
 const { db, queries, runWithGuild, listGuildDbIds } = require('../database');
-const { chargeGameTax, bankDeposit } = require('../bank');
+const { chargeGameTax, bankSettle } = require('../bank');
 const eng = require('../slot-engine');
 const { drawSlotCanvas } = require('../slot-canvas');
 const fairness = require('../fairness');
@@ -94,8 +94,9 @@ function chargeBet(userId, amount, desc) {
   return u;
 }
 
-// 유닛 정산: 지급 + 세금(순익 5%) + 손실 50% 운영기금 + 전적
+// 유닛 정산: 지급 + 세금(순익 5%) + 운영기금 총량중립 정산 + 전적
 function settleUnit(userId, staked, payoutP, desc) {
+  payoutP = require('../bank').applyPayoutBonus(db, userId, payoutP, staked); // 칭호 게임 배당 보너스
   if (payoutP > 0) {
     db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(payoutP, userId);
     const u = queries.getUser.get(userId);
@@ -103,20 +104,22 @@ function settleUnit(userId, staked, payoutP, desc) {
   }
   const net = payoutP - staked;
   if (net > 0) chargeGameTax(db, queries, userId, net);
-  else if (net < 0) bankDeposit(db, queries, Math.floor(-net * 0.5), '슬롯 손실 50%');
+  bankSettle(db, queries, net, '슬롯 정산'); // 승리=상금 부담, 손실=베팅 회수 (완전 총량중립)
   queries.logGameStat.run(userId, 'slot', payoutP >= staked ? 'win' : 'lose', staked, payoutP);
 }
 
 // ---------- 렌더 ----------
 function filesOf(game, frame, hud, opts = {}) {
-  const buf = drawSlotCanvas({ game, frame, hud, spinning: opts.spinning, bigWin: opts.bigWin });
+  const buf = drawSlotCanvas({ pink: (game && game.discord_id)==='1412364934347624491',  game, frame, hud, spinning: opts.spinning, bigWin: opts.bigWin });
   return [new AttachmentBuilder(buf, { name: 'slot.png' })];
 }
 
 // hud 전달 시 베팅/잔액/스캐터를 임베드 필드로 표시 (캔버스 겹침 방지)
 // fairLine 전달 시 푸터에 공정성 한 줄 추가
-function gameEmbed(game, desc, hud, fairLine) {
-  const baseFoot = `순익 5% 세금 · 프리스핀 구매 x${game.buyCost} · 지급 상한 x${MAX_MULT.toLocaleString()}/5억P · ${IDLE_SEC}초 무조작 시 자동 종료`;
+function gameEmbed(game, desc, hud, fairLine, uid) {
+  let gl = '';
+  if (uid) { try { gl = require('../bank').titleGameLabel(db, uid); } catch (_) {} }
+  const baseFoot = (gl ? gl + ' · ' : '') + `순익 5% 세금 · 프리스핀 구매 x${game.buyCost} · 지급 상한 x${MAX_MULT.toLocaleString()}/5억P · ${IDLE_SEC}초 무조작 시 자동 종료`;
   const e = new EmbedBuilder()
     .setColor(game.color)
     .setTitle(`${game.emoji} ${game.name}`)
@@ -375,7 +378,7 @@ async function doSpin(msg, uid, row, game) {
     scatters: r.scatters, scatterNeed: scNeed, mode: 'idle',
   };
   await msg.edit({
-    embeds: [gameEmbed(game, desc, hudEnd, nextFairLine(uid))],
+    embeds: [gameEmbed(game, desc, hudEnd, nextFairLine(uid), totalP > 0 ? uid : null)],
     components: lobbyRows(uid, game),
     files: filesOf(game, r.frames[r.frames.length - 1], hudEnd, { bigWin: bigWinOf(totalP, row.bet) }),
   }).catch(() => {});
@@ -433,7 +436,7 @@ async function runAuto(msg, uid, row, game, count) {
   await msg.edit({
     embeds: [gameEmbed(game,
       `⏹ **오토스핀 종료** — ${spins}회 실행, 순손익 **${netTotal >= 0 ? '+' : ''}${fmtP(netTotal)}**` +
-      (spins < count ? '\n(중지/잔액 부족/제한으로 조기 종료)' : ''), hudDone, nextFairLine(uid))],
+      (spins < count ? '\n(중지/잔액 부족/제한으로 조기 종료)' : ''), hudDone, nextFairLine(uid), netTotal > 0 ? uid : null)],
     components: lobbyRows(uid, game),
     files: filesOf(game, idleFrame(game.id, scale), hudDone),
   }).catch(() => {});
@@ -649,7 +652,8 @@ module.exports = {
 
     // 프리스핀 구매 — 진입 스캐터 추첨 (88% 기본 / 10% +1개 / 2% +2개 → 스핀 보너스)
     if (tag === 'slot_buy') {
-      const cost = Math.floor(st.bet * game.buyCost); // buyCost 소수 지원 (정수 차감 보장)
+      let _sbd = 0; try { _sbd = require('../title-badge').effval(db, uid, 'slot_buy_discount') || 0; } catch (_) {} // 칭호 슬롯 프리스핀 할인
+      const cost = Math.floor(st.bet * game.buyCost * (1 - Math.min(1, _sbd))); // buyCost 소수 지원 (정수 차감 보장)
       if (!chargeBet(uid, cost, `슬롯 프리스핀 구매 (${game.name}) x${game.buyCost}`)) {
         const u = queries.getUser.get(uid);
         return interaction.followUp({ content: `❌ 잔액 부족. 프리스핀 구매가: **${fmtP(cost)}** | 현재: ${fmtP(u ? u.balance : 0)}`, flags: 64 }).catch(() => {});
@@ -771,7 +775,7 @@ async function bragBigWin(client, uid, game, stake, payoutP, frame, hud, bigWin)
     if (mult < BRAG_MIN_MULT || net < BRAG_MIN_NET) return;
     const ch = await client.channels.fetch(BRAG_CHANNEL_ID).catch(() => null);
     if (!ch || typeof ch.send !== 'function') return;
-    const buf  = drawSlotCanvas({ game, frame, hud, spinning: false, bigWin });
+    const buf  = drawSlotCanvas({ pink: (game && game.discord_id)==='1412364934347624491',  game, frame, hud, spinning: false, bigWin });
     const file = new AttachmentBuilder(buf, { name: 'slot.png' });
     const tier = mult >= 100 ? '🌈 EPIC WIN' : '🟡 MEGA WIN';
     const multTxt = mult >= 10 ? Math.round(mult).toLocaleString() : mult.toFixed(1);

@@ -3,6 +3,7 @@
 const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder } = require('discord.js');
 const { db, queries } = require('../database');
 const { calcInterest, totalOwed, loanStatusText, repayLoan } = require('../loans');
+const { BANK_BOT_ID } = require('../bank');
 const { drawLoanStatus } = require('../ui-canvas');
 
 const LOAN_ST = { pending: '승인대기', active: '진행중', overdue: '연체', repaid: '상환완료', rejected: '거절', declined: '거절', cancelled: '취소' };
@@ -63,6 +64,8 @@ module.exports = {
 
       if (!lenderId) return interaction.editReply('❌ 관리자 대출 신청은 운영하지 않습니다. `대출자` 항목에 유저를 지정해서 P2P 대출을 이용하세요.');
       if (lenderId === discordId) return interaction.editReply('❌ 자기 자신에게 대출 신청할 수 없습니다.');
+      if (lenderUser && lenderUser.bot) return interaction.editReply('❌ 봇에게는 대출 신청할 수 없습니다.');
+      if (lenderId === BANK_BOT_ID) return interaction.editReply('❌ 운영기금을 대출자로 지정할 수 없습니다. (셀프대출은 운영기금 패널을 이용하세요)');
       if (lenderId) {
         const lender = queries.getUser.get(lenderId);
         if (!lender) return interaction.editReply(`❌ ${lenderUser.username}님은 계정이 없습니다.`);
@@ -190,7 +193,7 @@ module.exports = {
         });
         const lent = [];
         for (const l of asLender) lent.push({ id: l.id, borrowerName: await nameOf(l.borrower_id), statusText: LOAN_ST[l.status] || l.status, owed: totalOwed(l) });
-        const buf = await drawLoanStatus({ titles: require('../challenge').getTitles(discordId), username: nick, borrowed, lent, isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))) });
+        const buf = await drawLoanStatus({ discord_id: discordId, titles: require('../challenge').getTitles(discordId), username: nick, borrowed, lent, isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))) });
         return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'loans.png' })] });
       } catch (e) {
         console.error('[대출목록] 캔버스 실패:', e.message);

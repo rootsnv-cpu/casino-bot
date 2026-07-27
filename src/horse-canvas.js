@@ -11,7 +11,7 @@ let KR = 'sans-serif';
 try {
   const fsMod = require('fs');
   const cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc','C:\\Windows\\Fonts\\malgunbd.ttf','C:\\Windows\\Fonts\\malgun.ttf'];
-  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'HrKR'); KR = 'HrKR, sans-serif'; break; } }
+  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'HrKR'); KR = 'HrKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; } }
 } catch (_) {}
 
 const W = 900, PAD = 22, HEADER_H = 78, LANE_H = 64, FOOT_H = 46;

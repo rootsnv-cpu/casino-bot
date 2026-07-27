@@ -109,25 +109,29 @@ class RewardManager {
 
       // 쿨다운 체크 — 도배해도 쿨다운당 1회만 확률 굴림
       const now  = Date.now();
-      const cd   = this.getJackpotCooldownMs();
+      let cd     = this.getJackpotCooldownMs();
+      try { cd = Math.floor(cd * (1 - Math.min(0.9, require('./title-badge').effval(db, discordId, 'jackpot_cd_cut') || 0))); } catch (_) {} // 칭호 잭팟 쿨타임 감소
       const last = this.jackpotCooldowns.get(discordId) || 0;
       if (now - last < cd) return;
       this.jackpotCooldowns.set(discordId, now); // 당첨 여부와 무관하게 시도 시점 갱신
 
-      // 확률 판정
-      if (Math.random() >= this.getJackpotChance()) return;
+      // 확률 판정 (+ 칭호 잭팟 확률 보너스)
+      let _jcb = 0; try { _jcb = (require('./title-badge').effval(db, discordId, 'jackpot_chance_bonus') || 0) / 100; } catch (_) {}
+      if (Math.random() >= this.getJackpotChance() + _jcb) return;
 
       // 당첨! 1 ~ max 랜덤 (min~max)
-      const min = this.getJackpotMin();
+      let min = this.getJackpotMin();
+      try { min = Math.floor(min * (require('./title-badge').effval(db, discordId, 'jackpot_min_up') || 1)); } catch (_) {} // 칭호 잭팟 최소당첨금 상향
       const max = Math.max(min, this.getJackpotMax());
       const baseAmount = min + Math.floor(Math.random() * (max - min + 1));
 
       // 서버태그 배율 × /부스트 × 역할부스트 — 셋 다 잭팟 당첨금에 반영 (구분 표시용 parts)
       const tagMult     = await this._getTagMultiplier(discordId, message.author);
       const boostParts  = this._getBoostParts(discordId, message.member);
-      const boostMult   = boostParts.timeMult * boostParts.roleMult;
+      const boostMult   = boostParts.timeMult * boostParts.roleMult * (boostParts.titleMult || 1);
       const jackpotMult = tagMult * boostMult;
-      const amount      = Math.floor(baseAmount * jackpotMult);
+      let jpMult = 1; try { jpMult = require('./title-badge').effval(db, discordId, 'jackpot_mult') || 1; } catch (_) {} // 칭호 잭팟 당첨금 부스트
+      const amount      = Math.floor(baseAmount * jackpotMult * jpMult);
 
       this._givePoints(discordId, message.author.username, amount, 'chat_jackpot', '채팅 잭팟 당첨');
       this._tryItemDrop(message, discordId); // 잭팟 당첨 시 특별 확률로 탐아권/방어권 드랍
@@ -136,18 +140,18 @@ class RewardManager {
       const bankLoanMod = require('./bank-loan');
       const loanRepay = bankLoanMod.autoRepay(discordId, amount, '채팅 잭팟');
 
-      const hasBonus = jackpotMult > 1; // 서버태그 또는 부스트
+      const hasBonus = jackpotMult > 1 || jpMult > 1; // 서버태그/부스트/칭호효과
       const nick = (message.member && message.member.displayName) || message.author.username;
       const avatarUrl = (message.member && message.member.displayAvatarURL)
         ? message.member.displayAvatarURL({ extension: 'png', size: 128 })
         : message.author.displayAvatarURL({ extension: 'png', size: 128 });
       try {
-        const buf = await drawChatWin({
+        const buf = await drawChatWin({ discord_id: discordId,
           username:  nick,
           avatarUrl,
           titles: require('./challenge').getTitles(discordId), // 대표 칭호 배지
           amount, baseAmount, hasBonus,
-          bonusText: hasBonus ? boostBreakdown(tagMult, boostParts.timeMult, boostParts.roleMult) : '',
+          bonusText: hasBonus ? [boostBreakdown(tagMult, boostParts.timeMult, boostParts.roleMult, boostParts.titleMult), jpMult > 1 ? `🎖️칭호잭팟 +${Math.round((jpMult - 1) * 100)}%` : ''].filter(Boolean).join(' · ') : '',
           loan: loanRepay, // 대출 자동상환 캔버스에 표시
         });
         await message.channel.send({
@@ -247,6 +251,8 @@ class RewardManager {
       // 특정 칭호 역할(1524416172836261908) 보유 시 아이템 드랍 확률 +3%p
       let dropBonus = 0;
       try { if (message.member && message.member.roles.cache.has('1524416172836261908')) dropBonus = 3; } catch {}
+      // 커스텀 칭호 드랍 보너스 효과(drop_bonus, %p 가산)
+      try { dropBonus += require('./title-badge').effval(db, discordId, 'drop_bonus') || 0; } catch (_) {}
 
       const giveItem = (row) => {
         if (!row) return null;
@@ -257,7 +263,7 @@ class RewardManager {
       };
 
       const drops = [];
-      if (tChance > 0 && !ownerTimeoutImmune(discordId) && Math.random() * 100 < tChance + dropBonus) {
+      if (tChance > 0 && Math.random() * 100 < tChance + dropBonus) {
         const it = db.prepare("SELECT id, name FROM shop_items WHERE item_type = 'timeout' AND duration_minutes = 1 AND (duration_seconds = 0 OR duration_seconds IS NULL) ORDER BY id LIMIT 1").get();
         const n = giveItem(it); if (n) drops.push(`⏱️ **${n}**`);
       }
@@ -298,7 +304,7 @@ class RewardManager {
 
   // ─── 부스트 구성요소 분리 (표시용) — /부스트(시간제)와 역할부스트를 따로 반환 ───
   _getBoostParts(discordId, member = null) {
-    let timeMult = 1, roleMult = 1;
+    let timeMult = 1, roleMult = 1, titleMult = 1;
     // 1) /부스트 활성 (boosts 테이블, 시간제 24h)
     try {
       const row = queries.getBoost.get(discordId);
@@ -314,13 +320,15 @@ class RewardManager {
         roleMult = (r && parseFloat(r.value)) || 3;
       }
     } catch (e) { /* 역할 체크 실패 무시 */ }
-    return { timeMult, roleMult };
+    // 3) 커스텀 칭호 적립 부스트 효과(earn_mult)
+    try { titleMult = require('./title-badge').effval(db, discordId, 'earn_mult') || 1; } catch (_) {}
+    return { timeMult, roleMult, titleMult };
   }
 
-  // ─── 적립률 부스트 배율 (/부스트 24h × 상시 역할, 곱연산) ───
+  // ─── 적립률 부스트 배율 (/부스트 24h × 상시 역할 × 칭호효과, 곱연산) ───
   _getBoostMultiplier(discordId, member = null) {
-    const { timeMult, roleMult } = this._getBoostParts(discordId, member);
-    return timeMult * roleMult;
+    const { timeMult, roleMult, titleMult } = this._getBoostParts(discordId, member);
+    return timeMult * roleMult * (titleMult || 1);
   }
 
   // ─── 서버 태그 배율 ───

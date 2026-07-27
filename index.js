@@ -40,7 +40,7 @@ const { drawRpsCanvas } = require('./src/rps-canvas');
 const { HorseManager } = require('./src/horse');
 const { startBridge } = require('./src/bridge');
 const { startAdminApi } = require('./src/admin-api');
-const { chargeGameTax, ensureBankAccount, bankDeposit } = require('./src/bank');
+const { chargeGameTax, ensureBankAccount, bankDeposit, bankSettle } = require('./src/bank');
 const fairness = require('./src/fairness');
 const bankPanel = require('./src/bank-panel');
 const bankLoan = require('./src/bank-loan');
@@ -223,21 +223,35 @@ client.once('ready', async () => {
   // ─── 역할복권 자동지급 리컨실러 (3분 주기) ───
   // DB(role_grants)엔 당첨 기록이 있는데 실제 디스코드 역할이 없는 유저를 찾아 자동 재부여.
   // 사람이 몰려 roles.add가 일시적으로 실패해도 여기서 자가치유되므로 수동 지급이 필요 없다.
-  setInterval(async () => {
+  const runRoleReconcile = async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     for (const gid of listGuildDbIds()) {
       await runWithGuild(gid, async () => {
         try {
           const active = queries.getActiveRoleGrants.all(nowSec);
-          let fixed = 0;
+          let fixed = 0, left = 0;
+          const leftUsers = new Set();
           for (const g of active) {
             try {
               const guild = client.guilds.cache.get(g.guild_id);
               if (!guild) continue;
               const role = guild.roles.cache.get(g.role_id);
               if (!role) continue; // 삭제된 역할은 만료 스위퍼/역할삭제 훅이 처리
-              const member = await guild.members.fetch(g.discord_id).catch(() => null);
-              if (!member) continue; // 서버 이탈자는 건드리지 않음
+              if (leftUsers.has(g.discord_id)) continue; // 이미 정리한 이탈자
+              let member = guild.members.cache.get(g.discord_id) || null;
+              if (!member) {
+                try { member = await guild.members.fetch(g.discord_id); }
+                catch (e) {
+                  // Unknown Member/User = 서버 이탈 확정 → 정원 반환(role_grants+인벤 삭제). 네트워크/레이트 오류는 보류(grant 유지).
+                  if (e && (e.code === 10007 || e.code === 10013)) {
+                    const rg = db.prepare("DELETE FROM role_grants WHERE discord_id = ?").run(g.discord_id);
+                    db.prepare("DELETE FROM user_inventory WHERE discord_id = ?").run(g.discord_id);
+                    leftUsers.add(g.discord_id); left += rg.changes;
+                  }
+                  continue;
+                }
+              }
+              if (!member) continue;
               if (!member.roles.cache.has(g.role_id)) {
                 await member.roles.add(g.role_id, '역할복권 당첨(리컨실러 자동지급)');
                 fixed++;
@@ -245,11 +259,14 @@ client.once('ready', async () => {
             } catch (e) { console.error('[RoleReconcile] 재부여 실패:', g.discord_id, e.code || e.message); }
           }
           if (fixed) console.log(`[RoleReconcile] ${gid} 누락 역할 ${fixed}개 자동 재부여`);
+          if (left)  console.log(`[RoleReconcile] ${gid} 서버 이탈자 정원반환: 역할 ${left}건 삭제`);
         } catch (e) { console.error('[RoleReconcile] 타이머 오류:', e.message); }
       });
     }
-  }, 180000);
-  console.log('[RoleReconcile] 역할 자동지급 리컨실러 시작 (3분 주기)');
+  };
+  setInterval(runRoleReconcile, 180000);
+  setTimeout(runRoleReconcile, 20000); // 시작 20초 후 즉시 1회 — 그동안 쌓인 이탈자 정원 즉시 반환
+  console.log('[RoleReconcile] 역할 자동지급 리컨실러 시작 (3분 주기 + 시작 직후 1회)');
 
   // ─── 봇 시작 시 음성방 세션 복구 ───
   let voiceRecoveryCount = 0;
@@ -336,6 +353,12 @@ client.once('ready', async () => {
 
   // 루시드드림 서버 음성채널 접속 (봇이 떠난 1330 서버는 제거)
   // connectVoicePersistent('1513554970304319528', '1513554971222872109'); // 2026-07-06 채널 삭제됨(로그스팸) — 새 채널 ID로 재활성화 가능
+});
+
+// ─── 봇이 새 서버에 초대됨 → guild_id 자동수집 + 라이센스 미등록 안내 ───
+client.on('guildCreate', guild => {
+  enterGuild(guild.id);
+  require('./src/guild-onboard').onGuildCreate(guild);
 });
 
 // ─── 서버 신규 입장 → 자동 가입 + 환영 메시지 ───
@@ -491,6 +514,14 @@ client.on('messageCreate', msg => {
         const { drawHihi } = require('./src/ui-canvas');
         const buf = await drawHihi();
         await msg.channel.send({ files: [new AttachmentBuilder(buf, { name: 'hihi.png' })] });
+      } else if (cmd === '!찐막') {
+        if (msg.author.id !== '1474230163079303169') return; // 지정 유저 전용
+        const _jnow = Date.now();
+        if (_jnow - ((global._jjinmakCD = global._jjinmakCD || new Map()).get(msg.author.id) || 0) < 3000) return; // 쿨타임 3초
+        global._jjinmakCD.set(msg.author.id, _jnow);
+        const { drawJjinmak } = require('./src/ui-canvas');
+        const buf = await drawJjinmak();
+        await msg.channel.send({ files: [new AttachmentBuilder(buf, { name: 'jjinmak.png' })] }).catch(() => {});
       }
     })().catch(console.error);
   }
@@ -533,6 +564,15 @@ client.on('interactionCreate', async interaction => {
     return;
   }
 
+  // ── 라이센스 게이트 (슬래시·버튼·셀렉트·모달 공통. 오너·화이트리스트·/라이센스 계열은 미들웨어가 예외 처리) ──
+  if (interaction.guildId) {
+    const gcmd = interaction.isChatInputCommand() ? client.commands.get(interaction.commandName) : null;
+    const gate = licenseMiddleware.check(interaction, gcmd);
+    if (!gate.allowed) {
+      return interaction.reply({ embeds: [gate.embed], flags: 64 }).catch(() => {});
+    }
+  }
+
   // ── 슬래시 커맨드 ──
   if (interaction.isChatInputCommand()) {
     const cmd = client.commands.get(interaction.commandName);
@@ -540,11 +580,6 @@ client.on('interactionCreate', async interaction => {
     // 383850482172428298 — 10% 확률로 기능 대신 군가 ㅋㅋ
     if (interaction.user.id === '383850482172428298' && Math.random() < 0.1) {
       return interaction.reply({ content: 'https://www.youtube.com/watch?v=p6I95jd3I_w' }).catch(() => {});
-    }
-    // ── 라이센스 게이트 (만료/미등록 시 차단. exempt·owner·화이트리스트는 예외) ──
-    const gate = licenseMiddleware.check(interaction, cmd);
-    if (!gate.allowed) {
-      return interaction.reply({ embeds: [gate.embed], flags: 64 }).catch(() => {});
     }
     try {
       await cmd.execute(interaction, poller, panel, rewardManager, adminPanel, horse);
@@ -562,6 +597,11 @@ client.on('interactionCreate', async interaction => {
   if (interaction.isButton()) {
     try {
       const customId = interaction.customId;
+
+      // ── 칭호 강화/리롤 확인 버튼 (상점 collector 폐기 → 일반 버튼 핸들러) ──
+      if (customId.startsWith('titlereroll_') || customId.startsWith('titleenhance_')) {
+        return require('./src/title-ops').handleButton(interaction);
+      }
 
       // ── 도움말 페이지 네비게이션 ──
       if (customId === 'help_noop') return;
@@ -699,17 +739,22 @@ client.on('interactionCreate', async interaction => {
           const { hand: dFinal } = dealerPlay(dh, dk);
           const r1 = resolveGame(ph, dFinal, bet);
           const r2 = resolveGame(sh, dFinal, bet);
+          // 칭호 게임 배당 보너스 (스플릿 H1/H2 순익 증액)
+          try { const p1 = require('./src/bank').applyPayoutBonus(db, game.discord_id, r1.payout, bet); if (p1 !== r1.payout) r1.payout = p1; } catch (_) {}
+          try { const p2 = require('./src/bank').applyPayoutBonus(db, game.discord_id, r2.payout, bet); if (p2 !== r2.payout) r2.payout = p2; } catch (_) {}
           if (r1.payout > 0) {
             db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(r1.payout, game.discord_id);
             if (r1.payout - bet > 0) chargeGameTax(db, queries, game.discord_id, r1.payout - bet);
+            bankSettle(db, queries, r1.payout - bet, '블랙잭 스플릿 정산 (H1)');
           } else {
-            bankDeposit(db, queries, Math.floor(bet * 0.5), '블랙잭 스플릿 패배 50% (H1)');
+            bankSettle(db, queries, -bet, '블랙잭 스플릿 패배 정산 (H1)');
           }
           if (r2.payout > 0) {
             db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(r2.payout, game.discord_id);
             if (r2.payout - bet > 0) chargeGameTax(db, queries, game.discord_id, r2.payout - bet);
+            bankSettle(db, queries, r2.payout - bet, '블랙잭 스플릿 정산 (H2)');
           } else {
-            bankDeposit(db, queries, Math.floor(bet * 0.5), '블랙잭 스플릿 패배 50% (H2)');
+            bankSettle(db, queries, -bet, '블랙잭 스플릿 패배 정산 (H2)');
           }
           const fu1 = queries.getUser.get(game.discord_id);
           if (fu1) queries.logTransaction.run(fu1.id, 'blackjack_' + r1.result, r1.payout - bet, fu1.balance, r1.text + ' (H1)', null);
@@ -808,7 +853,7 @@ client.on('interactionCreate', async interaction => {
           playerHand.push(deck.pop());
           if (isBust(playerHand)) {
             queries.updateBJGame.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'bust', game.message_id, gameId);
-            bankDeposit(db, queries, Math.floor(bet * 0.5), '블랙잭 버스트 패배 50%');
+            bankSettle(db, queries, -bet, '블랙잭 버스트 패배 정산');
             if (user) queries.logTransaction.run(user.id, 'blackjack_bust', -bet, user.balance, '블랙잭 버스트', null);
             queries.logGameStat.run(game.discord_id, 'blackjack', 'bust', bet, 0);
             {
@@ -884,20 +929,23 @@ client.on('interactionCreate', async interaction => {
           }
           const { result, payout, text } = resolveGame(playerHand, dealerHand, action === 'bj_double' ? bet : game.bet);
           const bjBet = action === 'bj_double' ? bet : game.bet;
-          if (payout > 0) {
-            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(payout, game.discord_id);
-            if (payout - bjBet > 0) chargeGameTax(db, queries, game.discord_id, payout - bjBet);
+          const payBj = require('./src/bank').applyPayoutBonus(db, game.discord_id, payout, bjBet); // 칭호 게임 배당 보너스
+          if (payBj > 0) {
+            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(payBj, game.discord_id);
+            if (payBj - bjBet > 0) chargeGameTax(db, queries, game.discord_id, payBj - bjBet);
+            bankSettle(db, queries, payBj - bjBet, '블랙잭 정산'); // push는 net=0 no-op
           } else {
-            bankDeposit(db, queries, Math.floor(bjBet * 0.5), '블랙잭 패배 50%');
+            bankSettle(db, queries, -bjBet, '블랙잭 패배 정산');
           }
           const finalUser = queries.getUser.get(game.discord_id);
           if (finalUser) {
-            const netChange = payout - bjBet;
+            const netChange = payBj - bjBet;
             queries.logTransaction.run(finalUser.id, 'blackjack_' + result, netChange, finalUser.balance, text, null);
           }
-          queries.logGameStat.run(game.discord_id, 'blackjack', result, game.bet, payout);
+          queries.logGameStat.run(game.discord_id, 'blackjack', result, game.bet, payBj);
           queries.updateBJGame.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), result, game.message_id, gameId);
           {
+            const gLabel = payBj > bjBet ? require('./src/bank').titleGameLabel(db, game.discord_id) : '';
             const resBuf = drawBlackjackCanvas({
               phase: result === 'bust' ? 'bust' : 'result',
               playerHand, dealerHand,
@@ -906,7 +954,7 @@ client.on('interactionCreate', async interaction => {
               balance: finalUser ? finalUser.balance : 0,
               result, resultText: text,
             });
-            await interaction.editReply({ files: [new AttachmentBuilder(resBuf, { name: 'blackjack.png' })], embeds: [], components: [] }).catch(() => {});
+            await interaction.editReply({ content: gLabel || undefined, files: [new AttachmentBuilder(resBuf, { name: 'blackjack.png' })], embeds: [], components: [] }).catch(() => {});
           }
           return;
         }
@@ -947,6 +995,8 @@ client.on('interactionCreate', async interaction => {
         }
 
         const r = holdem.resolve({ ante: game.ante, aa: game.aa, called, playerHole, dealerHole, community });
+        // 칭호 게임 배당 보너스 — 순익 증액 (payout/net 동시 갱신)
+        try { const bp = require('./src/bank').applyPayoutBonus(db, game.discord_id, r.payout, r.staked); if (bp !== r.payout) { r.payout = bp; r.net = bp - r.staked; } } catch (_) {}
 
         // 정산: payout 지급 + 운영기금(BANK) net 역방향 (총량중립)
         if (r.payout > 0) {
@@ -969,7 +1019,8 @@ client.on('interactionCreate', async interaction => {
           playerName: r.playerName, dealerName: r.dealerName, dealerQual: r.dealerQual,
           aaName: r.aaName, aaWin: r.aaWin, aaMult: r.aaMult, net: r.net, tieNote: r.tieNote,
         });
-        await interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'holdem.png' })], embeds: [], components: [] }).catch(() => {});
+        const gLabelH = r.net > 0 ? require('./src/bank').titleGameLabel(db, game.discord_id) : '';
+        await interaction.editReply({ content: gLabelH || undefined, files: [new AttachmentBuilder(buf, { name: 'holdem.png' })], embeds: [], components: [] }).catch(() => {});
         return;
       }
 
@@ -1230,6 +1281,10 @@ client.on('interactionCreate', async interaction => {
         try { await interaction.deferUpdate(); } catch { return; }
 
         if (action === 'loan_approve') {
+          // 대출 승인은 대출자(lender)/관리자/오너만 — 신청 본인(borrower)의 자가승인 차단
+          if (isBorrower && !isLender && !isAdmin && !isOwner) {
+            await interaction.followUp({ content: '❌ 본인이 신청한 대출은 스스로 승인할 수 없습니다. 대출자(빌려주는 쪽) 또는 관리자가 승인해야 합니다.', flags: 64 }).catch(() => {}); return;
+          }
           const { ok, msg } = approveLoan(loanId);
           if (!ok) {
             await interaction.followUp({ content: `❌ ${msg}`, flags: 64 }).catch(() => {}); return;
@@ -2025,7 +2080,7 @@ async function handleAdminPanelButton(interaction, customId) {
     ap_adminloan:  () => makeModal('adminloan',  '💳 관리자 대출 제의', [{ id: 'userId', label: '유저 ID 또는 닉네임' }, { id: 'amount', label: '대출 금액 (P)' }, { id: 'rate', label: '이자율 % (기본 5)', placeholder: '5', required: false }, { id: 'days', label: '기간 (일, 미입력=무기한)', placeholder: '무기한', required: false }]),
     ap_itemgive:   () => makeModal('itemgive',   '🎁 아이템 지급', [{ id: 'userId', label: '유저 ID 또는 닉네임' }, { id: 'itemId', label: '아이템 ID (숫자)' }, { id: 'qty', label: '수량 (기본 1)', placeholder: '1', required: false }]),
     ap_itemdelete: () => makeModal('itemdelete', '🧹 인벤토리 삭제', [{ id: 'userId', label: '유저 ID 또는 닉네임' }, { id: 'itemId', label: '아이템 ID (all=전체)', placeholder: 'all' }]),
-    ap_reset:        () => makeModal('reset',        '♻️ 경제 초기화',    [{ id: 'keep', label: '유지 잔액 (기본 0)', placeholder: '0' }, { id: 'confirm', label: '"경제초기화확인" 입력' }]),
+    ap_reset:        () => makeModal('reset',        '♻️ 경제 초기화',    [{ id: 'keep', label: '지급 시드 잔액 (기본 0)', placeholder: '0' }, { id: 'full', label: '전체초기화 Y (인벤/칭호/과제/역할)', placeholder: 'N — 비우면 잔액만' }, { id: 'confirm', label: '"경제초기화확인" 입력' }]),
     // ── 신규 기능 ──
     ap_air_draw:     () => makeModal('air_draw',     '🎉 에어드랍 추첨 실행', [{ id: 'count', label: '당첨 인원수' }, { id: 'total', label: '분배할 총 포인트 (P)' }]),
     ap_redist:       () => makeModal('redist',       '♻️ 포인트 재분배',  [{ id: 'count', label: '분배받을 당첨 인원수' }]),
@@ -2446,23 +2501,14 @@ async function handleAdminPanelModal(interaction, rawId) {
   if (type === 'reset') {
     const keep    = parseInt(get('keep')) || 0;
     const confirm = get('confirm');
+    const full    = /^\s*(y|yes|ㅇ|전체)/i.test(get('full') || '');
     if (confirm !== '경제초기화확인') return interaction.editReply('❌ 확인 문자열 틀림. "경제초기화확인" 입력 필수');
-    const countRow = db.prepare('SELECT COUNT(*) as cnt FROM users').get();
-    const count = countRow ? countRow.cnt : 0;
-    let loanCount = 0;
-    db.transaction(() => {
-      db.prepare('UPDATE users SET balance = ?').run(keep);
-      // 대출 전체 취소 + 신용도 초기화 (500점, 변동기록 삭제)
-      loanCount = db.prepare("UPDATE loans SET status = 'cancelled', updated_at = unixepoch() WHERE status IN ('pending','active','overdue')").run().changes;
-      db.prepare('UPDATE users SET credit_score = 500').run();
-      db.prepare('DELETE FROM credit_log').run();
-      queries.createReset.run('manual', keep, null, interaction.user.id);
-    })();
+    const r = await require('./src/economy-reset').resetEconomy(db, queries, { keep, full, client, by: interaction.user.id });
     bankPanel.refresh();
-    return interaction.editReply(
-      `♻️ 경제 초기화 완료 — **${count}명** → **${keep.toLocaleString()}P**\n` +
-      `💳 대출 **${loanCount}건** 전체 취소 · 📊 신용점수 전원 **500점** 초기화 · 변동기록 삭제`
-    );
+    let msg = `♻️ 경제 초기화 완료 — **${r.count}명** → **${keep.toLocaleString()}P** (운영기금 유지)\n` +
+              `💳 대출 **${r.loanCount}건** 전체 취소 · 📊 신용점수 전원 **500점** 초기화 · 변동기록 삭제`;
+    if (r.full) msg += `\n🧹 **전체초기화**: 인벤 ${r.wiped.inventory} · 칭호 ${r.wiped.titles} · 도전과제 ${r.wiped.challenge} · 전적 ${r.wiped.stats} · 출석 ${r.wiped.attend} · 역할기록 ${r.wiped.roles}건 삭제 (디스코드 역할 ${r.rolesRemoved}개 회수)`;
+    return interaction.editReply(msg);
   }
 
   // ── 관리자 대출 ──

@@ -1,7 +1,7 @@
 'use strict';
 
 const { EmbedBuilder } = require('discord.js');
-const { db, queries } = require('./database');
+const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 
 // ─── 출석체크 설정 (채널/역할 고정값) ───
 const ANNOUNCE_CHANNEL_ID = '1513554970992181339';
@@ -112,7 +112,9 @@ function doCheckIn(discordId, username) {
     }
     const cnt  = queries.countAttendanceToday.get(dateKey).cnt;
     const rank = cnt + 1;
-    const reward = rewardForRank(rank);
+    let reward = rewardForRank(rank);
+    // 커스텀 칭호 출석 부스트 효과(attend_mult)
+    try { reward = Math.floor(reward * (require('./title-badge').effval(db, discordId, 'attend_mult') || 1)); } catch (_) {}
 
     queries.addAttendance.run(discordId, dateKey, rank, reward);
     db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(reward, discordId);
@@ -150,18 +152,28 @@ function doCheckIn(discordId, username) {
   return result;
 }
 
-// ─── 자정 공지 발송 ───
-async function sendDailyAnnounce(client) {
+// 길드별 공지 채널 결정 (설정 attend_channel → 운영길드면 기존 채널 → systemChannel)
+async function resolveChannel(client, guildId, settingKey, legacyDefault) {
+  const r = queries.getSetting.get(settingKey);
+  const chId = (r && r.value) ? r.value : (guildId === LEGACY_GUILD ? legacyDefault : '');
+  let ch = chId ? await client.channels.fetch(chId).catch(() => null) : null;
+  if (!ch && guildId) {
+    const g = await client.guilds.fetch(guildId).catch(() => null);
+    if (g) {
+      ch = g.systemChannel && g.systemChannel.permissionsFor(g.members.me)?.has('SendMessages')
+        ? g.systemChannel
+        : g.channels.cache.find((c) => c.type === 0 && c.permissionsFor(g.members.me)?.has('SendMessages'));
+    }
+  }
+  return ch || null;
+}
+
+// ─── 자정 공지 발송 (길드별) ───
+async function announceGuild(client, guildId) {
   try {
-    if (!isEnabled()) {
-      console.log('[Attendance] 출석체크 비활성 상태 — 공지 생략');
-      return;
-    }
-    const channel = await client.channels.fetch(ANNOUNCE_CHANNEL_ID).catch(() => null);
-    if (!channel) {
-      console.error('[Attendance] 공지 채널을 찾을 수 없음:', ANNOUNCE_CHANNEL_ID);
-      return;
-    }
+    if (!isEnabled()) return; // 길드별 설정
+    const channel = await resolveChannel(client, guildId, 'attend_channel', ANNOUNCE_CHANNEL_ID);
+    if (!channel) { console.error('[Attendance] 공지 채널 없음:', guildId); return; }
     const reward = getReward();
     const embed = new EmbedBuilder()
       .setColor(0x22c55e)
@@ -171,14 +183,17 @@ async function sendDailyAnnounce(client) {
         `\`/출석체크\` 명령어로 출석하고 **${reward.toLocaleString()}P** 받아가세요!`
       )
       .setTimestamp();
-
-    await channel.send({
-      embeds: [embed],
-      allowedMentions: { parse: [] },
-    });
-    console.log('[Attendance] 출석체크 초기화 공지 발송 완료');
+    await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+    console.log('[Attendance] 출석 공지 발송:', guildId);
   } catch (e) {
-    console.error('[Attendance] 공지 발송 실패:', e.message);
+    console.error('[Attendance] 공지 발송 실패:', guildId, e.message);
+  }
+}
+
+// 전 길드 순회 공지 (comp/payback 동일 패턴)
+async function sendDailyAnnounce(client) {
+  for (const gid of listGuildDbIds()) {
+    await runWithGuild(gid, () => announceGuild(client, gid));
   }
 }
 

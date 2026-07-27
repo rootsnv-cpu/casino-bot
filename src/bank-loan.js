@@ -25,10 +25,13 @@ function getTerms(discordId) {
   const cfg   = getConfig();
   const score = credit.getScore(discordId);
   const tier  = credit.getTier(score);
+  // 커스텀 칭호 효과: 대출한도 배율↑(loan_limit_mult), 이자 감면(loan_rate_cut)
+  let tLimit = 1, tRateCut = 0;
+  try { const TB = require('./title-badge'); tLimit = TB.effval(db, discordId, 'loan_limit_mult') || 1; tRateCut = TB.effval(db, discordId, 'loan_rate_cut') || 0; } catch (_) {}
   return {
     cfg, score, tier,
-    amount:     Math.floor(cfg.baseAmount * tier.limitMult),
-    ratePerDay: cfg.baseRate * tier.rateMult,
+    amount:     Math.floor(cfg.baseAmount * tier.limitMult * tLimit),
+    ratePerDay: cfg.baseRate * tier.rateMult * (1 - Math.min(1, tRateCut)),
   };
 }
 
@@ -170,7 +173,9 @@ function autoRepay(discordId, reward, sourceLabel) {
     if (!reward || reward <= 0) return null;
 
     const cfg = getConfig();
-    const cut = Math.floor(reward * cfg.autoRepayRatio);
+    let _arRatio = cfg.autoRepayRatio;
+    try { _arRatio *= (1 - Math.min(1, require('./title-badge').effval(db, discordId, 'autorepay_cut') || 0)); } catch (_) {} // 칭호 자동상환율 인하
+    const cut = Math.floor(reward * _arRatio);
     if (cut <= 0) return null;
 
     const user = queries.getUser.get(discordId);

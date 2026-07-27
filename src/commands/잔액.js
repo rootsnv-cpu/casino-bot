@@ -52,7 +52,7 @@ module.exports = {
     if (totalMult > 1) boost = { multLabel: fmtM(totalMult), remainSec, roleActive, timeActive: remainSec > 0 };
 
     try {
-      const buf = await drawBalanceCard({ titles: require('../challenge').getTitles(target.id), username: nick, avatarUrl, balance: user.balance, rank, boost, isOwner: target.id === '1476855845454217399', isAdmin: !!(member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => member.roles.cache.has(r))) });
+      const buf = await drawBalanceCard({ discord_id: target.id, titles: require('../challenge').getTitles(target.id), username: nick, avatarUrl, balance: user.balance, rank, boost, isOwner: target.id === '1476855845454217399', isAdmin: !!(member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => member.roles.cache.has(r))) });
       return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'balance.png' })] });
     } catch (e) {
       console.error('[잔액] 캔버스 실패:', e.message);

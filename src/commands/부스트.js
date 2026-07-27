@@ -90,7 +90,8 @@ module.exports = {
     const multLabel = fmt(effMult);
     const potLabel  = fmt(tagBonusMult * BOOST_MULTIPLIER); // 태그 달면 도달하는 배율
 
-    const expiresAt = nowSec + BOOST_HOURS * 3600;
+    let _btMult = 1; try { _btMult = require('../title-badge').effval(db, discordId, 'boost_time_mult') || 1; } catch (_) {} // 칭호 부스트 지속 연장
+    const expiresAt = nowSec + Math.floor(BOOST_HOURS * 3600 * _btMult);
 
     // ─── 차감 + 부스트 등록 (원자적 트랜잭션) ───
     try {
@@ -112,7 +113,7 @@ module.exports = {
       ? interaction.member.displayAvatarURL({ extension: 'png', size: 128 })
       : interaction.user.displayAvatarURL({ extension: 'png', size: 128 });
     try {
-      const buf = await drawBoost({
+      const buf = await drawBoost({ discord_id: discordId,
         username: nick, avatarUrl, titles: require('../challenge').getTitles(discordId), isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))),
         cost: BOOST_COST, hours: BOOST_HOURS, multLabel,
         breakdown: boostBreakdown(tagMult, BOOST_MULTIPLIER),

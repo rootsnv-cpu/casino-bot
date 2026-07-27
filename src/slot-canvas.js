@@ -13,7 +13,7 @@ try {
     'C:\\Windows\\Fonts\\malgun.ttf',
   ];
   for (const p of candidates) {
-    if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'SlotKR'); KR = 'SlotKR, sans-serif'; break; }
+    if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'SlotKR'); KR = 'SlotKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; }
   }
 } catch (_) {}
 
@@ -985,6 +985,7 @@ function drawSlotCanvas(opts) {
   }
   ctx.textAlign = 'left';
 
+  if (opts && opts.pink) { const _pg = canvas.getContext('2d'); _pg.fillStyle = 'rgba(244,114,182,0.13)'; _pg.fillRect(0, 0, canvas.width, canvas.height); }
   return canvas.toBuffer('image/png');
 }
 

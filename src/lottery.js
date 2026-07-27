@@ -36,7 +36,8 @@ function _giveItem(discordId, itemId, qty) {
 // 반환: { ok, error?, remain?, total?, timeoutWins, defenseWins, blanks, spent, balance, tItemName, dItemName }
 function draw(user, item, qty, opts = {}) {
   const free  = !!opts.free;
-  const total = free ? 0 : item.price * qty;
+  let _ld = 0; try { _ld = require('./title-badge').effval(db, user.discord_id, 'lotto_discount') || 0; } catch (_) {} // 칭호 로또 할인
+  const total = free ? 0 : Math.floor(item.price * qty * (1 - Math.min(1, _ld)));
 
   // 하루 한정(서버 전체) 체크 — 지급(free)도 판매수량 소모
   const limit = item.lotto_daily_limit || 0;
@@ -59,7 +60,7 @@ function draw(user, item, qty, opts = {}) {
   const tShop = tItem ? getItemAny.get(tItem) : null;
   const dShop = dItem ? getItemAny.get(dItem) : null;
 
-  const timeoutImmune = ownerTimeoutImmune(user.discord_id); // 오너 탐아권 면제 시 timeout 당첨→꽝
+  const timeoutImmune = false; // 오너 탐아권 면제 해제 — 전원 정상 당첨
   let timeoutWins = 0, defenseWins = 0, blanks = 0;
   for (let i = 0; i < qty; i++) {
     const r = Math.random() * 100;
@@ -113,7 +114,8 @@ function drawRole(user, item, qty, guildId, opts = {}) {
   }
   // ── 역할 보유 정원 체크 (0=무제한) ──
   const maxHolders = parseInt(item.role_max_holders) || 0;
-  if (maxHolders > 0) {
+  let _rsp = 0; try { _rsp = require('./title-badge').effval(db, user.discord_id, 'role_slot_priority') || 0; } catch (_) {} // 칭호 역할복권 우선정원(1.0=정원무시)
+  if (maxHolders > 0 && _rsp < 1) {
     const holders = queries.countActiveRoleHolders.get(item.role_id, nowSec).cnt;
     if (holders >= maxHolders) return { ok: false, error: 'role_full', holders, max: maxHolders };
   }
@@ -161,6 +163,10 @@ function ensureCustomTitleTable() {
     won_at     INTEGER DEFAULT (unixepoch()),
     set_at     INTEGER
   );`);
+  // 배지/효과 컬럼 (구 테이블 호환 — database.js와 동일 보장)
+  for (const c of ['badge_icon INTEGER DEFAULT -1', 'badge_tier INTEGER DEFAULT -1', 'tax_cut REAL DEFAULT 0', "effects TEXT DEFAULT '{}'"]) {
+    try { db.exec(`ALTER TABLE custom_title_grants ADD COLUMN ${c}`); } catch (_) { /* 이미 있으면 무시 */ }
+  }
 }
 
 // 통합 복권: JSON 확률표(prize_config)로 한 장에서 여러 상품을 판정
@@ -187,7 +193,7 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
   if (!Array.isArray(bands)) bands = [];
 
   const nowSec = Math.floor(Date.now() / 1000);
-  const timeoutImmune = ownerTimeoutImmune(user.discord_id); // 오너 탐아권 면제 시 timeout 밴드→꽝
+  const timeoutImmune = false; // 오너 탐아권 면제 해제 — 전원 정상
   // 밴드 사전 준비: 상품 유효성 + 역할 수령가능 여부
   for (const b of bands) {
     if (b.t === 'timeout' || b.t === 'defense') b._shop = b.item ? getItemAny.get(b.item) : null;
@@ -239,6 +245,7 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
 
   const roleWins = [];
   let customTitleWin = false;
+  let customTitleRoll = null; // 당첨 시 배지·효과 롤 결과(등급 안내용)
   const give = db.transaction(() => {
     if (free) {
       queries.logTransaction.run(user.id, 'lottery_grant', 0, user.balance, `통합복권 지급 자동사용: ${item.name} x${qty}`, String(item.id));
@@ -259,8 +266,12 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
         roleWins.push({ role: b.role, expiresAt: exp });
       }
       if (b.t === 'custom_title' && b._won) {
-        db.prepare('INSERT INTO custom_title_grants (discord_id) VALUES (?)').run(user.discord_id);
+        // 당첨 시 1회 랜덤 롤 → 배지 아이콘/티어/세금감면 확정 저장
+        const roll = require('./title-badge').rollReward();
+        db.prepare('INSERT INTO custom_title_grants (discord_id, badge_icon, badge_tier, effects) VALUES (?, ?, ?, ?)')
+          .run(user.discord_id, roll.badge_icon, roll.badge_tier, JSON.stringify(roll.effects || {}));
         customTitleWin = true;
+        customTitleRoll = roll;
       }
     }
     if (refundTotal > 0) {
@@ -275,7 +286,7 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
   const timeoutWins = Object.entries(timeoutW).map(([id, c]) => ({ name: nameOf(id), count: c }));
   const defenseWins = Object.entries(defenseW).map(([id, c]) => ({ name: nameOf(id), count: c }));
   const balance = queries.getUser.get(user.discord_id).balance;
-  return { ok: true, timeoutWins, defenseWins, roleWins, refundTotal, blanks, spent: total, balance, fullRoles, customTitleWin };
+  return { ok: true, timeoutWins, defenseWins, roleWins, refundTotal, blanks, spent: total, balance, fullRoles, customTitleWin, customTitleRoll };
 }
 
 // 리필(충전): 오늘 판매량을 차감해서 더 팔 수 있게. qty=null이면 전량 리셋(sold=0)

@@ -7,7 +7,7 @@ let KR = 'sans-serif';
 try {
   const fsMod = require('fs');
   const cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc','C:\\Windows\\Fonts\\malgunbd.ttf','C:\\Windows\\Fonts\\malgun.ttf'];
-  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'HlKR'); KR = 'HlKR, sans-serif'; break; } }
+  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'HlKR'); KR = 'HlKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; } }
 } catch (_) {}
 
 // ============================================================
@@ -92,6 +92,7 @@ function drawHighlowCanvas(opts) {
   });
 
   gtext(ctx,'타이 = 하우스 승 · 캐시아웃으로 배당 확정', W-PAD, H-12, f(11), 'rgba(248,250,252,0.35)', 0, 'right','bottom');
+  if (opts && opts.pink) { const _pg = canvas.getContext('2d'); _pg.fillStyle = 'rgba(244,114,182,0.13)'; _pg.fillRect(0, 0, canvas.width, canvas.height); }
   return canvas.toBuffer('image/png');
 }
 

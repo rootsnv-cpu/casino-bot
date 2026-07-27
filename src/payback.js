@@ -89,7 +89,8 @@ function runDailyPayback() {
   const pay = db.transaction((list) => {
     for (const r of list) {
       const loss    = -r.net;
-      const payback = Math.min(Math.floor(loss * rate), cap);
+      let pbMult = 1; try { pbMult = require('./title-badge').effval(db, r.did, 'payback_mult') || 1; } catch (_) {}
+      const payback = Math.min(Math.floor(loss * rate * pbMult), cap);
       if (payback <= 0) continue;
       db.prepare('UPDATE users SET balance = balance + ?, payback_last_at = ? WHERE id = ?')
         .run(payback, now, r.uid);

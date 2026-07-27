@@ -16,7 +16,7 @@ async function render(targetUser, targetMember, isSelf) {
   const achieveShow = achSorted.slice(0, 8);
   const achieveMore = p.achieve.length - achieveShow.length;
   const achieveGot = p.achieve.filter(m => m.claimed).length;
-  const buf = await drawChallenges({
+  const buf = await drawChallenges({ discord_id: targetUser.id,
     username: nick, avatarUrl, dailyTheme: p.dailyTheme,
     daily: p.daily, weekly: p.weekly,
     achieve: achieveShow, achieveMore, achieveGot,

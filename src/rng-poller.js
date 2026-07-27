@@ -2,7 +2,7 @@
 
 const EventEmitter = require('events');
 const { db, queries, runWithGuild, listGuildDbIds } = require('./database');
-const { chargeGameTax, bankDeposit } = require('./bank');
+const { chargeGameTax, bankSettle } = require('./bank');
 const { createShoe, reshuffleShoe, dealGame, genLightning, lightningProduct, LIGHTNING } = require('./rng-engine');
 const fairness = require('./fairness');
 
@@ -314,13 +314,15 @@ class RngPoller extends EventEmitter {
         queries.settleBet.run(betResult, payout, bet.id);
 
         if (payout > 0) {
+          payout = require('./bank').applyPayoutBonus(db, bet.discord_id, payout, bet.amount); // 칭호 게임 배당 보너스
           db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?')
             .run(payout, bet.discord_id);
           const netWin = payout - bet.amount;
           if (netWin > 0) chargeGameTax(db, queries, bet.discord_id, netWin);
+          bankSettle(db, queries, netWin, '바카라 승리 정산'); // 순익 부담 (push는 net=0 no-op)
         } else if (betResult === 'lose') {
-          // 패배 베팅분의 50%는 운영기금 적립, 50%는 소멸 (블랙잭과 동일)
-          bankDeposit(db, queries, Math.floor(bet.amount * 0.5), '바카라 패배 50%');
+          // 패배 베팅 전액 운영기금 회수 (완전 총량중립)
+          bankSettle(db, queries, -bet.amount, '바카라 패배 정산');
         }
 
         const user = queries.getUser.get(bet.discord_id);

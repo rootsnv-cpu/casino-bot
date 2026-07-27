@@ -48,14 +48,35 @@ module.exports = {
       const code = interaction.options.getString('코드');
       const r = license.activate(interaction.guildId, interaction.guild?.name || '', interaction.user.id, code);
       if (!r.ok) return interaction.reply({ content: `❌ ${r.msg}`, flags: 64 }).catch(() => {});
-      const embed = new EmbedBuilder().setTitle('✅ 라이센스 등록 완료').setColor(0x2ecc71)
-        .setDescription('이 서버에서 모든 기능을 사용할 수 있습니다.')
+
+      const plan  = String(r.plan || 'monthly').toUpperCase();
+      const licId = `${r.prefix || '----'}••••`;
+      const E = ''; // ANSI ESC (디스코드 코드블록 색상)
+      const embed = new EmbedBuilder()
+        .setColor(0x1abc9c)
+        .setTitle('🎖️　LICENSE ACTIVATED')
+        .setDescription([
+          '### ✅ 서버 라이센스가 정식 인증되었습니다',
+          `**${interaction.guild?.name || '이 서버'}**의 모든 기능이 활성화되었습니다.`,
+          '',
+          '```ansi',
+          `${E}[0;32m● STATUS    ACTIVE  ·  정품 인증 완료${E}[0m`,
+          `${E}[0;36m● PLAN      ${plan}${E}[0m`,
+          `${E}[0;36m● LICENSE   ${licId}${E}[0m`,
+          '```',
+        ].join('\n'))
         .addFields(
-          { name: '만료일', value: `${fmtKST(r.expiresAt)}`, inline: true },
-          { name: '남은 기간', value: `D-${daysLeft(r.expiresAt)}`, inline: true },
-        );
+          { name: '🏠 서버', value: interaction.guild?.name || '-', inline: true },
+          { name: '🎟️ 라이센스', value: licId, inline: true },
+          { name: '📦 플랜', value: plan, inline: true },
+          { name: '🗓️ 인증일시', value: fmtKST(r.activatedAt || Math.floor(Date.now() / 1000)), inline: true },
+          { name: '⏳ 만료일시', value: fmtKST(r.expiresAt), inline: true },
+          { name: '📅 잔여 기간', value: `D-${daysLeft(r.expiresAt)}`, inline: true },
+        )
+        .setFooter({ text: 'License verified · 정품 라이센스 인증 시스템' })
+        .setTimestamp();
       brand.applyBrand(embed);
-      return interaction.reply({ embeds: [embed], flags: 64 }).catch(() => {});
+      return interaction.reply({ embeds: [embed] }).catch(() => {}); // 공개(전체 메시지)
     }
 
     // 상태

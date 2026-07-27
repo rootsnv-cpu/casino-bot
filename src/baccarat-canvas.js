@@ -13,7 +13,7 @@ try {
     'C:\\Windows\\Fonts\\malgun.ttf',
   ];
   for (const p of candidates) {
-    if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'BaccKR'); KR = 'BaccKR, sans-serif'; break; }
+    if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'BaccKR'); KR = 'BaccKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; }
   }
 } catch (_) { /* noop */ }
 

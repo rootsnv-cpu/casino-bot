@@ -103,7 +103,8 @@ function onMessage(_msg) { /* no-op */ }
 
 function reward(client, guild, _inviteeUser, rec) {
   try {
-    const amount = parseInt(cfg('reward'), 10) || 0;
+    let amount = parseInt(cfg('reward'), 10) || 0;
+    try { amount = Math.floor(amount * (require('./title-badge').effval(db, rec.inviter_id, 'invite_mult') || 1)); } catch (_) {} // 칭호 초대 보상 부스트
     // 지급 (초대자 계정 없으면 생성)
     queries.createUser.run(rec.inviter_id, rec.inviter_id);
     db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(amount, rec.inviter_id);

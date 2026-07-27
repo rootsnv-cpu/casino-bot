@@ -4,7 +4,7 @@ const {
   SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, AttachmentBuilder,
 } = require('discord.js');
 const { db, queries, runWithGuild, listGuildDbIds } = require('../database');
-const { chargeGameTax, bankDeposit } = require('../bank');
+const { chargeGameTax, bankSettle } = require('../bank');
 const { drawHighlowCanvas } = require('../highlow-canvas');
 const fairness = require('../fairness');
 
@@ -61,7 +61,7 @@ function buttonsFor(userId, st) {
 }
 
 function renderFiles(st, opts) {
-  const buf = drawHighlowCanvas({
+  const buf = drawHighlowCanvas({ pink: (st && st.discord_id)==='1412364934347624491', 
     history: JSON.parse(st.history || '[]'),
     current: st.card,
     mult: st.mult,
@@ -92,11 +92,13 @@ function playEmbed(st, balance) {
 
 // 승리 정산 (캐시아웃/캡 도달/자동). st.mult 기준 지급 + 세금 + 로그 + 상태 삭제
 function settleWin(st, descSuffix) {
-  const payout = payoutOf(st);
+  let payout = payoutOf(st);
+  payout = require('../bank').applyPayoutBonus(db, st.discord_id, payout, st.bet); // 칭호 게임 배당 보너스
   db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(payout, st.discord_id);
   const user = queries.getUser.get(st.discord_id);
   if (user) queries.logTransaction.run(user.id, 'highlow_win', payout, user.balance, `하이로우 캐시아웃 x${st.mult.toFixed(2)}${descSuffix || ''}`, null);
   chargeGameTax(db, queries, st.discord_id, payout - st.bet);
+  bankSettle(db, queries, payout - st.bet, '하이로우 승리 정산');
   queries.logGameStat.run(st.discord_id, 'highlow', 'win', st.bet, payout);
   queries.deleteHighlow.run(st.discord_id);
   return payout;
@@ -175,6 +177,7 @@ module.exports = {
       if (st.steps < 1) return interaction.followUp({ content: '⚠️ 최소 한 번은 맞혀야 캐시아웃할 수 있습니다.', flags: 64 }).catch(() => {});
       const payout = settleWin(st, '');
       const user = queries.getUser.get(ownerId);
+      const gLabel = require('../bank').titleGameLabel(db, ownerId);
       const embed = new EmbedBuilder()
         .setColor(0x22c55e)
         .setTitle('🃏 하이로우 — 💰 캐시아웃!')
@@ -187,7 +190,7 @@ module.exports = {
           { name: '잔액', value: `${(user ? user.balance : 0).toLocaleString()}P`, inline: true },
         )
         .setImage('attachment://highlow.png')
-        .setFooter({ text: '순익 5% 세금 적용 · /하이로우 로 새 게임' })
+        .setFooter({ text: (gLabel ? gLabel + '\n' : '') + '순익 5% 세금 적용 · /하이로우 로 새 게임' })
         .setTimestamp();
       return interaction.editReply({ embeds: [embed], components: [], files: renderFiles(st) }).catch(() => {});
     }
@@ -216,7 +219,7 @@ module.exports = {
     // ❌ 실패 (타이 포함)
     if (!win) {
       queries.deleteHighlow.run(ownerId);
-      bankDeposit(db, queries, Math.floor(st.bet * 0.5), '하이로우 패배 50%');
+      bankSettle(db, queries, -st.bet, '하이로우 패배 정산');
       queries.logGameStat.run(ownerId, 'highlow', 'lose', st.bet, 0);
       const bustSt = { ...st, card: next.code, rank: next.rank, history: histJson };
       const user = queries.getUser.get(ownerId);

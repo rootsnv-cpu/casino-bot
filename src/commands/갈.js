@@ -110,8 +110,15 @@ module.exports = {
     }
 
     const isAdmin   = useItem.item_type === 'admin';
-    const useMs     = itemMs(useItem);
-    const useDur    = itemDur(useItem);
+    let useMs       = itemMs(useItem);
+    let useDur      = itemDur(useItem);
+    // 칭호 타임아웃 감형(timeout_reduce) — 일반 갈만, 관리자탐아는 제외
+    if (!isAdmin) {
+      try {
+        const tr = Math.min(0.9, require('../title-badge').effval(db, target.id, 'timeout_reduce') || 0);
+        if (tr > 0) { useMs = Math.floor(useMs * (1 - tr)); const mins = Math.max(1, Math.round(useMs / 60000)); useDur = `${mins}분`; }
+      } catch (_) {}
+    }
 
     // ── 관리자 탐아: 방어 무시 ──
     if (isAdmin) {
@@ -156,14 +163,37 @@ module.exports = {
       return interaction.followUp({ embeds: [embed], files: [att] });
     }
 
-    // ── 일반 타임아웃: 방어권 확인 ──
+    // ── 일반 타임아웃: 방어권 / 칭호 확률방어 확인 ──
     const defenseItems = queries.getDefenseInventory.all(target.id);
-    if (defenseItems.length > 0) {
-      const timeoutDuration = useItem.duration_minutes;
-      const totalDefense    = defenseItems.reduce(
-        (sum, d) => sum + d.quantity * (d.duration_minutes || 1), 0
-      );
+    const timeoutDuration = useItem.duration_minutes;
+    const totalDefense    = defenseItems.reduce((sum, d) => sum + d.quantity * (d.duration_minutes || 1), 0);
+    let defProb = 0;
+    try { defProb = require('../title-badge').effval(db, target.id, 'defense_bonus') || 0; } catch (_) {}
 
+    // ★ 칭호 확률방어: 방어권으로 못 막는 경우 defProb 확률로 완전 방어 (방어권 유무 무관, 있으면 가장 작은 1개 소모)
+    if (totalDefense < timeoutDuration && defProb > 0 && Math.random() < defProb) {
+      let consumeTxt = '방어권 없이';
+      if (defenseItems.length > 0) {
+        const minDef = [...defenseItems].sort((a, b) => (a.duration_minutes || 1) - (b.duration_minutes || 1))[0];
+        db.transaction(() => {
+          db.prepare('UPDATE user_inventory SET quantity = quantity - 1 WHERE discord_id = ? AND item_id = ?').run(target.id, minDef.item_id);
+          db.prepare('DELETE FROM user_inventory WHERE discord_id = ? AND item_id = ? AND quantity <= 0').run(target.id, minDef.item_id);
+        })();
+        consumeTxt = `${minDef.duration_minutes}분 방어권 1개로`;
+      }
+      const att = new AttachmentBuilder(IMG_DEFENSE, { name: '방어.jpg' });
+      const embed = new EmbedBuilder()
+        .setColor(0xffd700)
+        .setDescription(`# 🍀🛡️ 기적의 방어!\n<@${target.id}>, **칭호 확률방어 (${Math.round(defProb * 100)}%)** 발동!\n${consumeTxt} **${timeoutDuration}분** 탐아를 완전 방어했습니다!`)
+        .setImage('attachment://방어.jpg')
+        .setFooter({ text: `🛡️ 칭호 방어권 효과 (${consumeTxt})` })
+        .setTimestamp();
+      await interaction.editReply({ content: '✅', components: [] });
+      await logTimeout(interaction, { executor: interaction.user, target, type: '갈', result: 'defended', detail: `칭호 확률방어 ${Math.round(defProb * 100)}%` }).catch(() => {});
+      return interaction.followUp({ embeds: [embed], files: [att] });
+    }
+
+    if (defenseItems.length > 0) {
       if (totalDefense >= timeoutDuration) {
         let remaining = timeoutDuration;
         let defMinutesConsumed = 0;
@@ -221,6 +251,7 @@ module.exports = {
         return interaction.followUp({ embeds: [embed], files: [att] });
 
       } else {
+        // 방어권 부족 + 칭호 확률방어 미발동 → 부분방어(방어권 전부 소모 + 남은 시간 타임아웃)
         const remainingMinutes = timeoutDuration - totalDefense;
         const totalConsumed    = defenseItems.reduce((s, d) => s + d.quantity, 0);
 

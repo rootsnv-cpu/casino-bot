@@ -87,7 +87,8 @@ function runDailyComp() {
 
   const pay = db.transaction((list) => {
     for (const r of list) {
-      const comp = Math.floor(r.turnover * rate);
+      let cMult = 1; try { cMult = require('./title-badge').effval(db, r.did, 'comp_mult') || 1; } catch (_) {}
+      const comp = Math.floor(r.turnover * rate * cMult);
       if (comp < minPay) continue;
       const u = queries.getUser.get(r.did);
       if (!u) continue;

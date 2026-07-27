@@ -1,6 +1,6 @@
 'use strict';
 
-const { chargeGameTax } = require('./bank');
+const { chargeGameTax, bankSettle } = require('./bank');
 const fairness = require('./fairness');
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -166,6 +166,7 @@ class HorseManager {
       // 레이스 행 먼저 생성(raceId 확보) → 그 raceId를 시드 키로 커밋 → 시드로 말 라인업 생성
       const info = queries.hrCreate.run(guildId || null, channelId, 'betting', '[]', 0, closeAt);
       const raceId = info.lastInsertRowid;
+      const displayNo = ((raceId - 1) % 50000) + 1; // 표시용 라운드 번호 — 50000 초과 시 1로 순환
 
       // provably fair: 레이스 시드 커밋. 말 라인업(오즈)+승자 추첨 모두 이 시드로 → 완전 재현.
       let raceFair = null, raceHash = null;
@@ -177,7 +178,7 @@ class HorseManager {
       const fairLine = raceHash ? `\n🔒 Provably Fair · 레이스 서버해시 \`${raceHash.slice(0, 20)}…\` (결과 후 시드 공개)` : '';
 
       // 베팅 패널 표시 (메시지 재사용/생성)
-      const firstPayload = { content: '🏇 **경마 베팅 오픈!** 말을 골라 베팅하세요.' + fairLine, files: [this._img({ phase: 'betting', raceNo: raceId, horses, timerRemain: cfg.betWindowSec, pot: 0 })], components: this.betRows(race, horses) };
+      const firstPayload = { content: '🏇 **경마 베팅 오픈!** 말을 골라 베팅하세요.' + fairLine, files: [this._img({ phase: 'betting', raceNo: displayNo, horses, timerRemain: cfg.betWindowSec, pot: 0 })], components: this.betRows(race, horses) };
       const msg = await this._panelMsg(channelId, guildId, firstPayload);
       if (!msg) { queries.hrSetStatus.run('cancelled', raceId); this.running.delete(channelId); this._delPanel(channelId); return; }
       await msg.edit(firstPayload).catch(() => {});
@@ -191,7 +192,7 @@ class HorseManager {
         const r2 = Math.max(0, closeAt - Math.floor(Date.now() / 1000));
         await msg.edit({
           content: firstPayload.content,
-          files: [this._img({ phase: 'betting', raceNo: raceId, horses, timerRemain: r2, pot: this._pot(raceId) })],
+          files: [this._img({ phase: 'betting', raceNo: displayNo, horses, timerRemain: r2, pot: this._pot(raceId) })],
           components: this.betRows(race, horses, raceId),
         }).catch(() => {});
       }
@@ -218,7 +219,7 @@ class HorseManager {
         });
         await msg.edit({
           content: f === FRAMES ? '🏁 **결승선 통과!**' : '🏇 **경주 진행 중...**',
-          files: [this._img({ phase: 'racing', raceNo: raceId, horses, positions, pot, frame: f, winnerNum: f === FRAMES ? winnerNum : null })],
+          files: [this._img({ phase: 'racing', raceNo: displayNo, horses, positions, pot, frame: f, winnerNum: f === FRAMES ? winnerNum : null })],
           components: [],
         }).catch(() => {});
         if (f < FRAMES) await sleep(FRAME_MS);
@@ -233,7 +234,7 @@ class HorseManager {
         const rev = fairness.roundReveal('horse', raceId, false);
         if (rev) revealLine = `\n🔓 레이스 시드 공개: \`${rev.serverSeed}\`\n→ SHA256 하면 베팅 때 본 서버해시와 같고, 이 시드로 승자를 재현할 수 있어요. (\`🔒 이건 뭔가요?\`)`;
       } catch (_) {}
-      const resImg = this._img({ phase: 'result', raceNo: raceId, horses, positions: finals.map((v, i) => horses[i].num === winnerNum ? 1 : v), winnerNum, pot });
+      const resImg = this._img({ phase: 'result', raceNo: displayNo, horses, positions: finals.map((v, i) => horses[i].num === winnerNum ? 1 : v), winnerNum, pot });
       await msg.edit({ content: summary.text + revealLine, files: [resImg], components: [] }).catch(() => {});
     });
   }
@@ -263,17 +264,21 @@ class HorseManager {
       for (const b of bets) {
         totalBet += b.amount;
         if (b.horse_num === winnerNum) {
-          const payout = Math.round(b.amount * wh.odds);
+          let oMult = 1; try { oMult = require('./title-badge').effval(db, b.discord_id, 'horse_odds_mult') || 1; } catch (_) {} // 칭호 경마 배당 보너스
+          const payout = require('./bank').applyPayoutBonus(db, b.discord_id, Math.round(b.amount * wh.odds * oMult), b.amount); // 칭호 게임 배당 보너스
           db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(payout, b.discord_id);
           const u = queries.getUser.get(b.discord_id);
           if (u) queries.logTransaction.run(u.id, 'horse_win', payout, u.balance, `경마 #${raceId} 적중 (${winnerNum}번 ${wh.name})`, `horse_${raceId}`);
           const netWin = payout - b.amount;
           if (netWin > 0) chargeGameTax(db, queries, b.discord_id, netWin);
+          bankSettle(db, queries, netWin, `경마 #${raceId} 승리 정산`); // 순익 운영기금 부담
           queries.hbSettle.run('win', payout, b.id);
           queries.logGameStat.run(b.discord_id, 'horse', 'win', b.amount, payout);
           winners++; totalPaid += payout;
-          winLines.push(`<@${b.discord_id}> +${(netWin).toLocaleString()}P`);
+          const _gl = require('./bank').titleGameLabel(db, b.discord_id);
+          winLines.push(`<@${b.discord_id}> +${(netWin).toLocaleString()}P${_gl ? ' ' + _gl : ''}`);
         } else {
+          bankSettle(db, queries, -b.amount, `경마 #${raceId} 패배 정산`); // 베팅 전액 운영기금 회수
           queries.hbSettle.run('lose', 0, b.id);
           queries.logGameStat.run(b.discord_id, 'horse', 'lose', b.amount, 0);
         }

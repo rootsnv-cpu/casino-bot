@@ -4,7 +4,7 @@ const {
   SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
 } = require('discord.js');
 const { db, queries } = require('../database');
-const { chargeGameTax, bankDeposit } = require('../bank');
+const { chargeGameTax, bankSettle } = require('../bank');
 const fairness = require('../fairness');
 
 // 승리 배당 1.95x (스텝마다 복리 누적) — 세전 RTP 97.5%, 순익 5% 세금
@@ -79,20 +79,23 @@ module.exports = {
 
     // ── 💰 캐시아웃: 판돈을 잔액에 지급하고 종료 ──
     if (tag === 'oe_cash') {
-      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(pot, userId);
+      const winPot = require('../bank').applyPayoutBonus(db, userId, pot, orig); // 칭호 게임 배당 보너스
+      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(winPot, userId);
       const u = queries.getUser.get(userId);
-      queries.logTransaction.run(u.id, 'oddeven_win', pot, u.balance, `홀짝 캐시아웃 (x${(pot / orig).toFixed(2)})`, null);
-      if (pot > orig) chargeGameTax(db, queries, userId, pot - orig);
-      queries.logGameStat.run(userId, 'oddeven', 'win', orig, pot);
+      queries.logTransaction.run(u.id, 'oddeven_win', winPot, u.balance, `홀짝 캐시아웃 (x${(winPot / orig).toFixed(2)})`, null);
+      if (winPot > orig) chargeGameTax(db, queries, userId, winPot - orig);
+      bankSettle(db, queries, winPot - orig, '홀짝 승리 정산');
+      queries.logGameStat.run(userId, 'oddeven', 'win', orig, winPot);
+      const gLabel = require('../bank').titleGameLabel(db, userId);
       const embed = new EmbedBuilder()
         .setColor(0x22c55e)
         .setTitle('💰 캐시아웃!')
-        .setDescription(`**${pot.toLocaleString()}P** 획득! (베팅 ${orig.toLocaleString()}P → **x${(pot / orig).toFixed(2)}**)`)
+        .setDescription(`**${winPot.toLocaleString()}P** 획득! (베팅 ${orig.toLocaleString()}P → **x${(winPot / orig).toFixed(2)}**)`)
         .addFields(
-          { name: '순익', value: `+${(pot - orig).toLocaleString()}P`, inline: true },
+          { name: '순익', value: `+${(winPot - orig).toLocaleString()}P`, inline: true },
           { name: '잔액', value: `${u.balance.toLocaleString()}P`, inline: true },
         )
-        .setFooter({ text: '깔끔하게 챙겼어요! `/홀짝`으로 또 도전' })
+        .setFooter({ text: (gLabel ? gLabel + '\n' : '') + '깔끔하게 챙겼어요! `/홀짝`으로 또 도전' })
         .setTimestamp();
       return interaction.editReply({ embeds: [embed], components: [] }).catch(() => {});
     }
@@ -119,8 +122,8 @@ module.exports = {
     const win = (pick === 'odd') === isOdd;
 
     if (!win) {
-      // 패배: 판돈 소멸 (스텝1 베팅의 50% 운영기금)
-      bankDeposit(db, queries, Math.floor(orig * 0.5), '홀짝 패배 50%');
+      // 패배: 베팅 전액 운영기금 회수 (완전 총량중립)
+      bankSettle(db, queries, -orig, '홀짝 패배 정산');
       queries.logGameStat.run(userId, 'oddeven', 'lose', orig, 0);
       const u = queries.getUser.get(userId);
       const embed = new EmbedBuilder()
@@ -148,6 +151,7 @@ module.exports = {
       const u2 = queries.getUser.get(userId);
       queries.logTransaction.run(u2.id, 'oddeven_win', newPot, u2.balance, `홀짝 상한 자동캐시아웃`, null);
       if (newPot > orig) chargeGameTax(db, queries, userId, newPot - orig);
+      bankSettle(db, queries, newPot - orig, '홀짝 상한 승리 정산');
       queries.logGameStat.run(userId, 'oddeven', 'win', orig, newPot);
       const embed = new EmbedBuilder()
         .setColor(0xfacc15)

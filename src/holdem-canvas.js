@@ -12,7 +12,7 @@ try {
     '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc',
     'C:\\Windows\\Fonts\\malgunbd.ttf', 'C:\\Windows\\Fonts\\malgun.ttf',
   ];
-  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'HdKR'); KR = 'HdKR, sans-serif'; break; } }
+  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'HdKR'); KR = 'HdKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; } }
 } catch (_) {}
 
 // ============================================================
@@ -199,6 +199,7 @@ function drawHoldemCanvas(opts) {
     gtext(ctx, 'Call = Ante ×2 추가', W - PAD - 16, fcy, f(14, 'bold'), C.dim, 0, 'right', 'middle');
   }
 
+  if (opts && opts.pink) { const _pg = canvas.getContext('2d'); _pg.fillStyle = 'rgba(244,114,182,0.13)'; _pg.fillRect(0, 0, canvas.width, canvas.height); }
   return canvas.toBuffer('image/png');
 }
 

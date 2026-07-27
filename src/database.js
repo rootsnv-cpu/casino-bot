@@ -377,6 +377,10 @@ function initGameSchema(db) {
   alterSafe('ALTER TABLE custom_title_grants ADD COLUMN color TEXT');
   alterSafe('ALTER TABLE custom_title_grants ADD COLUMN trade_count INTEGER DEFAULT 0');
   alterSafe('ALTER TABLE custom_title_grants ADD COLUMN retitle_allowed INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE custom_title_grants ADD COLUMN badge_icon INTEGER DEFAULT -1'); // 배지 아이콘(0~19, -1=없음)
+  alterSafe('ALTER TABLE custom_title_grants ADD COLUMN badge_tier INTEGER DEFAULT -1'); // 배지 티어/색(0~4, -1=없음)
+  alterSafe('ALTER TABLE custom_title_grants ADD COLUMN tax_cut REAL DEFAULT 0');        // 게임 세금 감면율(0~1) — 레거시(effects.game_tax_cut로 흡수)
+  alterSafe("ALTER TABLE custom_title_grants ADD COLUMN effects TEXT DEFAULT '{}'");     // 효과 JSON {key:value} (title-badge EFFECTS)
   alterSafe('ALTER TABLE role_grants ADD COLUMN trade_count INTEGER DEFAULT 0');
   alterSafe('ALTER TABLE prag_games  ADD COLUMN commission   REAL    DEFAULT 0.05');
   alterSafe("ALTER TABLE prag_rounds ADD COLUMN bead_plate   TEXT    DEFAULT ''");
@@ -483,7 +487,8 @@ function initLicenseSchema(db) {
       value TEXT
     );
   `);
-  db.prepare("INSERT OR IGNORE INTO license_whitelist (guild_id, reason) VALUES ('1513554970304319528', '운영 길드 영구무료')").run();
+  // (제거 2026-07-26) 1513 운영 길드 영구무료 화이트리스트 시드 — 임대 전환으로 1513도 라이센스 방식. 부팅마다 재삽입되던 것 차단.
+  // db.prepare("INSERT OR IGNORE INTO license_whitelist (guild_id, reason) VALUES ('1513554970304319528', '운영 길드 영구무료')").run();
   // 게이트 kill switch — 글로벌 설정 (모든 길드 공통). '1'일 때만 차단.
   db.prepare("INSERT OR IGNORE INTO global_settings (key, value) VALUES ('license_gate_enabled', '0')").run();
 }
@@ -530,7 +535,9 @@ function buildGameQueries(db) {
     getTimeoutLogsByChannel:  db.prepare('SELECT * FROM timeout_log WHERE channel_id = ? ORDER BY created_at DESC LIMIT ?'),
     getTimeoutLogsByExecutor: db.prepare('SELECT * FROM timeout_log WHERE executor_id = ? ORDER BY created_at DESC LIMIT ?'),
     // 커스텀 칭호 (설정된 것만 · 거래/인벤 표시용)
-    getCustomTitlesSet: db.prepare("SELECT id, title, color, trade_count, retitle_allowed FROM custom_title_grants WHERE discord_id = ? AND title IS NOT NULL AND title != '' ORDER BY id"),
+    getCustomTitlesSet: db.prepare("SELECT id, title, color, trade_count, retitle_allowed, badge_icon, badge_tier, tax_cut, effects FROM custom_title_grants WHERE discord_id = ? AND title IS NOT NULL AND title != '' ORDER BY id"),
+    // 인벤 표시용 — 이름 미설정(title NULL)이지만 효과/tax_cut 있는 칭호도 포함(칭호권만 뽑고 /칭호설정 안 한 경우 안내)
+    getInvCustomTitles: db.prepare("SELECT id, title, color, trade_count, retitle_allowed, badge_icon, badge_tier, tax_cut, effects FROM custom_title_grants WHERE discord_id = ? AND ((title IS NOT NULL AND title != '') OR (effects IS NOT NULL AND effects != '' AND effects != '{}') OR (tax_cut IS NOT NULL AND tax_cut > 0)) ORDER BY (title IS NOT NULL AND title != '') DESC, id"),
     // Allowed Channels
     getAllowedChannels:    db.prepare('SELECT * FROM allowed_channels'),
     getChannel:           db.prepare('SELECT * FROM allowed_channels WHERE channel_id = ?'),

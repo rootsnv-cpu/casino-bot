@@ -99,7 +99,7 @@ function activate(guildId, guildName, userId, keyInput) {
   }
   queries.setLicenseActivated.run(now, expiry, lic.id);
   audit(lic.id, guildId, 'activate', userId, `expiry=${expiry}`);
-  return { ok: true, licenseId: lic.id, expiresAt: expiry, prefix: lic.key_prefix };
+  return { ok: true, licenseId: lic.id, expiresAt: expiry, activatedAt: now, prefix: lic.key_prefix, plan: lic.plan };
 }
 
 // ─── 연장 ─────────────────────────────────────────────────────

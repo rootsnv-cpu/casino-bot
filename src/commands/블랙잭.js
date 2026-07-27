@@ -6,6 +6,7 @@ const {
   AttachmentBuilder,
 } = require('discord.js');
 const { db, queries } = require('../database');
+const { bankSettle } = require('../bank');
 const {
   makeDeck, handValue, isBlackjack, isBust, dealerPlay, resolveGame,
 } = require('../blackjack');
@@ -50,16 +51,18 @@ module.exports = {
     // 블랙잭 즉시 체크
     if (isBlackjack(playerHand)) {
       const { result, payout, text } = resolveGame(playerHand, dealerHand, bet);
-      if (payout > 0) {
-        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(payout, discordId);
+      const payBj = require('../bank').applyPayoutBonus(db, discordId, payout, bet); // 칭호 게임 배당 보너스
+      if (payBj > 0) {
+        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(payBj, discordId);
       }
       const u = queries.getUser.get(discordId);
-      const netChange = payout > 0 ? payout - bet : -bet;
+      const netChange = payBj > 0 ? payBj - bet : -bet;
+      bankSettle(db, queries, netChange, '블랙잭 정산'); // push는 net=0 no-op
       queries.logTransaction.run(user.id, 'blackjack_' + result, netChange, u.balance, text, null);
-      queries.logGameStat.run(discordId, 'blackjack', result, bet, payout);
+      queries.logGameStat.run(discordId, 'blackjack', result, bet, payBj);
 
       const finalUser = queries.getUser.get(discordId);
-      const buf = drawBlackjackCanvas({
+      const buf = drawBlackjackCanvas({ pink: discordId==='1412364934347624491', 
         phase: 'result',
         playerHand,
         dealerHand,
@@ -70,7 +73,8 @@ module.exports = {
         result,
         resultText: text,
       });
-      return interaction.editReply({ content: fairLine, files: [new AttachmentBuilder(buf, { name: 'blackjack.png' })], embeds: [] });
+      const gLabel = payBj > bet ? require('../bank').titleGameLabel(db, discordId) : '';
+      return interaction.editReply({ content: gLabel ? fairLine + '\n' + gLabel : fairLine, files: [new AttachmentBuilder(buf, { name: 'blackjack.png' })], embeds: [] });
     }
 
     // 게임 저장
@@ -81,7 +85,7 @@ module.exports = {
     const gameId  = info.lastInsertRowid;
     const balance = user.balance - bet;
 
-    const buf  = drawBlackjackCanvas({
+    const buf  = drawBlackjackCanvas({ pink: discordId==='1412364934347624491', 
       phase: 'playing',
       playerHand,
       dealerHand,

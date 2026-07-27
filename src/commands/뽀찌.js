@@ -43,20 +43,23 @@ module.exports = {
         (isLoanOverdue ? '\n🔴 셀프대출 **연체 중**이라 하루 3회로 제한돼요. 대출을 상환하면 5회로 돌아와요!' : '')
       );
 
+    // 뽀찌 보너스 효과(ppotji_mult)
+    let amt = POBCHI_AMOUNT;
+    try { amt = Math.floor(POBCHI_AMOUNT * (require('../title-badge').effval(db, discordId, 'ppotji_mult') || 1)); } catch (_) {}
     // 운영기금 잔액 확인
     ensureBankAccount(db, queries);
     const bank = queries.getUser.get(BANK_BOT_ID);
-    if (!bank || bank.balance < POBCHI_AMOUNT)
+    if (!bank || bank.balance < amt)
       return interaction.editReply('😱 운영기금이 오링났습니다! 활동 열심히 해서 세금 내세요 🙏');
 
     // 지급
     db.transaction(() => {
-      db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(POBCHI_AMOUNT, BANK_BOT_ID);
-      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(POBCHI_AMOUNT, discordId);
+      db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(amt, BANK_BOT_ID);
+      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(amt, discordId);
       const updatedBank = queries.getUser.get(BANK_BOT_ID);
       const updatedUser = queries.getUser.get(discordId);
-      queries.logTransaction.run(bank.id, 'bank_pobchi_out', -POBCHI_AMOUNT, updatedBank.balance, `뽀찌 지급 → ${discordId}`, null);
-      queries.logTransaction.run(user.id, 'pobchi', POBCHI_AMOUNT, updatedUser.balance, '뽀찌 (운영기금)', null);
+      queries.logTransaction.run(bank.id, 'bank_pobchi_out', -amt, updatedBank.balance, `뽀찌 지급 → ${discordId}`, null);
+      queries.logTransaction.run(user.id, 'pobchi', amt, updatedUser.balance, '뽀찌 (운영기금)', null);
     })();
 
     const updated = queries.getUser.get(discordId);

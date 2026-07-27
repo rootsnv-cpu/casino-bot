@@ -10,7 +10,7 @@
 
 const http   = require('http');
 const crypto = require('crypto');
-const { getGuildBundle, LEGACY_GUILD } = require('./database');
+const { getGuildBundle, LEGACY_GUILD, runWithGuild, currentGuild, listGuildDbIds } = require('./database');
 const credit = require('./credit');
 const { calcInterest, approveLoan, forceCollect } = require('./loans');
 const { BANK_BOT_ID } = require('./bank');
@@ -46,7 +46,7 @@ function hookConsole() {
   console.warn = (...a) => { try { pushLog('warn', a); } catch {} orig.warn(...a); };
 }
 
-function bundle() { return getGuildBundle(LEGACY_GUILD); }
+function bundle() { return getGuildBundle(currentGuild()); }
 const now = () => Math.floor(Date.now() / 1000);
 const fmtP = (n) => Number(n || 0).toLocaleString('en-US');
 function kstDateKey() { return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10); }
@@ -54,7 +54,7 @@ function kstMidnight() { const d = new Date(Date.now() + 9 * 3600 * 1000); d.set
 
 // ─── 디스코드 표시이름(서버 닉네임) 해석 ───
 // _client 멤버 캐시 우선, 캐시 미스는 개별 fetch(best-effort). 실패 시 null → 호출측에서 username/id 폴백.
-function _guild() { try { return _client ? _client.guilds.cache.get(LEGACY_GUILD) : null; } catch { return null; } }
+function _guild() { try { return _client ? _client.guilds.cache.get(currentGuild()) : null; } catch { return null; } }
 function cachedDisplay(id) {
   try {
     const g = _guild();
@@ -79,6 +79,19 @@ async function resolveDisplays(ids) {
     }));
   }
   return map;
+}
+
+// 서버 이탈 '확정' 판별 — Unknown Member/User(10007/10013)만 이탈로 간주(네트워크/레이트 오인삭제 방지)
+async function leftMembers(ids) {
+  const g = _guild(); const left = new Set();
+  if (!g) return left;
+  const uniq = [...new Set(ids.filter(Boolean).map(String))];
+  await Promise.allSettled(uniq.map(async (id) => {
+    if (g.members.cache.get(id)) return;                 // 캐시에 있으면 재적
+    try { await g.members.fetch({ user: id, force: false }); } // fetch 성공 = 재적
+    catch (e) { if (e && (e.code === 10007 || e.code === 10013)) left.add(id); }
+  }));
+  return left;
 }
 
 // ─── 인증 (타이밍 안전 비교) ───
@@ -211,11 +224,20 @@ async function getUserDetail(discordId) {
       frozen, freezeExpires, freezePermanent,
     },
     inventory: inv, roles, borrowed, lent, transactions: tx,
-    titles: db.prepare("SELECT id, title, color, won_at, set_at FROM custom_title_grants WHERE discord_id = ? ORDER BY id").all(discordId),
+    titles: db.prepare("SELECT id, title, color, won_at, set_at, badge_icon, badge_tier, tax_cut, effects FROM custom_title_grants WHERE discord_id = ? ORDER BY id").all(discordId),
   };
 }
 
 // ─── 커스텀 칭호 관리 (custom_title_grants, 메인 길드 DB) ───
+// 효과 JSON 정규화 (문자열/객체 → 검증된 JSON 문자열, 최대 800자)
+function normEffects(e) {
+  if (e == null) return '{}';
+  try {
+    const obj = typeof e === 'string' ? JSON.parse(e) : e;
+    if (obj && typeof obj === 'object') return JSON.stringify(obj).slice(0, 800);
+  } catch (_) { /* 파싱 실패 시 빈 효과 */ }
+  return '{}';
+}
 function titleGrant(b) {
   const { db } = bundle();
   const discordId = String(b.discord_id || '').trim();
@@ -223,18 +245,29 @@ function titleGrant(b) {
   const title = b.title != null && String(b.title).trim() ? String(b.title).trim().slice(0, 12) : null;
   const color = b.color ? String(b.color).trim().slice(0, 16) : null;
   const setAt = title ? Math.floor(Date.now() / 1000) : null;
-  const info = db.prepare("INSERT INTO custom_title_grants (discord_id, title, color, set_at) VALUES (?, ?, ?, ?)").run(discordId, title, color, setAt);
+  const bi = Number.isFinite(parseInt(b.badge_icon)) ? parseInt(b.badge_icon) : -1;
+  const bt = Number.isFinite(parseInt(b.badge_tier)) ? parseInt(b.badge_tier) : -1;
+  const tc = Number.isFinite(parseFloat(b.tax_cut)) ? Math.max(0, Math.min(1, parseFloat(b.tax_cut))) : 0;
+  const eff = normEffects(b.effects);
+  const info = db.prepare("INSERT INTO custom_title_grants (discord_id, title, color, set_at, badge_icon, badge_tier, tax_cut, effects) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(discordId, title, color, setAt, bi, bt, tc, eff);
   return { ok: true, id: info.lastInsertRowid };
 }
 function titleUpdate(b) {
   const { db } = bundle();
   const id = parseInt(b.id);
   if (!Number.isFinite(id)) return { ok: false, error: 'bad_id' };
-  if (!db.prepare("SELECT id FROM custom_title_grants WHERE id = ?").get(id)) return { ok: false, error: 'not_found' };
+  const cur = db.prepare("SELECT id, badge_icon, badge_tier, tax_cut, effects FROM custom_title_grants WHERE id = ?").get(id);
+  if (!cur) return { ok: false, error: 'not_found' };
   const title = b.title != null && String(b.title).trim() ? String(b.title).trim().slice(0, 12) : null;
   const color = b.color ? String(b.color).trim().slice(0, 16) : null;
-  db.prepare("UPDATE custom_title_grants SET title = ?, color = ?, set_at = ? WHERE id = ?")
-    .run(title, color, title ? Math.floor(Date.now() / 1000) : null, id);
+  // 배지/효과는 전달된 값만 갱신, 미전달 시 기존 유지
+  const has = (v) => v !== undefined && v !== null && v !== '';
+  const bi = has(b.badge_icon) ? parseInt(b.badge_icon) : cur.badge_icon;
+  const bt = has(b.badge_tier) ? parseInt(b.badge_tier) : cur.badge_tier;
+  const tc = has(b.tax_cut) ? Math.max(0, Math.min(1, parseFloat(b.tax_cut))) : cur.tax_cut;
+  const eff = (b.effects !== undefined) ? normEffects(b.effects) : (cur.effects || '{}');
+  db.prepare("UPDATE custom_title_grants SET title = ?, color = ?, set_at = ?, badge_icon = ?, badge_tier = ?, tax_cut = ?, effects = ? WHERE id = ?")
+    .run(title, color, title ? Math.floor(Date.now() / 1000) : null, bi, bt, tc, eff, id);
   return { ok: true };
 }
 function titleDelete(b) {
@@ -296,6 +329,140 @@ function listShop() {
   return { ok: true, items };
 }
 
+// ─── 통합복권(도파민복권) 인하 프로모 + 목표 판매 시 자동 원복 설정 ───
+//  _lottoprice_watch.js(crontab */5)가 이 bot_settings 값을 읽어 판매량 도달 시 자동 원복+공지.
+function lottoPromoGet() {
+  const { db, queries } = bundle();
+  const gv = (k) => { try { const r = queries.getSetting.get(k); return r ? r.value : null; } catch { return null; } };
+  const itemId = parseInt(gv('lotto_promo_item')) || 24;
+  const item = db.prepare("SELECT id, name, price FROM shop_items WHERE id=?").get(itemId) || null;
+  const sold = db.prepare("SELECT COALESCE(SUM(sold),0) s FROM lottery_sales WHERE item_id=?").get(itemId).s;
+  const baseline = parseInt(gv('lotto_promo_baseline')) || 0;
+  const target = parseInt(gv('lotto_promo_target')) || 0;
+  // 통합복권(unified) + 로또류 상품 후보 목록(드롭다운용)
+  const candidates = db.prepare("SELECT id, name, price FROM shop_items WHERE item_type IN ('unified','lottery','role_lottery') ORDER BY id").all();
+  return {
+    ok: true,
+    active: gv('lotto_promo_active') === '1',
+    itemId,
+    itemName: item ? item.name : null,
+    currentPrice: item ? item.price : null,
+    baseline,
+    target,
+    revertPrice: parseInt(gv('lotto_promo_revert_price')) || 0,
+    sold,
+    promoSold: Math.max(0, sold - baseline),
+    remaining: Math.max(0, target - Math.max(0, sold - baseline)),
+    candidates,
+  };
+}
+
+function lottoPromoSet(body) {
+  const { db, queries } = bundle();
+  const sv = (k, v) => queries.setSetting.run(k, String(v));
+  const b = body || {};
+  const active = b.active ? 1 : 0;
+  if (!active) { sv('lotto_promo_active', '0'); return lottoPromoGet(); } // 비활성화(가격은 유지)
+
+  const itemId = parseInt(b.itemId) || 24;
+  const item = db.prepare("SELECT id, name, price FROM shop_items WHERE id=?").get(itemId);
+  if (!item) return { ok: false, error: 'item_not_found' };
+  const price  = parseInt(b.price);        // 인하가(현재 판매가)
+  const target = parseInt(b.target);       // 목표 판매량(이만큼 팔리면 원복)
+  const revert = parseInt(b.revertPrice);  // 원복 가격
+  if (!(price > 0) || !(target > 0) || !(revert > 0)) return { ok: false, error: 'bad_params' };
+  const sold = db.prepare("SELECT COALESCE(SUM(sold),0) s FROM lottery_sales WHERE item_id=?").get(itemId).s;
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE shop_items SET price=? WHERE id=?").run(price, itemId);
+    sv('lotto_promo_item', itemId);
+    sv('lotto_promo_baseline', sold); // 지금 누적을 기준 → 지금부터 target장
+    sv('lotto_promo_target', target);
+    sv('lotto_promo_revert_price', revert);
+    sv('lotto_promo_active', '1');
+  });
+  tx();
+  return lottoPromoGet();
+}
+
+// 통합복권 역할 상품 드롭다운용 길드 역할 목록
+function listRoles() {
+  const g = _guild();
+  if (!g) return { ok: true, roles: [] };
+  try {
+    const roles = [...g.roles.cache.values()]
+      .filter(r => r.id !== g.id && !r.managed && r.name !== '@everyone')
+      .sort((a, b) => b.position - a.position)
+      .map(r => ({ id: r.id, name: r.name }));
+    return { ok: true, roles };
+  } catch (e) { return { ok: true, roles: [], error: e.message }; }
+}
+
+// 표시 이름 해석(캐시 우선, best-effort)
+function _dispName(id) {
+  try {
+    const g = _guild();
+    const m = g && g.members ? g.members.cache.get(id) : null;
+    if (m) return m.displayName || (m.user && (m.user.globalName || m.user.username)) || null;
+    const u = _client && _client.users ? _client.users.cache.get(id) : null;
+    if (u) return u.globalName || u.username || null;
+  } catch (_) {}
+  return null;
+}
+
+// 소각 현황 상세 (운영기금 admin_take 집계 — /소각현황 미러)
+function burnStatus() {
+  const { db, queries } = bundle();
+  const bank = queries.getUser.get(BANK_BOT_ID);
+  if (!bank) return { ok: true, today: 0, burn24: 0, burnAll: 0, inflowToday: 0, inflow24: 0, rate24: 0, recent: [] };
+  const kstMid = kstMidnight(), since24 = now() - 86400;
+  const burnQ = (s) => db.prepare("SELECT COALESCE(SUM(-amount),0) s, COUNT(*) n FROM transactions WHERE user_id=? AND type='admin_take' AND created_at>=?").get(bank.id, s);
+  const inQ   = (s) => db.prepare("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE user_id=? AND amount>0 AND created_at>=?").get(bank.id, s).s;
+  const bT = burnQ(kstMid), b24 = burnQ(since24);
+  const inT = inQ(kstMid), in24 = inQ(since24);
+  const bAll = db.prepare("SELECT COALESCE(SUM(-amount),0) s, COUNT(*) n FROM transactions WHERE user_id=? AND type='admin_take'").get(bank.id);
+  const recent = db.prepare("SELECT amount, created_at, description FROM transactions WHERE user_id=? AND type='admin_take' ORDER BY id DESC LIMIT 10").all(bank.id)
+    .map(r => ({ amount: -r.amount, at: r.created_at, desc: r.description }));
+  return { ok: true, today: bT.s, todayN: bT.n, burn24: b24.s, burn24N: b24.n, burnAll: bAll.s, burnAllN: bAll.n,
+    inflowToday: inT, inflow24: in24, rate24: in24 > 0 ? (b24.s / in24 * 100) : 0, recent };
+}
+
+// 통묶(freeze) 활성 목록
+function frozenList() {
+  const { db } = bundle();
+  const PERM = 4102444800, nowSec = now();
+  let rows = [];
+  try { rows = db.prepare("SELECT discord_id, expires_at, created_by, created_at FROM user_freezes WHERE expires_at > ? ORDER BY created_at DESC").all(nowSec); } catch (_) {}
+  const frozen = rows.map(r => ({
+    discord_id: r.discord_id, expires_at: r.expires_at, permanent: r.expires_at >= PERM,
+    created_by: r.created_by, display: _dispName(r.discord_id) || r.discord_id,
+  }));
+  return { ok: true, frozen };
+}
+
+// 적립 부스트 지급/해제
+function userBoost(body) {
+  const { queries } = bundle();
+  const id = body && body.discord_id;
+  if (!id) return { ok: false, error: 'no_user' };
+  const hours = parseFloat(body.hours) || 0;
+  const mult  = parseFloat(body.multiplier) || 3;
+  if (hours <= 0) { queries.deleteBoost.run(id); return { ok: true, removed: true }; }
+  const expires = now() + Math.round(hours * 3600);
+  queries.setBoost.run(id, expires, mult);
+  return { ok: true, expires_at: expires, multiplier: mult };
+}
+
+// 프로그레시브 잭팟 현황 (대시보드용)
+function progressiveStatus() {
+  try {
+    const { queries } = bundle();
+    const prog = require('./progressive');
+    const pool = (typeof prog.getPool === 'function') ? prog.getPool() : null;
+    const running = (queries.getSetting.get('prog_running') || {}).value;
+    return { ok: true, pool: Number.isFinite(pool) ? pool : null, running: running === '1' || running === 'true' };
+  } catch (_) { return { ok: true, pool: null, running: false }; }
+}
+
 // 화이트리스트 필드만 수정 허용
 const SHOP_EDITABLE = new Set([
   'name', 'description', 'price', 'item_type', 'is_enabled', 'stock',
@@ -329,10 +496,45 @@ async function listLoans() {
   }));
   const dmap = await resolveDisplays([...mapped.map(l => l.borrower_id), ...mapped.map(l => l.lender_id)]);
   mapped.forEach(l => { l.borrower_display = dmap[l.borrower_id] || null; l.lender_display = dmap[l.lender_id] || null; });
+  const leftSet = await leftMembers(mapped.map(l => l.borrower_id));
+  mapped.forEach(l => { l.borrower_left = leftSet.has(String(l.borrower_id)); });
   return { ok: true, loans: mapped };
 }
 
+// 대출 개별 삭제 (id 지정)
+function loanDelete(loanId) {
+  const { db } = bundle();
+  const id = parseInt(loanId);
+  const l = db.prepare("SELECT id, borrower_id, principal, remaining, status FROM loans WHERE id=?").get(id);
+  if (!l) return { ok: false, error: 'no_loan' };
+  db.prepare("DELETE FROM loans WHERE id=?").run(id);
+  return { ok: true, deleted: l };
+}
+
+// 서버 이탈자의 미상환 대출(active/overdue/pending) 일괄 삭제 — 상환완료 이력은 보존
+async function loansPurgeLeft() {
+  const { db } = bundle();
+  const loans = db.prepare("SELECT id, borrower_id, remaining, status FROM loans WHERE status IN ('active','overdue','pending')").all();
+  const leftSet = await leftMembers(loans.map(l => l.borrower_id));
+  const targets = loans.filter(l => leftSet.has(String(l.borrower_id)));
+  const del = db.prepare("DELETE FROM loans WHERE id=?");
+  db.transaction(() => { for (const t of targets) del.run(t.id); })();
+  return { ok: true, deleted: targets.length,
+    loans: targets.map(t => ({ id: t.id, borrower_id: t.borrower_id, display: _dispName(t.borrower_id) || t.borrower_id, remaining: t.remaining })) };
+}
+
 // ─── 대출 현황 공지 (메인 채팅방으로 임베드 전송) ───
+// 대출 현황 공지 채널: LEGACY(도파민)는 메인채팅방, 그 외 길드는 시스템채널/첫 텍스트채널 폴백
+function announceChannelId() {
+  if (currentGuild() === LEGACY_GUILD) return MAIN_CHANNEL;
+  const g = _guild();
+  if (g) {
+    if (g.systemChannelId) return g.systemChannelId;
+    try { const tc = [...g.channels.cache.values()].find(c => c.type === 0); if (tc) return tc.id; } catch {}
+  }
+  return null;
+}
+
 async function announceLoans() {
   const { db } = bundle();
   const nowS = now();
@@ -379,10 +581,11 @@ async function announceLoans() {
     timestamp: new Date().toISOString(),
   };
 
-  // 채널 전송 (캐시 우선, 없으면 fetch)
+  // 채널 전송 (캐시 우선, 없으면 fetch) — 선택 길드의 공지채널
   let ch = null;
-  try { ch = _client && _client.channels ? _client.channels.cache.get(MAIN_CHANNEL) : null; } catch {}
-  if (!ch && _client && _client.channels) { try { ch = await _client.channels.fetch(MAIN_CHANNEL); } catch {} }
+  const _annCh = announceChannelId();
+  try { ch = (_annCh && _client && _client.channels) ? _client.channels.cache.get(_annCh) : null; } catch {}
+  if (!ch && _annCh && _client && _client.channels) { try { ch = await _client.channels.fetch(_annCh); } catch {} }
   if (!ch) return { ok: false, error: 'no_channel' };
   try { await ch.send({ embeds: [embed] }); } catch (e) { return { ok: false, error: 'send_failed:' + e.message }; }
   return { ok: true, count: mapped.length, totalOut };
@@ -584,6 +787,7 @@ const SETTINGS_GROUPS = {
   '슬롯 RTP': ['slot_rtp_gemrush', 'slot_rtp_sevens', 'slot_rtp_sugarpop', 'slot_rtp_thunder', 'slot_rtp_wolfmoon'],
   '적립': ['chat_reward', 'chat_reward_enabled', 'voice_reward', 'voice_reward_enabled'],
   '환영 메시지': ['welcome_enabled', 'welcome_channel', 'welcome_role'],
+  '커스텀칭호 강화': ['title_max_effects', 'title_enhance_chance_0', 'title_enhance_chance_1', 'title_enhance_chance_2'],
   '기타': ['transfer_fee', 'shop_enabled'],
 };
 const SETTINGS_WL = new Set(Object.values(SETTINGS_GROUPS).flat());
@@ -635,21 +839,13 @@ async function opsAirdropDraw(body) {
   try { const r = await airdrop.draw(_client, parseInt(body.n) || 1, total); return { ok: true, result: r || null }; }
   catch (e) { return { ok: false, error: e.message }; }
 }
-function opsEconomyReset(body) {
+async function opsEconomyReset(body) {
   const { db, queries } = bundle();
   if (body.confirm !== '경제초기화확인') return { ok: false, error: 'confirm_mismatch' };
   const keep = parseInt(body.keep) || 0;
-  const countRow = db.prepare('SELECT COUNT(*) as cnt FROM users').get();
-  const count = countRow ? countRow.cnt : 0;
-  let loanCount = 0;
-  db.transaction(() => {
-    db.prepare('UPDATE users SET balance = ?').run(keep);
-    loanCount = db.prepare("UPDATE loans SET status='cancelled', updated_at=unixepoch() WHERE status IN ('pending','active','overdue')").run().changes;
-    db.prepare('UPDATE users SET credit_score = 500').run();
-    db.prepare('DELETE FROM credit_log').run();
-    queries.createReset.run('manual', keep, null, 'admin-tool');
-  })();
-  return { ok: true, count, keep, loanCount };
+  const full = body.full === true || /^\s*(y|yes|true|1|ㅇ|전체)/i.test(String(body.full || ''));
+  const r = await require('./economy-reset').resetEconomy(db, queries, { keep, full, client: _client, by: 'admin-tool' });
+  return { ok: true, ...r };
 }
 
 // ─── 적립 채널 관리 (allowed_channels) ───
@@ -673,6 +869,24 @@ function rewardChannelRemove(body) {
   return { ok: true };
 }
 
+// ─── 봇이 속한 길드 목록 (서버 선택 드롭다운용) ───
+function listBotGuilds() {
+  const dbIds = new Set(listGuildDbIds());
+  const out = [];
+  try {
+    if (_client && _client.guilds) {
+      _client.guilds.cache.forEach(g => {
+        out.push({ id: g.id, name: g.name || null, memberCount: g.memberCount || null, hasDb: dbIds.has(g.id), isLegacy: g.id === LEGACY_GUILD });
+        dbIds.delete(g.id);
+      });
+    }
+  } catch {}
+  // 봇 캐시엔 없지만 DB만 남은 길드(이탈 등)도 노출
+  dbIds.forEach(id => out.push({ id, name: null, memberCount: null, hasDb: true, isLegacy: id === LEGACY_GUILD }));
+  out.sort((a, b) => (b.isLegacy ? 1 : 0) - (a.isLegacy ? 1 : 0) || (b.memberCount || 0) - (a.memberCount || 0));
+  return { ok: true, guilds: out };
+}
+
 // ─── 라우팅 ───
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -682,7 +896,13 @@ async function handle(req, res) {
   if (p === '/admin/ping') return send(res, 200, { ok: true, service: 'admin-api', ts: now() });
   if (!authOk(req)) return send(res, 401, { ok: false, error: 'unauthorized' });
 
-  try {
+  // 봇이 속한 길드 목록 (길드 컨텍스트 불필요)
+  if (method === 'GET' && p === '/admin/guilds') return send(res, 200, listBotGuilds());
+
+  // 요청 대상 길드 컨텍스트로 감싸 이후 모든 라우트가 해당 길드의 DB/채널/역할을 바라보게 함
+  const gid = url.searchParams.get('guild') || LEGACY_GUILD;
+  return runWithGuild(gid, async () => {
+   try {
     if (method === 'GET' && p === '/admin/overview') return send(res, 200, getOverview());
     if (method === 'GET' && p === '/admin/users')    return send(res, 200, await searchUsers(url.searchParams.get('q'), url.searchParams.get('limit')));
     if (method === 'GET' && p === '/admin/user') {
@@ -695,6 +915,10 @@ async function handle(req, res) {
     if (method === 'GET' && p === '/admin/leaderboard') return send(res, 200, await leaderboard(url.searchParams.get('limit')));
     if (method === 'GET' && p === '/admin/logs/recent') return send(res, 200, recentLogs(url.searchParams.get('after'), url.searchParams.get('limit')));
     if (method === 'GET' && p === '/admin/channels')    return send(res, 200, listChannels());
+    if (method === 'GET' && p === '/admin/roles')       return send(res, 200, listRoles());
+    if (method === 'GET' && p === '/admin/burn-status')  return send(res, 200, burnStatus());
+    if (method === 'GET' && p === '/admin/frozen')       return send(res, 200, frozenList());
+    if (method === 'GET' && p === '/admin/progressive')  return send(res, 200, progressiveStatus());
 
     if (method === 'POST' && p === '/admin/message') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
@@ -724,6 +948,10 @@ async function handle(req, res) {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
       return send(res, 200, await roleAction(b.discord_id, b.role_id, b.action));
     }
+    if (method === 'POST' && p === '/admin/user/boost') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, userBoost(b));
+    }
     if (method === 'POST' && p === '/admin/shop/update') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
       return send(res, 200, updateShop(b.id, b.fields));
@@ -735,6 +963,11 @@ async function handle(req, res) {
     if (method === 'POST' && p === '/admin/shop/delete') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
       return send(res, 200, shopDelete(b.id));
+    }
+    if (method === 'GET' && p === '/admin/lotto-promo') return send(res, 200, lottoPromoGet());
+    if (method === 'POST' && p === '/admin/lotto-promo') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, lottoPromoSet(b));
     }
     if (method === 'POST' && p === '/admin/item/grant') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
@@ -785,10 +1018,17 @@ async function handle(req, res) {
     }
     if (method === 'POST' && p === '/admin/ops/economy/reset') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
-      return send(res, 200, opsEconomyReset(b));
+      return send(res, 200, await opsEconomyReset(b));
     }
     if (method === 'POST' && p === '/admin/loans/announce') {
       return send(res, 200, await announceLoans());
+    }
+    if (method === 'POST' && p === '/admin/loan/delete') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, loanDelete(b.loanId));
+    }
+    if (method === 'POST' && p === '/admin/loans/purge-left') {
+      return send(res, 200, await loansPurgeLeft());
     }
     if (method === 'GET' && p === '/admin/loan/config') return send(res, 200, loanConfigGet());
     if (method === 'POST' && p === '/admin/loan/approve') {
@@ -813,10 +1053,11 @@ async function handle(req, res) {
     }
 
     return send(res, 404, { ok: false, error: 'not_found' });
-  } catch (e) {
+   } catch (e) {
     console.error('[AdminAPI] 처리 오류:', e.message);
     return send(res, 500, { ok: false, error: 'internal' });
-  }
+   }
+  });
 }
 
 let server = null;

@@ -11,7 +11,7 @@ try {
     '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc',
     'C:\\Windows\\Fonts\\malgunbd.ttf', 'C:\\Windows\\Fonts\\malgun.ttf',
   ];
-  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'BjKR'); KR = 'BjKR, sans-serif'; break; } }
+  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'BjKR'); KR = 'BjKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; } }
 } catch (_) {}
 
 // ============================================================
@@ -229,6 +229,7 @@ function drawBlackjackCanvas(opts) {
     gtext(ctx, resultText, W-PAD-14, fcy, f(20,'bold'), rc, 16, 'right', 'middle');
   }
 
+  if (opts && opts.pink) { const _pg = canvas.getContext('2d'); _pg.fillStyle = 'rgba(244,114,182,0.13)'; _pg.fillRect(0, 0, canvas.width, canvas.height); }
   return canvas.toBuffer('image/png');
 }
 

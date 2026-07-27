@@ -4,11 +4,12 @@ const {
   SlashCommandBuilder, EmbedBuilder,
   StringSelectMenuBuilder, ActionRowBuilder,
   ModalBuilder, TextInputBuilder, TextInputStyle,
+  ButtonBuilder, ButtonStyle,
 } = require('discord.js');
 const { db, queries } = require('../database');
 const lottery = require('../lottery');
 
-const TYPE_LABEL = { general: '일반', timeout: '⏱️ 타임아웃', defense: '🛡️ 방어', admin: '🔒 관리자', lottery: '🎟️ 복권', role_lottery: '🎭 역할복권', unified: '🎰 통합복권' };
+const TYPE_LABEL = { general: '일반', timeout: '⏱️ 타임아웃', defense: '🛡️ 방어', admin: '🔒 관리자', lottery: '🎟️ 복권', role_lottery: '🎭 역할복권', unified: '🎰 통합복권', title_enhance: '⚔️ 칭호 강화권', title_reroll: '🎲 칭호 리롤권' };
 const LOTTERY_TYPES = new Set(['lottery', 'role_lottery', 'unified']);
 
 module.exports = {
@@ -365,6 +366,133 @@ module.exports = {
       return;
     }
 
+    // ── 칭호 강화권 / 리롤권: 즉시사용 (보유 칭호에 1회 적용, 수량 무시) ──
+    if (selectedItem.item_type === 'title_enhance' || selectedItem.item_type === 'title_reroll') {
+      const tb    = require('../title-badge');
+      const uid   = interaction.user.id;
+      const buyer = queries.getUser.get(uid);
+      if (!buyer) {
+        await submit.reply({ content: '❌ 미가입 계정입니다.', flags: 64 });
+        return interaction.editReply({ components: [] });
+      }
+      // 커스텀 칭호 보유 검사
+      const grant = tb.getPrimaryTitleGrant(db, uid);
+      if (!grant) {
+        await submit.reply({ content: '❌ 커스텀 칭호가 없어요.\n🎰 **통합복권** 에서 칭호를 먼저 획득한 뒤 사용할 수 있어요!', flags: 64 });
+        return interaction.editReply({ components: [] });
+      }
+      const isEnhance = selectedItem.item_type === 'title_enhance';
+      // 강화권: 이미 최대 종수면 구매 전 거절 (포인트 차감 X)
+      if (isEnhance) {
+        const cnt = tb.titleEffectCount(db, uid), maxN = tb.maxTitleEffects(db);
+        if (cnt >= maxN) {
+          await submit.reply({ content: `❌ 이미 효과가 최대치(**${cnt}/${maxN}종**)라 더 강화할 수 없어요.`, flags: 64 });
+          return interaction.editReply({ components: [] });
+        }
+      }
+      const price = selectedItem.price;
+      if (buyer.balance < price) {
+        await submit.reply({ content: `❌ 포인트 부족!\n필요: **${price.toLocaleString()}P** | 보유: **${buyer.balance.toLocaleString()}P**`, flags: 64 });
+        return interaction.editReply({ components: [] });
+      }
+      // ── 구매 확인 단계 (리롤은 등급 초기화 경고) ──
+      const curCnt = tb.titleEffectCount(db, uid), curMax = tb.maxTitleEffects(db);
+      const okPct  = isEnhance ? Math.round(tb.enhanceChance(db, curCnt) * 100) : 0;
+      const confirmEmb = new EmbedBuilder()
+        .setColor(isEnhance ? 0x5865f2 : 0xf59e0b)
+        .setTitle(isEnhance ? '⚔️ 칭호 강화 확인' : '🎲 칭호 리롤 확인')
+        .setDescription(isEnhance
+          ? `**${price.toLocaleString()}P** 를 사용해 칭호를 강화할까요?\n\n🎯 성공확률 **${okPct}%** · 실패해도 포인트는 소모돼요.\n📜 현재 효과 ${curCnt}/${curMax}종`
+          : `**${price.toLocaleString()}P** 를 사용해 칭호를 리롤할까요?\n\n⚠️ **현재 배지·효과가 전부 초기화**되고 새로 굴려요!\n(레인보우 등 높은 등급도 날아가니 신중하게!)`)
+        .setTimestamp();
+      const confirmRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('title_op_confirm').setLabel(isEnhance ? '강화하기' : '리롤하기').setStyle(isEnhance ? ButtonStyle.Success : ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId('title_op_cancel').setLabel('취소').setStyle(ButtonStyle.Secondary),
+      );
+      await submit.reply({ embeds: [confirmEmb], components: [confirmRow], flags: 64 });
+      const conf = await submit.awaitMessageComponent({
+        filter: i => i.user.id === uid && (i.customId === 'title_op_confirm' || i.customId === 'title_op_cancel'),
+        time: 30_000,
+      }).catch(() => null);
+      if (!conf || conf.customId === 'title_op_cancel') {
+        await submit.editReply({ content: conf ? '❌ 취소했어요.' : '⏰ 시간 초과로 취소됐어요.', embeds: [], components: [] }).catch(() => {});
+        return interaction.editReply({ components: [] }).catch(() => {});
+      }
+      await conf.deferUpdate().catch(() => {});
+
+      // 재검사(확인 대기 중 잔액 변동 대비) + 차감 + 적용 (원자적). 강화 실패해도 포인트 소모.
+      const buyer2 = queries.getUser.get(uid);
+      if (!buyer2 || buyer2.balance < price) {
+        await submit.editReply({ content: `❌ 포인트가 부족해요! (필요 ${price.toLocaleString()}P)`, embeds: [], components: [] }).catch(() => {});
+        return interaction.editReply({ components: [] }).catch(() => {});
+      }
+      let result;
+      db.transaction(() => {
+        db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(price, uid);
+        const upd = queries.getUser.get(uid);
+        queries.logTransaction.run(buyer2.id, 'shop_purchase', -price, upd.balance, `${selectedItem.name} 사용`, String(selectedItem.id));
+        result = isEnhance ? tb.enhanceTitle(db, uid) : tb.rerollTitle(db, uid);
+      })();
+      const balance = queries.getUser.get(uid).balance;
+      if (!result || !result.ok) {
+        await submit.editReply({ content: '❌ 처리 중 오류가 발생했어요. 관리자에게 문의해주세요.', embeds: [], components: [] }).catch(() => {});
+        return interaction.editReply({ components: [] }).catch(() => {});
+      }
+
+      const emb = new EmbedBuilder().setTimestamp();
+      let pubTitle, pubDesc, pubColor;
+      if (isEnhance && result.success) {
+        const line    = tb.effectText(result.addedKey, result.addedVal);
+        const all     = tb.getTitleEffects(db, uid);
+        const allText = Object.entries(all).map(([k, v]) => tb.effectText(k, v)).filter(Boolean).join(' · ') || '없음';
+        pubColor = 0x57f287;
+        emb.setColor(pubColor).setTitle('⚔️ 칭호 강화 성공!')
+          .setDescription(
+            `**[${result.grade}]** 새 능력 획득! ✨\n\n➕ **${line}**\n\n` +
+            `📜 현재 효과 (${result.count}/${result.max}종): ${allText}\n` +
+            `💸 사용 ${price.toLocaleString()}P · 잔액 ${balance.toLocaleString()}P`
+          );
+        pubTitle = '⚔️ 칭호 강화 성공!';
+        pubDesc  = `<@${uid}> 님이 **[${result.grade}]** 새 능력을 획득했어요! ✨\n➕ **${line}**\n📜 현재 효과 **${result.count}/${result.max}종**`;
+      } else if (isEnhance) {
+        const pct = Math.round(result.chance * 100);
+        pubColor = 0xed4245;
+        emb.setColor(pubColor).setTitle('💥 칭호 강화 실패...')
+          .setDescription(
+            `아쉽게도 강화에 실패했어요 (성공확률 ${pct}%). 😢\n기존 효과는 그대로 유지돼요.\n\n` +
+            `📜 현재 효과: ${result.count}/${result.max}종\n` +
+            `💸 사용 ${price.toLocaleString()}P · 잔액 ${balance.toLocaleString()}P`
+          );
+        pubTitle = '💥 칭호 강화 실패...';
+        pubDesc  = `<@${uid}> 님이 칭호 강화(성공확률 ${pct}%)를 시도했지만 실패했어요... 😢`;
+      } else {
+        const roll       = result.roll;
+        const beforeTier = tb.tierInfo(result.before.tier);
+        const afterTier  = tb.tierInfo(roll.badge_tier);
+        const afterEff   = Object.entries(roll.effects || {}).map(([k, v]) => tb.effectText(k, v)).filter(Boolean).join(' · ') || '없음';
+        pubColor = 0xa855f7;
+        emb.setColor(pubColor).setTitle('🎲 칭호 리롤 완료!')
+          .setDescription(
+            `**[${roll.grade}]** 등급으로 다시 굴렸어요!\n\n` +
+            `🔄 이전: ${beforeTier ? beforeTier.name : '없음'} 배지 · 효과 ${result.before.keys.length}종\n` +
+            `✨ 이후: **${afterTier ? afterTier.name : '없음'}** 배지 · ${afterEff}\n\n` +
+            `💸 사용 ${price.toLocaleString()}P · 잔액 ${balance.toLocaleString()}P`
+          );
+        pubTitle = '🎲 칭호 리롤!';
+        pubDesc  = `<@${uid}> 님이 칭호를 **[${roll.grade}]** 등급으로 다시 굴렸어요!\n✨ **${afterTier ? afterTier.name : '없음'}** 배지 · ${afterEff}`;
+      }
+      // 결과 임베드를 확인 메시지 자리에 표시 (본인에게 확실히 보임)
+      await submit.editReply({ embeds: [emb], components: [] }).catch(() => {});
+      // ── 공개 임베드 공지 (성공/실패/리롤 무조건) ──
+      const pubEmb = new EmbedBuilder().setColor(pubColor).setTitle(pubTitle).setDescription(pubDesc).setTimestamp();
+      const chRow = queries.getSetting.get('lotto_announce_channel');
+      let targetCh = null;
+      if (chRow && chRow.value) targetCh = await interaction.client.channels.fetch(chRow.value).catch(() => null);
+      if (!targetCh) targetCh = interaction.channel;
+      targetCh?.send({ embeds: [pubEmb], allowedMentions: { users: [uid] } }).catch(() => {});
+      return interaction.editReply({ components: [] }).catch(() => {});
+    }
+
     if (selectedItem.stock === 0) {
       await submit.reply({ content: '❌ 재고가 소진된 아이템입니다.', flags: 64 });
       return interaction.editReply({ components: [] });
@@ -374,8 +502,9 @@ module.exports = {
       return interaction.editReply({ components: [] });
     }
 
-    const totalPrice = selectedItem.price * qty;
     const discordId  = interaction.user.id;
+    let _shopDisc = 0; try { _shopDisc = require('../title-badge').effval(db, discordId, 'shop_discount') || 0; } catch (_) {} // 칭호 상점 할인
+    const totalPrice = Math.floor(selectedItem.price * qty * (1 - Math.min(1, _shopDisc)));
     const user       = queries.getUser.get(discordId);
 
     if (!user) {

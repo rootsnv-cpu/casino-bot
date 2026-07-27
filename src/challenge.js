@@ -12,6 +12,7 @@
 
 const { db, queries } = require('./database');
 const { BANK_BOT_ID } = require('./bank');
+const OWNER_ID = '1476855845454217399'; // 운영기금(봇) 칭호는 이 오너 칭호를 미러링
 
 const KST = 9 * 3600; // KST = UTC+9
 const BET_TYPES = ['slot_bet', 'prag_bet', 'highlow_bet', 'oddeven_bet', 'horse_bet'];
@@ -178,10 +179,18 @@ function dayStartUtc(now)  { return epochDayKST(now) * 86400 - KST; }
 function weekStartUtc(now) { const d = epochDayKST(now); const off = ((d - 4) % 7 + 7) % 7; return (d - off) * 86400 - KST; }
 function ymd(utc)          { return new Date((utc + KST) * 1000).toISOString().slice(0, 10); }
 
+// 경제초기화 기준시각 — 이 시각 이후 활동만 도전과제로 집계 (길드별 bot_settings).
+// transactions를 안 지워도 누적 업적이 0부터 시작하게 하는 핵심.
+function challengeResetAt() {
+  try { const r = queries.getSetting.get('challenge_reset_at'); return (r && r.value) ? (parseInt(r.value, 10) || 0) : 0; }
+  catch (_) { return 0; }
+}
+
 function periodInfo(category, now) {
-  if (category === 'daily')  { const s = dayStartUtc(now);  return { since: s, key: ymd(s) }; }
-  if (category === 'weekly') { const s = weekStartUtc(now); return { since: s, key: 'wk-' + ymd(s) }; }
-  return { since: 0, key: 'ALL' }; // achieve
+  const resetAt = challengeResetAt();
+  if (category === 'daily')  { const p = dayStartUtc(now);  return { since: Math.max(p, resetAt), key: ymd(p) }; }
+  if (category === 'weekly') { const p = weekStartUtc(now); return { since: Math.max(p, resetAt), key: 'wk-' + ymd(p) }; }
+  return { since: resetAt, key: 'ALL' }; // achieve: 경제초기화 이후 활동만
 }
 
 // 오늘의 일일 미션 세트 (요일 테마 + 주차 변주)
@@ -262,22 +271,26 @@ function claim(discordId, challengeKey) {
   const dup = db.prepare('SELECT 1 FROM challenge_claims WHERE discord_id=? AND challenge_key=? AND period=?').get(discordId, challengeKey, key);
   if (dup) return { ok: false, reason: '이미 수령했습니다' };
 
+  // 칭호 도전과제 부스트 효과(challenge_mult) — 운영기금 차감 지급이라 총량중립 유지
+  let rew = m.reward;
+  try { rew = Math.floor(m.reward * (require('./title-badge').effval(db, discordId, 'challenge_mult') || 1)); } catch (_) {}
+
   const bank = queries.getUser.get(BANK_BOT_ID);
-  if (!bank || bank.balance < m.reward) return { ok: false, reason: '운영기금이 부족합니다. 잠시 후 다시 시도해주세요' };
+  if (!bank || bank.balance < rew) return { ok: false, reason: '운영기금이 부족합니다. 잠시 후 다시 시도해주세요' };
 
   try {
     db.transaction(() => {
-      db.prepare('INSERT INTO challenge_claims (discord_id, challenge_key, period, reward) VALUES (?,?,?,?)').run(discordId, challengeKey, key, m.reward);
-      db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(m.reward, BANK_BOT_ID);
-      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(m.reward, discordId);
+      db.prepare('INSERT INTO challenge_claims (discord_id, challenge_key, period, reward) VALUES (?,?,?,?)').run(discordId, challengeKey, key, rew);
+      db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(rew, BANK_BOT_ID);
+      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rew, discordId);
       const nb = queries.getUser.get(discordId);
-      queries.logTransaction.run(user.id, 'challenge_reward', m.reward, nb.balance, `도전과제 보상: ${m.title}`, null);
+      queries.logTransaction.run(user.id, 'challenge_reward', rew, nb.balance, `도전과제 보상: ${m.title}`, null);
     })();
   } catch (e) {
     if (String(e.message).includes('UNIQUE')) return { ok: false, reason: '이미 수령했습니다' };
     return { ok: false, reason: '지급 처리 오류: ' + e.message };
   }
-  return { ok: true, reward: m.reward, title: m.title };
+  return { ok: true, reward: rew, title: m.title };
 }
 
 // ─── 대표 칭호 (보유 업적 중 최고 등급) — 캔버스 배지용 ───
@@ -307,9 +320,11 @@ const CUSTOM_TITLES = {
 function getTitles(discordId) {
   const arr = [];
   // ① 커스텀 칭호(통합복권 당첨/칭호설정/거래) — 맨 앞
+  //    운영기금(봇)은 오너의 '커스텀 칭호'만 미러링 (도전과제/하드코딩 칭호는 미러 안 함)
+  const customId = (discordId === BANK_BOT_ID) ? OWNER_ID : discordId;
   try {
-    const rows = db.prepare("SELECT title, color FROM custom_title_grants WHERE discord_id=? AND title IS NOT NULL AND title != ''").all(discordId);
-    for (const r of rows) arr.push({ title: r.title, tier: { name: '커스텀', color: r.color || '#f472b6', glow: 14 } });
+    const rows = db.prepare("SELECT title, color, badge_icon, badge_tier FROM custom_title_grants WHERE discord_id=? AND title IS NOT NULL AND title != ''").all(customId);
+    for (const r of rows) arr.push({ title: r.title, tier: { name: '커스텀', color: r.color || '#f472b6', glow: 14 }, badge: r.badge_icon, badgeTier: r.badge_tier });
   } catch (e) { /* 테이블 없으면 무시 */ }
   // ② 대표 도전과제 칭호
   const top = getTopTitle(discordId);

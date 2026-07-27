@@ -96,7 +96,7 @@ function getPool() {
 function ranking(since, minBet) {
   if (!since) return [];
   try {
-    return db.prepare(`
+    const rows = db.prepare(`
       SELECT did, SUM(t) AS turnover, MAX(last_at) AS last_at FROM (
           SELECT discord_id AS did, amount AS t, created_at AS last_at FROM game_stats WHERE created_at >= @since
           UNION ALL
@@ -108,6 +108,11 @@ function ranking(since, minBet) {
       ) GROUP BY did HAVING turnover >= @minBet AND turnover > 0
       ORDER BY turnover DESC, last_at ASC
     `).all({ since, minBet: minBet || 0 });
+    // 칭호 프로그레시브 가중(prog_weight_mult) — turnover 가중 후 재정렬
+    const TB = require('./title-badge');
+    for (const r of rows) { let w = 1; try { w = TB.effval(db, r.did, 'prog_weight_mult') || 1; } catch (_) {} if (w !== 1) r.turnover = Math.floor(r.turnover * w); }
+    rows.sort((a, b) => b.turnover - a.turnover || a.last_at - b.last_at);
+    return rows;
   } catch (e) {
     console.error('[Prog] 랭킹 집계 실패:', e.message);
     return [];

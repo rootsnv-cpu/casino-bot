@@ -36,14 +36,16 @@ module.exports = {
     const res = attendance.doCheckIn(discordId, username);
 
     try {
-      const buf = await drawAttendance({ titles: require('../challenge').getTitles(discordId),
+      const buf = await drawAttendance({ discord_id: discordId, titles: require('../challenge').getTitles(discordId),
         username: nick, avatarUrl, isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))),
         already: !!res.already,
         reward: res.reward, rank: res.rank, balance: res.balance,
         streak: res.streak, streakBonus: res.streakBonus, credit: res.credit,
         loan: res.loanRepay,
       });
-      return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'attendance.png' })] });
+      let atLabel = '';
+      if (!res.already) { try { const am = require('../title-badge').effval(require('../database').db, discordId, 'attend_mult') || 1; if (am > 1) atLabel = `🎖️ 칭호 출석 보너스 +${Math.round((am - 1) * 100)}% 적용!`; } catch (_) {} }
+      return interaction.editReply({ content: atLabel || undefined, files: [new AttachmentBuilder(buf, { name: 'attendance.png' })] });
     } catch (e) {
       console.error('[출석체크] 캔버스 실패:', e.message);
       if (res.already) return interaction.editReply(`✅ 이미 출석했어요! 현재 잔액 ${res.balance.toLocaleString()}P`);

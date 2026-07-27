@@ -87,7 +87,8 @@ async function handleBumpMessage(client, message) {
       return;
     }
 
-    const reward = getReward();
+    let reward = getReward();
+    try { reward = Math.floor(reward * (require('./title-badge').effval(db, bumper.id, 'bump_mult') || 1)); } catch (_) {} // 칭호 범프 보너스
     const { balance, count, bonus } = giveBumpReward(bumper.id, bumper.username, message.id, reward);
 
     // 셀프 대출 자동 상환 (보상+보너스의 설정 비율)

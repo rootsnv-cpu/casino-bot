@@ -30,7 +30,8 @@ module.exports = {
 
     // 수수료 조회 (기본 5%)
     const feeRow  = queries.getSetting.get('transfer_fee');
-    const feeRate = feeRow ? (parseFloat(feeRow.value) || 0.05) : 0.05;
+    let feeRate = feeRow ? (parseFloat(feeRow.value) || 0.05) : 0.05;
+    try { feeRate *= (1 - Math.min(1, require('../title-badge').effval(db, senderId, 'transfer_fee_waive') || 0)); } catch (_) {} // 칭호 송금 수수료 면제
     const fee      = Math.ceil(amount * feeRate);
     const received = amount - fee;
 
