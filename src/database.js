@@ -807,7 +807,7 @@ function listGuildDbIds() {
       if (f.endsWith('.db')) ids.push(f.slice(0, -3));
     }
   } catch (_) { /* 디렉토리 없음 */ }
-  return ids;
+  return [...new Set(ids)]; // LEGACY가 guilds 폴더에도 잔재(.db)로 있으면 중복 제거
 }
 
 // ─── 길드 컨텍스트 (AsyncLocalStorage) ───

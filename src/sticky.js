@@ -1,8 +1,11 @@
 'use strict';
 
 const { EmbedBuilder } = require('discord.js');
+const { queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 
-const STICKY_CHANNEL_ID = '1513554970992181345';
+// 멀티테넌트: 길드별 스티키 채널은 각 길드 bot_settings 에 저장
+const CHANNEL_KEY   = 'sticky_channel';       // 길드별: 스티키 채널 ID
+const LEGACY_STICKY = '1513554970992181345';  // 도파민(LEGACY) 기존 스티키 채널 폴백
 const COOLDOWN_MS = 5000;
 // 메시지 N개마다 스티키 갱신
 const MIN_MSGS = 50;
@@ -12,10 +15,22 @@ function pickThreshold() {
   return MIN_MSGS + Math.floor(Math.random() * (MAX_MSGS - MIN_MSGS + 1));
 }
 
-let lastStickyId = null;
-let lastPostedAt = 0;
-let msgCount = 0;
-let nextThreshold = pickThreshold();
+let _client = null;
+// 길드별 상태: guildId -> { lastStickyId, lastPostedAt, msgCount, nextThreshold }
+const _state = new Map();
+function stateOf(gid) {
+  let s = _state.get(gid);
+  if (!s) { s = { lastStickyId: null, lastPostedAt: 0, msgCount: 0, nextThreshold: pickThreshold() }; _state.set(gid, s); }
+  return s;
+}
+
+// 길드별 스티키 채널 (설정 없으면 LEGACY 만 기존 채널 폴백, 그 외 길드는 미설정=비활성)
+function stickyChannelId(guildId) {
+  return runWithGuild(guildId, () => {
+    const r = queries.getSetting.get(CHANNEL_KEY);
+    return (r && r.value) ? r.value : (guildId === LEGACY_GUILD ? LEGACY_STICKY : null);
+  });
+}
 
 function buildStickyEmbed() {
   return new EmbedBuilder()
@@ -87,65 +102,80 @@ function buildStickyEmbed() {
     .setTimestamp();
 }
 
-async function initSticky(client) {
+// 스티키 채널이 설정된 길드 목록
+function _activeGuilds() {
+  const out = [];
+  for (const gid of listGuildDbIds()) {
+    try { if (stickyChannelId(gid)) out.push(gid); } catch (_) {}
+  }
+  return out;
+}
+
+// 기존 봇 스티키 삭제 후 새로 전송
+async function _postFresh(gid, channel) {
   try {
-    const channel = await client.channels.fetch(STICKY_CHANNEL_ID);
-    if (!channel) return;
     const messages = await channel.messages.fetch({ limit: 10 });
-    const botSticky = messages.find(m =>
-      m.author.id === client.user.id &&
+    const old = messages.find(m =>
+      m.author.id === _client.user.id &&
       m.embeds.length > 0 &&
       m.embeds[0]?.data?.title === '💸 포인트가 부족하다면?'
     );
-    if (botSticky) {
-      // 내용이 바뀌었으니 기존 삭제 후 새로 전송
-      await botSticky.delete().catch(() => {});
-      const sent = await channel.send({ embeds: [buildStickyEmbed()] });
-      lastStickyId = sent.id;
-      lastPostedAt = Date.now();
-      msgCount = 0;
-      nextThreshold = pickThreshold();
-      console.log('[Sticky] 내용 갱신 재전송:', sent.id);
-    } else {
-      const sent = await channel.send({ embeds: [buildStickyEmbed()] });
-      lastStickyId = sent.id;
-      lastPostedAt = Date.now();
-      msgCount = 0;
-      nextThreshold = pickThreshold();
-      console.log('[Sticky] 초기 전송:', sent.id);
-    }
-  } catch (e) {
-    console.error('[Sticky] init error:', e);
+    if (old) await old.delete().catch(() => {});
+  } catch (_) {}
+  const sent = await channel.send({ embeds: [buildStickyEmbed()] });
+  const st = stateOf(gid);
+  st.lastStickyId = sent.id; st.lastPostedAt = Date.now(); st.msgCount = 0; st.nextThreshold = pickThreshold();
+  return sent;
+}
+
+async function initSticky(client) {
+  _client = client;
+  for (const gid of _activeGuilds()) {
+    try {
+      const chId = stickyChannelId(gid);
+      const channel = await client.channels.fetch(chId).catch(() => null);
+      if (!channel) { console.error('[Sticky] ' + gid + ' 채널 못찾음: ' + chId); continue; }
+      const sent = await _postFresh(gid, channel);
+      console.log('[Sticky] ' + gid + ' 초기 전송: ' + sent.id);
+    } catch (e) { console.error('[Sticky] ' + gid + ' init error:', e.message); }
   }
 }
 
 async function handleStickyMessage(msg) {
-  if (msg.channelId !== STICKY_CHANNEL_ID) return;
+  if (!msg.guildId) return;
+  const chId = stickyChannelId(msg.guildId);
+  if (!chId || msg.channelId !== chId) return;
   // 스티키 자기 자신만 스킵 (봇 전체 스킵 X — 게임결과/잭팟 등도 갱신 트리거)
   if (msg.embeds?.[0]?.data?.title === '💸 포인트가 부족하다면?') return;
 
-  // 메시지 3~5개(랜덤) 쌓일 때마다 갱신
-  msgCount++;
-  if (msgCount < nextThreshold) return;
-
+  const st = stateOf(msg.guildId);
+  // 메시지 N개 쌓일 때마다 갱신
+  st.msgCount++;
+  if (st.msgCount < st.nextThreshold) return;
   const now = Date.now();
   // 쿨다운 중엔 카운트 유지 — 다음 메시지에서 재시도
-  if (now - lastPostedAt < COOLDOWN_MS) return;
+  if (now - st.lastPostedAt < COOLDOWN_MS) return;
 
   try {
-    if (lastStickyId) {
-      const old = await msg.channel.messages.fetch(lastStickyId).catch(() => null);
+    if (st.lastStickyId) {
+      const old = await msg.channel.messages.fetch(st.lastStickyId).catch(() => null);
       if (old) await old.delete().catch(() => {});
     }
     const sent = await msg.channel.send({ embeds: [buildStickyEmbed()] });
-    lastStickyId = sent.id;
-    lastPostedAt = Date.now();
-    msgCount = 0;
-    nextThreshold = pickThreshold();
-    console.log('[Sticky] 갱신:', sent.id, '← 트리거:', msg.author.username, '| 다음 갱신까지', nextThreshold + '개');
-  } catch (e) {
-    console.error('[Sticky] handle error:', e);
-  }
+    st.lastStickyId = sent.id; st.lastPostedAt = Date.now(); st.msgCount = 0; st.nextThreshold = pickThreshold();
+    console.log('[Sticky] ' + msg.guildId + ' 갱신: ' + sent.id + ' <- ' + msg.author.username + ' | 다음 ' + st.nextThreshold + '개');
+  } catch (e) { console.error('[Sticky] handle error:', e.message); }
 }
 
-module.exports = { initSticky, handleStickyMessage };
+// 관리자패널/exe 연동: 채널 지정 + 즉시 재게시 (명시 guildId)
+async function setChannel(guildId, channelId) {
+  runWithGuild(guildId, () => queries.setSetting.run(CHANNEL_KEY, String(channelId)));
+  const st = stateOf(guildId); st.lastStickyId = null; st.msgCount = 0;
+  if (_client) {
+    const channel = await _client.channels.fetch(channelId).catch(() => null);
+    if (channel) { const sent = await _postFresh(guildId, channel); return sent.id; }
+  }
+  return null;
+}
+
+module.exports = { initSticky, handleStickyMessage, setChannel };
