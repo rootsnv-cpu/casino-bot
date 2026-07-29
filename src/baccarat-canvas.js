@@ -1,6 +1,7 @@
 'use strict';
 
 const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
+const OG = require('./owner-bg'); // 봇 오너 전용 banner 배경
 
 // 한글 폰트 등록 (서버 Noto CJK / 로컬 맑은고딕)
 let KR = 'sans-serif';
@@ -99,13 +100,14 @@ function calcScore(cards) {
 }
 
 // ── 배경 ──
-function drawBackground(ctx) {
+function drawBackground(ctx, bgId) {
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, '#120a24');
   g.addColorStop(0.5, '#0a0f1e');
   g.addColorStop(1, '#05070f');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
+  if (bgId) OG.drawUserBg(ctx, W, H, bgId); // 커스텀 배경 유저
   // 상단 보라 글로우
   const rg = ctx.createRadialGradient(W/2, 40, 20, W/2, 40, W*0.7);
   rg.addColorStop(0, 'rgba(168,85,247,0.22)');
@@ -352,7 +354,7 @@ function drawBaccaratCanvas(opts) {
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext('2d');
 
-  drawBackground(ctx);
+  drawBackground(ctx, opts.bgId);
   drawHeader(ctx, phase, winner);
   drawRoad(ctx, beadPlate);
 

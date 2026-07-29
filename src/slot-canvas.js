@@ -1,6 +1,7 @@
 'use strict';
 
 const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
+const OG = require('./owner-bg'); // 봇 오너 전용 banner 배경
 
 // 한글 폰트 명시 등록 (서버: Noto Serif CJK / 로컬 테스트: 맑은고딕)
 let KR = 'sans-serif';
@@ -765,6 +766,7 @@ function drawSlotCanvas(opts) {
   bg.addColorStop(1, shade('#0b1220', -4));
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
+  if (opts.bgId) OG.drawUserBg(ctx, W, H, opts.bgId); // 커스텀 배경 유저
   // 테마 상단 빛
   const glow = ctx.createRadialGradient(W / 2, 0, 10, W / 2, 0, W * 0.8);
   glow.addColorStop(0, themeHex + '33'); glow.addColorStop(1, 'transparent');

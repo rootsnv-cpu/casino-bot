@@ -20,6 +20,7 @@ const { handleBumpMessage }   = require('./src/bump');
 const airdrop                 = require('./src/airdrop');
 const payback                 = require('./src/payback');
 const comp                    = require('./src/comp');
+const lottoPromo             = require('./src/lotto-promo');
 const progressive             = require('./src/progressive');
 const licenseMiddleware       = require('./src/license-middleware');
 const licenseNotifier         = require('./src/license-notifier');
@@ -34,6 +35,7 @@ const {
 } = require('./src/blackjack');
 const { CHOICES: RPS_CHOICES, getWinner: rpsWinner } = require('./src/commands/가위바위보');
 const { drawBlackjackCanvas } = require('./src/blackjack-canvas');
+const OG = require('./src/owner-bg'); // 유저별 커스텀 배경
 const holdem = require('./src/casino-holdem');
 const { drawHoldemCanvas } = require('./src/holdem-canvas');
 const { drawRpsCanvas } = require('./src/rps-canvas');
@@ -153,6 +155,7 @@ if (notifier) {
 // ─── Discord 준비 ───
 client.once('ready', async () => {
   initSticky(client);
+  try { const _ob = await require('./src/owner-bg').initOwnerBg(); console.log('[OwnerBg] banner ' + (_ob ? 'loaded' : 'none')); } catch (e) { console.error('[OwnerBg] init 실패:', e.message); }
   console.log(`[Bot] ${client.user.tag} 온라인!`);
   ensureBankAccount(db, queries);
   bankPanel.init(client).catch(e => console.error('[BankPanel] init 실패:', e.message));
@@ -184,6 +187,7 @@ client.once('ready', async () => {
   creditSys.startScheduler(client); // 셀프대출 연체 체크 (매일 KST 자정 이후, 길드별)
   payback.startScheduler(client); // 매일 KST 지정 시각 자동 페이백
   comp.startScheduler(client);    // 매일 KST 지정 시각 롤링 콤프
+  lottoPromo.startScheduler(client); // 통합복권 프로모 자동원복 (crontab → 봇내부 이전)
   progressive.startScheduler(client); // 프로그레시브 잭팟 라운드 자동 정산
   giveaway.startScheduler(client); // 경품(버튼 추첨) 마감 자동 추첨
   autoBurn.startScheduler(client); // 자동 회수·소각 (메인서버, ~2026-08-05, KST 11:00)
@@ -767,7 +771,7 @@ client.on('interactionCreate', async interaction => {
             'done', game.message_id, JSON.stringify(sh), 0, gameId
           );
           const fu3 = queries.getUser.get(game.discord_id);
-          const resBuf = drawBlackjackCanvas({
+          const resBuf = drawBlackjackCanvas({ bgId: game.discord_id,
             phase: 'result', playerHand: ph, dealerHand: dFinal,
             playerScore: handValue(ph), dealerScore: handValue(dFinal),
             bet, balance: fu3 ? fu3.balance : 0,
@@ -793,7 +797,7 @@ client.on('interactionCreate', async interaction => {
             'playing', game.message_id, JSON.stringify(splitHand), 0, gameId
           );
           const cu = queries.getUser.get(game.discord_id);
-          const sBuf = drawBlackjackCanvas({
+          const sBuf = drawBlackjackCanvas({ bgId: game.discord_id,
             phase: 'playing', playerHand: hand1, dealerHand,
             playerScore: handValue(hand1), dealerScore: handValue(dealerHand),
             bet, balance: cu ? cu.balance : 0,
@@ -813,7 +817,7 @@ client.on('interactionCreate', async interaction => {
               if (done1) {
                 queries.updateBJGameSplit.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'playing', game.message_id, JSON.stringify(sh), 1, gameId);
                 const cu = queries.getUser.get(game.discord_id);
-                const b = drawBlackjackCanvas({
+                const b = drawBlackjackCanvas({ bgId: game.discord_id,
                   phase: 'playing', playerHand, dealerHand,
                   playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
                   bet, balance: cu ? cu.balance : 0,
@@ -823,7 +827,7 @@ client.on('interactionCreate', async interaction => {
               } else {
                 queries.updateBJGameSplit.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'playing', game.message_id, JSON.stringify(sh), 0, gameId);
                 const cu = queries.getUser.get(game.discord_id);
-                const b = drawBlackjackCanvas({
+                const b = drawBlackjackCanvas({ bgId: game.discord_id,
                   phase: 'playing', playerHand, dealerHand,
                   playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
                   bet, balance: cu ? cu.balance : 0,
@@ -840,7 +844,7 @@ client.on('interactionCreate', async interaction => {
             } else {
               queries.updateBJGameSplit.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'playing', game.message_id, JSON.stringify(sh), 1, gameId);
               const cu = queries.getUser.get(game.discord_id);
-              const b = drawBlackjackCanvas({
+              const b = drawBlackjackCanvas({ bgId: game.discord_id,
                 phase: 'playing', playerHand, dealerHand,
                 playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
                 bet, balance: cu ? cu.balance : 0,
@@ -857,7 +861,7 @@ client.on('interactionCreate', async interaction => {
             if (user) queries.logTransaction.run(user.id, 'blackjack_bust', -bet, user.balance, '블랙잭 버스트', null);
             queries.logGameStat.run(game.discord_id, 'blackjack', 'bust', bet, 0);
             {
-              const bustBuf = drawBlackjackCanvas({
+              const bustBuf = drawBlackjackCanvas({ bgId: game.discord_id,
                 phase: 'bust', playerHand, dealerHand,
                 playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
                 bet: game.bet, balance: user ? user.balance : 0,
@@ -876,7 +880,7 @@ client.on('interactionCreate', async interaction => {
           )];
           queries.updateBJGame.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'playing', game.message_id, gameId);
           {
-            const playBuf = drawBlackjackCanvas({
+            const playBuf = drawBlackjackCanvas({ bgId: game.discord_id,
               phase: 'playing', playerHand, dealerHand,
               playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
               bet: game.bet, balance: currentUser ? currentUser.balance : 0,
@@ -910,7 +914,7 @@ client.on('interactionCreate', async interaction => {
               const sh = JSON.parse(game.split_hand);
               queries.updateBJGameSplit.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'playing', game.message_id, JSON.stringify(sh), 1, gameId);
               const cu = queries.getUser.get(game.discord_id);
-              const b = drawBlackjackCanvas({
+              const b = drawBlackjackCanvas({ bgId: game.discord_id,
                 phase: 'playing', playerHand, dealerHand,
                 playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
                 bet, balance: cu ? cu.balance : 0,
@@ -946,7 +950,7 @@ client.on('interactionCreate', async interaction => {
           queries.updateBJGame.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), result, game.message_id, gameId);
           {
             const gLabel = payBj > bjBet ? require('./src/bank').titleGameLabel(db, game.discord_id) : '';
-            const resBuf = drawBlackjackCanvas({
+            const resBuf = drawBlackjackCanvas({ bgId: game.discord_id,
               phase: result === 'bust' ? 'bust' : 'result',
               playerHand, dealerHand,
               playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
@@ -1011,7 +1015,7 @@ client.on('interactionCreate', async interaction => {
         queries.logGameStat.run(game.discord_id, 'casino_holdem', gameResult, game.ante, r.payout);
         queries.updateHoldemGame.run('done', game.message_id, gameId);
 
-        const buf = drawHoldemCanvas({
+        const buf = drawHoldemCanvas({ bgId: game.discord_id,
           phase: 'result', playerHole, dealerHole, community,
           ante: game.ante, call: called ? game.ante * 2 : 0, aa: game.aa,
           balance: finalUser ? finalUser.balance : 0,
@@ -1045,7 +1049,7 @@ client.on('interactionCreate', async interaction => {
           db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.challenger_id);
           {
             const oCancelUser = await interaction.client.users.fetch(rpsGame.opponent_id).catch(() => null);
-            const cancelBuf = drawRpsCanvas({
+            const cancelBuf = drawRpsCanvas({ bgId: OG.pickBg(rpsGame.challenger_id, rpsGame.opponent_id),
               phase: 'result', winner: 'draw',
               challengerName: interaction.user.username,
               opponentName: oCancelUser?.username || rpsGame.opponent_id,
@@ -1071,7 +1075,7 @@ client.on('interactionCreate', async interaction => {
             db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.challenger_id);
             {
               const cUserR = await interaction.client.users.fetch(rpsGame.challenger_id).catch(() => null);
-              const rejectBuf = drawRpsCanvas({
+              const rejectBuf = drawRpsCanvas({ bgId: OG.pickBg(rpsGame.challenger_id, rpsGame.opponent_id),
                 phase: 'result', winner: 'draw',
                 challengerName: cUserR?.username || rpsGame.challenger_id,
                 opponentName: interaction.user.username,
@@ -1097,7 +1101,7 @@ client.on('interactionCreate', async interaction => {
           );
           {
             const cUserA = await interaction.client.users.fetch(rpsGame.challenger_id).catch(() => null);
-            const playBuf = drawRpsCanvas({
+            const playBuf = drawRpsCanvas({ bgId: OG.pickBg(rpsGame.challenger_id, rpsGame.opponent_id),
               phase: 'playing',
               challengerName: cUserA?.username || rpsGame.challenger_id,
               opponentName: interaction.user.username,
@@ -1164,7 +1168,7 @@ client.on('interactionCreate', async interaction => {
             setTimeout(async () => {
               try {
                 const cUserBot = await interaction.client.users.fetch(rpsGame.challenger_id).catch(() => null);
-                const resultBuf = drawRpsCanvas({
+                const resultBuf = drawRpsCanvas({ bgId: OG.pickBg(rpsGame.challenger_id, rpsGame.opponent_id),
                   phase: 'result',
                   challengerName: cUserBot?.username || rpsGame.challenger_id,
                   opponentName:   interaction.client.user.username,
@@ -1234,7 +1238,7 @@ client.on('interactionCreate', async interaction => {
             try {
               const cUserR2 = await interaction.client.users.fetch(rpsGame.challenger_id).catch(() => null);
               const oUserR2 = await interaction.client.users.fetch(rpsGame.opponent_id).catch(() => null);
-              const resultBuf = drawRpsCanvas({
+              const resultBuf = drawRpsCanvas({ bgId: OG.pickBg(rpsGame.challenger_id, rpsGame.opponent_id),
                 phase: 'result',
                 challengerName: cUserR2?.username || rpsGame.challenger_id,
                 opponentName:   oUserR2?.username || rpsGame.opponent_id,
@@ -2316,7 +2320,7 @@ async function handleAdminPanelModal(interaction, rawId) {
     const itemId = parseInt(get('itemId'));
     if (!Number.isFinite(itemId)) return interaction.editReply('❌ 올바른 복권 번호를 입력하세요.');
     const item = db.prepare('SELECT * FROM shop_items WHERE id = ?').get(itemId);
-    if (!item || (item.item_type !== 'lottery' && item.item_type !== 'role_lottery')) return interaction.editReply(`❌ **#${itemId}**는 복권이 아닙니다. 🎟️ 복권 현황에서 번호를 확인하세요.`);
+    if (!item || (item.item_type !== 'lottery' && item.item_type !== 'role_lottery' && item.item_type !== 'unified')) return interaction.editReply(`❌ **#${itemId}**는 복권이 아닙니다. 🎟️ 복권 현황에서 번호를 확인하세요.`);
     const qtyRaw = get('qty');
     const qty = qtyRaw === '' ? null : parseInt(qtyRaw);
     if (qty !== null && (!Number.isFinite(qty) || qty < 1)) return interaction.editReply('❌ 리필 수량은 1 이상이거나 비워주세요(전량 리셋).');

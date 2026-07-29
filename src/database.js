@@ -329,6 +329,14 @@ function initGameSchema(db) {
       discord_id  TEXT PRIMARY KEY,
       count       INTEGER DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS user_bg (
+      discord_id  TEXT PRIMARY KEY,
+      status      TEXT    NOT NULL DEFAULT 'granted', -- granted(권부여) / pending(승인대기) / active(적용중)
+      ext         TEXT    DEFAULT NULL,               -- 이미지 확장자 png/jpg/webp
+      note        TEXT    DEFAULT NULL,
+      granted_by  TEXT    DEFAULT NULL,
+      updated_at  INTEGER DEFAULT (unixepoch())
+    );
     CREATE TABLE IF NOT EXISTS invites (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       inviter_id   TEXT    NOT NULL,

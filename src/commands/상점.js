@@ -336,6 +336,7 @@ module.exports = {
       for (const rw of res.roleWins)   wonLines.push(`🎭 <@&${rw.role}> 역할 (만료 <t:${rw.expiresAt}:R>)`);
       if (res.refundTotal > 0)         wonLines.push(`💰 환급 **${res.refundTotal.toLocaleString()}P**`);
       if (res.customTitleWin)          wonLines.push('🏷️ **커스텀 칭호권 당첨!** `/칭호설정` 으로 나만의 칭호를 만들어보세요!');
+      if (res.userbgWin)               wonLines.push('🖼️ **커스텀 배경권 당첨!** `/배경설정` 으로 배경 이미지를 신청하면 관리자 승인 후 내 캔버스에 적용돼요!');
       const won = wonLines.length > 0;
 
       const selfEmbed = new EmbedBuilder()

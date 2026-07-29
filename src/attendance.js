@@ -152,6 +152,14 @@ function doCheckIn(discordId, username) {
   return result;
 }
 
+// 출석 허용 채널 ID (설정 attend_channel → 운영길드 기본 채널 → 그 외 null=채널 제한 없음)
+// 갈릭/셀프봇 등 신규 테넌트는 attend_channel 미설정 시 채널 제한 없이 어디서나 출석 가능.
+function getRequiredChannelId(guildId) {
+  const r = queries.getSetting.get('attend_channel');
+  if (r && r.value) return r.value;
+  return guildId === LEGACY_GUILD ? ANNOUNCE_CHANNEL_ID : null;
+}
+
 // 길드별 공지 채널 결정 (설정 attend_channel → 운영길드면 기존 채널 → systemChannel)
 async function resolveChannel(client, guildId, settingKey, legacyDefault) {
   const r = queries.getSetting.get(settingKey);
@@ -214,6 +222,7 @@ function startScheduler(client) {
 module.exports = {
   ANNOUNCE_CHANNEL_ID,
   ATTEND_ROLE_ID,
+  getRequiredChannelId,
   getKstDateKey,
   doCheckIn,
   startScheduler,

@@ -61,7 +61,7 @@ function buttonsFor(userId, st) {
 }
 
 function renderFiles(st, opts) {
-  const buf = drawHighlowCanvas({ pink: (st && st.discord_id)==='1412364934347624491', 
+  const buf = drawHighlowCanvas({ pink: (st && st.discord_id)==='1412364934347624491', bgId: (st && st.discord_id) || null,
     history: JSON.parse(st.history || '[]'),
     current: st.card,
     mult: st.mult,

@@ -64,7 +64,7 @@ module.exports = {
     const gameId = info.lastInsertRowid;
 
     const balance = user.balance - total;
-    const buf = drawHoldemCanvas({ pink: discordId==='1412364934347624491', 
+    const buf = drawHoldemCanvas({ pink: discordId==='1412364934347624491', bgId: discordId,
       phase: 'flop', playerHole, dealerHole, community,
       ante, call: 0, aa, balance,
     });

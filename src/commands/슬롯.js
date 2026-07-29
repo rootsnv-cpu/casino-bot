@@ -110,7 +110,7 @@ function settleUnit(userId, staked, payoutP, desc) {
 
 // ---------- 렌더 ----------
 function filesOf(game, frame, hud, opts = {}) {
-  const buf = drawSlotCanvas({ pink: (game && game.discord_id)==='1412364934347624491',  game, frame, hud, spinning: opts.spinning, bigWin: opts.bigWin });
+  const buf = drawSlotCanvas({ pink: (game && game.discord_id)==='1412364934347624491', bgId: (game && game.discord_id) || null,  game, frame, hud, spinning: opts.spinning, bigWin: opts.bigWin });
   return [new AttachmentBuilder(buf, { name: 'slot.png' })];
 }
 
@@ -775,7 +775,7 @@ async function bragBigWin(client, uid, game, stake, payoutP, frame, hud, bigWin)
     if (mult < BRAG_MIN_MULT || net < BRAG_MIN_NET) return;
     const ch = await client.channels.fetch(BRAG_CHANNEL_ID).catch(() => null);
     if (!ch || typeof ch.send !== 'function') return;
-    const buf  = drawSlotCanvas({ pink: (game && game.discord_id)==='1412364934347624491',  game, frame, hud, spinning: false, bigWin });
+    const buf  = drawSlotCanvas({ pink: (game && game.discord_id)==='1412364934347624491', bgId: (game && game.discord_id) || null,  game, frame, hud, spinning: false, bigWin });
     const file = new AttachmentBuilder(buf, { name: 'slot.png' });
     const tier = mult >= 100 ? '🌈 EPIC WIN' : '🟡 MEGA WIN';
     const multTxt = mult >= 10 ? Math.round(mult).toLocaleString() : mult.toFixed(1);

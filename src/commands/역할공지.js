@@ -8,8 +8,11 @@ const OWNER_IDS = ['1476855845454217399', '1513191828629884981'];
 function effectsMap() {
   const bmRow = queries.getSetting.get('boost_multiplier');
   const boostMult = bmRow ? (parseFloat(bmRow.value) || 3) : 3;
+  const gvNum = (k, d) => { const r = queries.getSetting.get(k); const v = r && r.value; return (v != null && v !== '') ? (parseInt(v, 10) || d) : d; };
+  const pobchiRareDaily = gvNum('pobchi_rare_daily_limit', 10);
+  const pobchiRareAmount = gvNum('pobchi_rare_amount', 500);
   return {
-    '1516072823104344247': '✨ 레어 명예 칭호 (특수 효과 없음)',
+    '1516072823104344247': `🤑 뽀찌 우대 — 하루 최대 ${pobchiRareDaily}회 · 회당 ${pobchiRareAmount.toLocaleString()}P 지급`,
     '1524416172836261908': '🎁 채팅 잭팟 아이템(탐아권/방어권) 드랍 확률 +3%',
     '1527118770722570360': `⚡ 상시 적립 부스트 ×${boostMult}배 (착용 중 모든 포인트 적립 ${boostMult}배, /부스트와 곱연산)`,
   };

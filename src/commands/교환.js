@@ -12,6 +12,7 @@ const freeze = require('../freeze');
 const NON_TRADEABLE = new Set(['admin', 'timeout', 'defense']); // 탐아권·방어권 교환 금지(악용 방지)
 const MAX_TITLE_TRADE = 5; // 칭호 최대 교환 횟수
 const MAX_ROLE_TRADE  = 3; // 역할 최대 교환 횟수(유효기간 중)
+const OWNER_ID = '1476855845454217399'; // 역할 이동 불일치 롤백 시 알림 수신
 
 function acct(id) { return queries.getUser.get(id); }
 
@@ -231,14 +232,49 @@ module.exports = {
             await i.update({ embeds: [buildEmbed()], components: buildComponents() }).catch(() => {});
             return i.followUp({ content: `❌ 교환 실패: ${e.message}`, flags: 64 }).catch(() => {});
           }
-          // 디스코드 역할 실제 이동 (DB role_grants는 이미 이전됨 · best-effort)
+          // 디스코드 역할 실제 이동. DB role_grants는 executeSwap에서 이미 이전됨.
+          // 디스코드 반영이 실패(권한/위계/일시적 API오류/멤버이탈)하면 DB만 바뀌고
+          // 디스코드 역할이 안 옮겨져 "역할은 있는데 인벤엔 없음" 불일치가 생김 →
+          // 실패를 감지해 DB를 원소유자로 롤백하고 디스코드 상태도 되돌린다.
+          const roleFailures = [];
           for (const mv of roleMoves) {
+            let removed = false, added = false;
             try {
               const fromM = await interaction.guild.members.fetch(mv.from).catch(() => null);
               const toM   = await interaction.guild.members.fetch(mv.to).catch(() => null);
-              if (fromM) await fromM.roles.remove(mv.roleId, '교환: 역할 양도').catch(() => {});
-              if (toM)   await toM.roles.add(mv.roleId, '교환: 역할 획득').catch(() => {});
-            } catch (e) { console.error('[교환] 역할 이동 실패:', mv.roleId, e.message); }
+              // from이 서버에 없으면 뗄 역할도 없음 → 제거 성공으로 간주
+              removed = fromM ? await fromM.roles.remove(mv.roleId, '교환: 역할 양도').then(() => true).catch(() => false) : true;
+              // to가 서버에 없으면 부여 불가 → 실패로 간주(롤백)
+              added   = toM   ? await toM.roles.add(mv.roleId, '교환: 역할 획득').then(() => true).catch(() => false) : false;
+            } catch (e) { console.error('[교환] 역할 이동 예외:', mv.roleId, e.message); }
+
+            if (removed && added) continue; // 정상 이동
+
+            // ── 불일치 → DB 롤백(원소유자 from 복원) + 디스코드 상태 정리 ──
+            try {
+              const g = queries.getRoleGrant.get(mv.to, mv.roleId);
+              queries.deleteRoleGrantByUserRole.run(mv.to, mv.roleId);
+              if (g) {
+                queries.upsertRoleGrant.run(mv.from, mv.roleId, g.guild_id, g.expires_at);
+                db.prepare('UPDATE role_grants SET trade_count = ? WHERE discord_id = ? AND role_id = ?')
+                  .run(Math.max(0, (g.trade_count || 0) - 1), mv.from, mv.roleId);
+              }
+              // 부분 적용된 디스코드 역할 되돌리기: to에 붙었으면 떼고, from에서 떨어졌으면 다시 붙임
+              const fromM = await interaction.guild.members.fetch(mv.from).catch(() => null);
+              const toM   = await interaction.guild.members.fetch(mv.to).catch(() => null);
+              if (added && toM)     await toM.roles.remove(mv.roleId, '교환 롤백').catch(() => {});
+              if (removed && fromM) await fromM.roles.add(mv.roleId, '교환 롤백').catch(() => {});
+            } catch (e) { console.error('[교환] 롤백 실패:', mv.roleId, e.message); }
+
+            roleFailures.push(mv.roleId);
+            console.error(`[교환] 역할 이동 불일치→롤백: role=${mv.roleId} from=${mv.from} to=${mv.to} removed=${removed} added=${added}`);
+            try {
+              const owner = await interaction.client.users.fetch(OWNER_ID).catch(() => null);
+              if (owner) owner.send(`⚠️ 교환 역할 이동 실패 → 롤백됨\nrole=\`${mv.roleId}\`\nfrom=\`${mv.from}\` to=\`${mv.to}\`\nremoved=${removed} added=${added} · guild=\`${interaction.guildId}\``).catch(() => {});
+            } catch (_) {}
+          }
+          if (roleFailures.length) {
+            await i.followUp({ content: `⚠️ 역할 ${roleFailures.length}개는 디스코드 반영에 실패해 원상복구했어요. (권한/위계 확인 필요, 관리자에게 알림 전송됨)`, flags: 64 }).catch(() => {});
           }
           state.phase = 'done';
           collector.stop('done');

@@ -6,6 +6,7 @@
 //           positions:[0..1], timerRemain, pot, winnerNum, frame }
 // ──────────────────────────────────────────────────────────────
 const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
+const OG = require('./owner-bg'); // 봇 오너 전용 banner 배경
 
 let KR = 'sans-serif';
 try {
@@ -57,6 +58,7 @@ function drawHorseCanvas(opts) {
   const bg = ctx.createLinearGradient(0,0,0,H);
   bg.addColorStop(0,'#12112a'); bg.addColorStop(0.5,'#0a1020'); bg.addColorStop(1,'#06060f');
   ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
+  if (opts.bgId) OG.drawUserBg(ctx, W, H, opts.bgId); // 커스텀 배경 유저
 
   // 헤더
   const hg = ctx.createLinearGradient(0,0,W,0);

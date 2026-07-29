@@ -2,6 +2,7 @@
 
 const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
 const { drawCard } = require('./blackjack-canvas');
+const OG = require('./owner-bg'); // 봇 오너 전용 banner 배경
 
 let KR = 'sans-serif';
 try {
@@ -40,6 +41,7 @@ function drawHighlowCanvas(opts) {
   const bg = ctx.createLinearGradient(0,0,0,H);
   bg.addColorStop(0,'#141026'); bg.addColorStop(0.5,'#0a1120'); bg.addColorStop(1,'#05070f');
   ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
+  if (opts.bgId) OG.drawUserBg(ctx, W, H, opts.bgId); // 커스텀 배경 유저
   const rg = ctx.createRadialGradient(W/2,26,20,W/2,26,W*0.7);
   rg.addColorStop(0, bust?'rgba(239,68,68,0.18)':'rgba(34,211,238,0.16)'); rg.addColorStop(1,'rgba(0,0,0,0)');
   ctx.fillStyle = rg; ctx.fillRect(0,0,W,220);

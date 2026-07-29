@@ -62,7 +62,7 @@ module.exports = {
       queries.logGameStat.run(discordId, 'blackjack', result, bet, payBj);
 
       const finalUser = queries.getUser.get(discordId);
-      const buf = drawBlackjackCanvas({ pink: discordId==='1412364934347624491', 
+      const buf = drawBlackjackCanvas({ pink: discordId==='1412364934347624491', bgId: discordId,
         phase: 'result',
         playerHand,
         dealerHand,
@@ -85,7 +85,7 @@ module.exports = {
     const gameId  = info.lastInsertRowid;
     const balance = user.balance - bet;
 
-    const buf  = drawBlackjackCanvas({ pink: discordId==='1412364934347624491', 
+    const buf  = drawBlackjackCanvas({ pink: discordId==='1412364934347624491', bgId: discordId,
       phase: 'playing',
       playerHand,
       dealerHand,

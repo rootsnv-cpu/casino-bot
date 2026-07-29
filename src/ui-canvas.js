@@ -2,6 +2,7 @@
 
 const { createCanvas, GlobalFonts, loadImage } = require('@napi-rs/canvas');
 const TB = require('./title-badge'); // 커스텀 칭호 배지(아이콘20×티어5) 정의
+const OG = require('./owner-bg');    // 봇 오너 전용 banner 배경
 
 // 한글 폰트 등록 (서버 Noto CJK / 로컬 맑은고딕)
 let KR = 'sans-serif';
@@ -38,8 +39,10 @@ const PINK_C = {
 const PINK_ID = '1412364934347624491'; // 이 유저의 개인 캔버스는 파스텔 핑크로 렌더
 let C = BASE_C;          // 렌더 직전 useTheme(o)가 팔레트를 전환
 let PINK_MODE = false;   // 배경 tint 핑크 전환 플래그
+let BG_ID = null;        // 커스텀 배경 유저 id (있으면 background()가 배경 draw)
 function useTheme(o) {
   PINK_MODE = !!(o && (o.pink || o.discord_id === PINK_ID));
+  BG_ID = (o && (o.bgId || o.discord_id)) || null;
   C = PINK_MODE ? PINK_C : BASE_C;
 }
 
@@ -369,6 +372,8 @@ function background(ctx, W, H, tint) {
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, '#140b28'); g.addColorStop(0.5, '#0b1020'); g.addColorStop(1, '#06080f');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // 커스텀 배경 유저: 배경 이미지를 깔고 검정 오버레이(가독성). 이후 UI 요소가 위에 그려짐.
+  if (BG_ID && OG.drawUserBg(ctx, W, H, BG_ID)) return;
   const rg = ctx.createRadialGradient(W/2, 30, 20, W/2, 30, W*0.75);
   const _tint = PINK_MODE ? 'rgba(244,114,182,0.18)' : (tint || 'rgba(168,85,247,0.20)');
   rg.addColorStop(0, _tint); rg.addColorStop(1, 'rgba(0,0,0,0)');
@@ -1058,6 +1063,7 @@ async function drawChallenges(o) { useTheme(o);
 
 // ── 김히히 스탯카드 (!히히, 재미용 네온 RPG 카드) ──
 async function drawHihi() {
+  BG_ID = null; PINK_MODE = false; C = BASE_C; // 고정 카드: 직전 상태 오염 차단
   const W = 640;
   const stats = [
     ['근 력', '측정 불가', C.red],
@@ -1120,6 +1126,7 @@ async function drawHihi() {
 
 // ── !찐막 대문짝 밈 (글자 최대 크게) ──
 async function drawJjinmak() {
+  BG_ID = null; PINK_MODE = false; C = BASE_C; // 고정 카드: 직전 상태 오염 차단
   const W = 1280, H = 720;
   const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
   background(ctx, W, H, 'rgba(239,68,68,0.18)');

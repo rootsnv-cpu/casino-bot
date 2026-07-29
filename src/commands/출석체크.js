@@ -11,12 +11,13 @@ module.exports = {
     .setDescription('오늘의 출석체크하고 포인트 받기'),
 
   async execute(interaction) {
-    // 출석체크 전용 채널 제한
-    if (interaction.channelId !== attendance.ANNOUNCE_CHANNEL_ID) {
+    // 출석체크 전용 채널 제한 (길드별 attend_channel 설정 기반, 미설정 신규 테넌트는 제한 없음)
+    const requiredCh = attendance.getRequiredChannelId(interaction.guildId);
+    if (requiredCh && interaction.channelId !== requiredCh) {
       const guide = new EmbedBuilder()
         .setColor(0xef4444)
         .setTitle('❌ 출석체크 불가')
-        .setDescription(`출석체크는 <#${attendance.ANNOUNCE_CHANNEL_ID}> 채널에서만 가능해요!`)
+        .setDescription(`출석체크는 <#${requiredCh}> 채널에서만 가능해요!`)
         .setTimestamp();
       return interaction.reply({ embeds: [guide], flags: 64 }).catch(() => {});
     }

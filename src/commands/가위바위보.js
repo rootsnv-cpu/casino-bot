@@ -56,7 +56,7 @@ module.exports = {
         new ButtonBuilder().setCustomId('fair_what').setLabel('🔒 이건 뭔가요?').setStyle(ButtonStyle.Secondary),
       );
       const playBuf = new AttachmentBuilder(
-        drawRpsCanvas({ phase: 'playing', challengerName: challenger.username, opponentName: opponent.username, bet }),
+        drawRpsCanvas({ bgId: require('../owner-bg').pickBg(challenger.id, opponent.id), phase: 'playing', challengerName: challenger.username, opponentName: opponent.username, bet }),
         { name: 'rps.png' }
       );
       const msg = await interaction.editReply({ content: '🤖 카지노 봇에게 도전! 선택하세요 (60초)', files: [playBuf], components: [choiceRow] });
@@ -68,7 +68,7 @@ module.exports = {
         if (!game || game.status !== 'playing') return;
         queries.updateRPSGame.run(null, null, 'cancelled', null, game.message_id, gameId);
         db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(bet, challenger.id);
-        const timeoutBuf = drawRpsCanvas({ phase: 'result', challengerName: challenger.username, opponentName: opponent.username, bet, winner: 'draw' });
+        const timeoutBuf = drawRpsCanvas({ bgId: require('../owner-bg').pickBg(challenger.id, opponent.id), phase: 'result', challengerName: challenger.username, opponentName: opponent.username, bet, winner: 'draw' });
         await interaction.editReply({ content: '⏰ 시간 초과. 베팅금 반환.', files: [new AttachmentBuilder(timeoutBuf, { name: 'rps.png' })], components: [] }).catch(() => {});
       }, 60_000);
       return;
@@ -87,7 +87,7 @@ module.exports = {
 
     const inviteContent = '<@' + opponent.id + '> 님, 도전장이 도착했습니다!';
     const makeInviteBuf = (remainSec) => new AttachmentBuilder(
-      drawRpsCanvas({ phase: 'invite', challengerName: challenger.username, opponentName: opponent.username, bet, timerRemain: remainSec }),
+      drawRpsCanvas({ bgId: require('../owner-bg').pickBg(challenger.id, opponent.id), phase: 'invite', challengerName: challenger.username, opponentName: opponent.username, bet, timerRemain: remainSec }),
       { name: 'rps.png' }
     );
 
@@ -120,7 +120,7 @@ module.exports = {
       if (!game || game.status !== 'pending') return;
       queries.updateRPSGame.run(null, null, 'cancelled', null, game.message_id, gameId);
       db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(bet, challenger.id);
-      const timeoutBuf = drawRpsCanvas({
+      const timeoutBuf = drawRpsCanvas({ bgId: require('../owner-bg').pickBg(challenger.id, opponent.id),
         phase: 'result',
         challengerName: challenger.username,
         opponentName:   opponent.username,

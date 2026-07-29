@@ -1,6 +1,7 @@
 'use strict';
 
 const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
+const OG = require('./owner-bg'); // 봇 오너 전용 banner 배경
 
 // 한글 폰트 등록
 let KR = 'sans-serif';
@@ -158,6 +159,7 @@ function drawBlackjackCanvas(opts) {
   const bg = ctx.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, '#0f1f14'); bg.addColorStop(0.5, '#0a1220'); bg.addColorStop(1, '#05070f');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  if (opts.bgId) OG.drawUserBg(ctx, W, H, opts.bgId); // 커스텀 배경 유저
   const rg = ctx.createRadialGradient(W/2, 30, 20, W/2, 30, W*0.7);
   rg.addColorStop(0, 'rgba(34,197,94,0.14)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = rg; ctx.fillRect(0, 0, W, 260);

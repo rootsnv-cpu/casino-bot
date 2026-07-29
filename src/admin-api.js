@@ -10,6 +10,8 @@
 
 const http   = require('http');
 const crypto = require('crypto');
+const fs     = require('fs');
+const OG     = require('./owner-bg'); // 유저별 커스텀 배경
 const { getGuildBundle, LEGACY_GUILD, runWithGuild, currentGuild, listGuildDbIds } = require('./database');
 const credit = require('./credit');
 const { calcInterest, approveLoan, forceCollect } = require('./loans');
@@ -47,6 +49,66 @@ function hookConsole() {
 }
 
 function bundle() { return getGuildBundle(currentGuild()); }
+
+// ─── 유저별 커스텀 배경 (커스텀 캔버스 상품) ───
+function listUserBg() {
+  const rows = bundle().db.prepare(
+    `SELECT b.discord_id, b.status, b.ext, b.updated_at, u.username
+       FROM user_bg b LEFT JOIN users u ON u.discord_id = b.discord_id
+      ORDER BY (b.status='pending') DESC, b.updated_at DESC`
+  ).all();
+  return { ok: true, items: rows.map((r) => ({ ...r, name: cachedDisplay(r.discord_id) || r.username || r.discord_id })) };
+}
+function userBgImage(id, kind) {
+  id = String(id || '').trim();
+  if (!/^\d{5,}$/.test(id)) return { ok: false, error: 'bad_id' };
+  const dir = kind === 'pending' ? OG.PENDING_DIR : OG.BG_DIR;
+  const f = OG.findFile(dir, id);
+  if (!f) return { ok: false, error: 'no_image' };
+  try {
+    const buf = fs.readFileSync(f.path);
+    const mime = f.ext === 'png' ? 'image/png' : f.ext === 'webp' ? 'image/webp' : 'image/jpeg';
+    return { ok: true, image: 'data:' + mime + ';base64,' + buf.toString('base64'), ext: f.ext };
+  } catch (e) { return { ok: false, error: 'read_fail' }; }
+}
+function userBgGrant(body) {
+  const id = String((body || {}).discord_id || '').trim();
+  if (!/^\d{5,}$/.test(id)) return { ok: false, error: 'bad_id' };
+  bundle().db.prepare(
+    `INSERT INTO user_bg(discord_id, status, granted_by, updated_at)
+     VALUES(?, 'granted', ?, unixepoch())
+     ON CONFLICT(discord_id) DO UPDATE SET granted_by=excluded.granted_by, updated_at=unixepoch()`
+  ).run(id, String((body || {}).by || 'exe'));
+  return { ok: true };
+}
+async function userBgApprove(body) {
+  const id = String((body || {}).discord_id || '').trim();
+  if (!/^\d{5,}$/.test(id)) return { ok: false, error: 'bad_id' };
+  const pf = OG.findFile(OG.PENDING_DIR, id);
+  if (!pf) return { ok: false, error: 'no_pending' };
+  OG.cleanup(OG.BG_DIR, id); // 기존 active 제거(확장자 다를 수 있음)
+  fs.renameSync(pf.path, OG.activePathOf(id, pf.ext));
+  bundle().db.prepare(`UPDATE user_bg SET status='active', ext=?, updated_at=unixepoch() WHERE discord_id=?`).run(pf.ext, id);
+  await OG.reloadUser(id);
+  return { ok: true };
+}
+function userBgReject(body) {
+  const id = String((body || {}).discord_id || '').trim();
+  if (!/^\d{5,}$/.test(id)) return { ok: false, error: 'bad_id' };
+  OG.cleanup(OG.PENDING_DIR, id);
+  bundle().db.prepare(`UPDATE user_bg SET status='granted', updated_at=unixepoch() WHERE discord_id=?`).run(id);
+  return { ok: true };
+}
+async function userBgRemove(body) {
+  const id = String((body || {}).discord_id || '').trim();
+  if (!/^\d{5,}$/.test(id)) return { ok: false, error: 'bad_id' };
+  OG.cleanup(OG.PENDING_DIR, id);
+  OG.cleanup(OG.BG_DIR, id);
+  bundle().db.prepare('DELETE FROM user_bg WHERE discord_id=?').run(id);
+  await OG.reloadUser(id);
+  return { ok: true };
+}
+
 const now = () => Math.floor(Date.now() / 1000);
 const fmtP = (n) => Number(n || 0).toLocaleString('en-US');
 function kstDateKey() { return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10); }
@@ -381,7 +443,91 @@ function lottoPromoSet(body) {
     sv('lotto_promo_active', '1');
   });
   tx();
+  // ── 프로모 시작(게시) 공지 — 원복 공지와 대칭, fire-and-forget ──
+  const _oldPrice = item.price; // tx 전 SELECT 스냅샷 = 인하 전 가격
+  (async () => {
+    try {
+      const chId = announceChannelId();
+      if (!_client || !chId) return;
+      const ch = _client.channels.cache.get(chId) || await _client.channels.fetch(chId).catch(() => null);
+      if (!ch) return;
+      await ch.send({ embeds: [{
+        title: '🎟️ 통합복권 인하 이벤트 시작!',
+        description: `**${item.name}** 가격이 ~~${_oldPrice.toLocaleString()}원~~ → **${price.toLocaleString()}원**으로 인하됐어! 🔥\n\n총 **${target.toLocaleString()}장** 판매되면 **${revert.toLocaleString()}원**으로 원복되니까 기회 놓치지 마!`,
+        color: 0x22c55e,
+        footer: { text: '지금이 기회!' },
+        timestamp: new Date().toISOString(),
+      }] });
+      console.log(`[LottoPromo] ${currentGuild()} 시작 공지 전송 → ${item.name} ${_oldPrice}→${price}원 (목표 ${target}장)`);
+    } catch (e) { console.error('[LottoPromo] 시작공지 실패:', e.message); }
+  })();
   return lottoPromoGet();
+}
+
+// ─── 뽀찌 설정 (운영기금 소액 지원) ───
+function pobchiGet() {
+  const { queries } = bundle();
+  const gv = (k, d) => { const r = queries.getSetting.get(k); return (r && r.value != null && r.value !== '') ? r.value : d; };
+  return {
+    ok: true,
+    enabled: gv('pobchi_enabled', '1') === '1',
+    amount: parseInt(gv('pobchi_amount', '300')) || 300,
+    maxBalance: parseInt(gv('pobchi_max_balance', '10')) || 0,
+    dailyLimit: parseInt(gv('pobchi_daily_limit', '5')) || 5,
+    overdueLimit: parseInt(gv('pobchi_overdue_limit', '3')) || 3,
+  };
+}
+function pobchiSet(body) {
+  const { queries } = bundle();
+  const sv = (k, v) => queries.setSetting.run(k, String(v));
+  const b = body || {};
+  const setNum = (key, val, min) => { const n = parseInt(val); if (Number.isFinite(n) && n >= (min == null ? 0 : min)) sv(key, n); };
+  if (b.enabled != null) sv('pobchi_enabled', b.enabled ? '1' : '0');
+  setNum('pobchi_amount', b.amount, 1);
+  setNum('pobchi_max_balance', b.maxBalance, 0);
+  setNum('pobchi_daily_limit', b.dailyLimit, 0);
+  setNum('pobchi_overdue_limit', b.overdueLimit, 0);
+  return pobchiGet();
+}
+
+// ─── 복권 리필 (오늘 판매량 차감/리셋 — 하루한정 복권 재판매) ───
+function lotteryRefill(body) {
+  const { db } = bundle();
+  const itemId = parseInt((body || {}).itemId);
+  if (!Number.isFinite(itemId)) return { ok: false, error: 'bad_id' };
+  const item = db.prepare('SELECT id, name, item_type FROM shop_items WHERE id=?').get(itemId);
+  if (!item || !['lottery', 'role_lottery', 'unified'].includes(item.item_type)) return { ok: false, error: 'not_lottery' };
+  const qtyRaw = (body || {}).qty;
+  const qty = (qtyRaw == null || qtyRaw === '') ? null : parseInt(qtyRaw);
+  if (qty !== null && (!Number.isFinite(qty) || qty < 1)) return { ok: false, error: 'bad_qty' };
+  const res = require('./lottery').refill(itemId, qty);
+  return { ok: true, name: item.name, before: res.before, after: res.after, reset: qty === null };
+}
+
+// ─── 경마 설정 (horse_config JSON 필드 편집 — 다음 레이스부터 실시간 반영) ───
+const HORSE_DEF = { numHorses: 5, minBet: 10, maxBet: 10000, betWindowSec: 60, restPauseSec: 12, houseEdge: 0.10 };
+function horseConfigGet() {
+  const { queries } = bundle();
+  let cfg = { ...HORSE_DEF };
+  try { const r = queries.getSetting.get('horse_config'); if (r && r.value) cfg = { ...cfg, ...JSON.parse(r.value) }; } catch {}
+  return { ok: true, config: cfg };
+}
+function horseConfigSet(body) {
+  const { queries } = bundle();
+  let cfg = { ...HORSE_DEF };
+  try { const r = queries.getSetting.get('horse_config'); if (r && r.value) cfg = { ...cfg, ...JSON.parse(r.value) }; } catch {}
+  const b = body || {};
+  const int = (k, min, max) => { const v = parseInt(b[k]); if (Number.isFinite(v) && v >= min && v <= max) cfg[k] = v; };
+  const flt = (k, min, max) => { const v = parseFloat(b[k]); if (Number.isFinite(v) && v >= min && v <= max) cfg[k] = v; };
+  int('numHorses', 2, 12);
+  int('minBet', 1, 100000000);
+  int('maxBet', 1, 1000000000);
+  int('betWindowSec', 10, 600);
+  int('restPauseSec', 1, 300);
+  flt('houseEdge', 0, 0.5);
+  if (cfg.maxBet < cfg.minBet) return { ok: false, error: 'maxBet_lt_minBet' };
+  queries.setSetting.run('horse_config', JSON.stringify(cfg));
+  return { ok: true, config: cfg };
 }
 
 // 통합복권 역할 상품 드롭다운용 길드 역할 목록
@@ -788,6 +934,8 @@ const SETTINGS_GROUPS = {
   '적립': ['chat_reward', 'chat_reward_enabled', 'voice_reward', 'voice_reward_enabled'],
   '환영 메시지': ['welcome_enabled', 'welcome_channel', 'welcome_role'],
   '커스텀칭호 강화': ['title_max_effects', 'title_enhance_chance_0', 'title_enhance_chance_1', 'title_enhance_chance_2'],
+  '뽀찌': ['pobchi_enabled', 'pobchi_amount', 'pobchi_max_balance', 'pobchi_daily_limit', 'pobchi_overdue_limit'],
+  '뽀찌 rare우대': ['pobchi_rare_role', 'pobchi_rare_amount', 'pobchi_rare_daily_limit'],
   '기타': ['transfer_fee', 'shop_enabled'],
 };
 const SETTINGS_WL = new Set(Object.values(SETTINGS_GROUPS).flat());
@@ -969,6 +1117,20 @@ async function handle(req, res) {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
       return send(res, 200, lottoPromoSet(b));
     }
+    if (method === 'GET' && p === '/admin/pobchi') return send(res, 200, pobchiGet());
+    if (method === 'POST' && p === '/admin/pobchi') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, pobchiSet(b));
+    }
+    if (method === 'POST' && p === '/admin/lottery/refill') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, lotteryRefill(b));
+    }
+    if (method === 'GET' && p === '/admin/horse/config') return send(res, 200, horseConfigGet());
+    if (method === 'POST' && p === '/admin/horse/config') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, horseConfigSet(b));
+    }
     if (method === 'POST' && p === '/admin/item/grant') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
       return send(res, 200, itemGrant(b));
@@ -988,6 +1150,25 @@ async function handle(req, res) {
     if (method === 'POST' && p === '/admin/title/delete') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
       return send(res, 200, titleDelete(b));
+    }
+    // ── 유저별 커스텀 배경 ──
+    if (method === 'GET'  && p === '/admin/userbg/list')  return send(res, 200, listUserBg());
+    if (method === 'GET'  && p === '/admin/userbg/image') return send(res, 200, userBgImage(url.searchParams.get('id'), url.searchParams.get('kind')));
+    if (method === 'POST' && p === '/admin/userbg/grant') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, userBgGrant(b));
+    }
+    if (method === 'POST' && p === '/admin/userbg/approve') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, await userBgApprove(b));
+    }
+    if (method === 'POST' && p === '/admin/userbg/reject') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, userBgReject(b));
+    }
+    if (method === 'POST' && p === '/admin/userbg/remove') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, await userBgRemove(b));
     }
     if (method === 'GET' && p === '/admin/settings') return send(res, 200, settingsGet());
     if (method === 'POST' && p === '/admin/settings') {
