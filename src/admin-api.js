@@ -24,7 +24,7 @@ const SECRET = process.env.ADMIN_API_SECRET || '';
 
 let _client = null; // 디스코드 액션(닉네임 조회 등)용
 
-const MAIN_CHANNEL = '1513554970992181339'; // 메인 채팅방 (대출 현황 공지 대상)
+const MAIN_CHANNEL = '1513554970992181345'; // 메인 채팅방 (대출 현황 공지 대상)
 
 // ─── 실시간 로그 링버퍼 (console 후킹) ───
 const LOG_CAP = 500;

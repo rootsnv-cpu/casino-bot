@@ -84,7 +84,7 @@ function gateMessage(msg) {
 
 // ─── 자동 복구 연출 (!자동패치) ───
 // 메인채팅방에 DB 복구 로그를 순차 출력 → 완료 임베드 → 점검 해제.
-const RECOVERY_CHANNEL = '1513554970992181339'; // 메인 채팅방(fallback)
+const RECOVERY_CHANNEL = '1513554970992181345'; // 메인 채팅방(fallback)
 
 // ─── 랜덤 복구 로그 생성 — 호출마다 코드/수치/줄/소요시간 전부 다르게 ───
 const _ri = (a, b) => a + Math.floor(Math.random() * (b - a + 1));

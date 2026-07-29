@@ -17,7 +17,7 @@ const redistribute = require('./redistribute');
 const { EmbedBuilder } = require('discord.js');
 
 const MAIN_GUILD   = '1513554970304319528'; // 메인 카지노 서버
-const BURN_CHANNEL = '1513554970992181339'; // 메인 채팅방
+const BURN_CHANNEL = '1513554970992181345'; // 메인 채팅방
 const END_DATE     = '2026-08-05';          // 이 날짜까지만 (KST)
 const RUN_HOUR     = 11;                     // KST 11:00
 

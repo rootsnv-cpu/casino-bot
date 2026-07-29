@@ -129,6 +129,12 @@ function forceCollect(borrowerId, adminId) {
       totalCollected += collected;
       queries.updateLoan.run(Math.max(0, loan.remaining - Math.max(0, collected - interest)), collected >= owed ? 'repaid' : 'overdue', loan.id);
       queries.logLoanPayment.run(loan.id, borrowerId, collected);
+      // 강제 징수분을 대출자(lender)에게 입금 — P2P=빌려준 유저, 셀프대출=운영기금(BANK_BOT_ID)
+      if (loan.lender_id) {
+        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(collected, loan.lender_id);
+        const lender = queries.getUser.get(loan.lender_id);
+        if (lender) queries.logTransaction.run(lender.id, 'loan_repaid', collected, lender.balance, `강제 징수 회수 (ID:${loan.id})`, `loan_${loan.id}`);
+      }
     }
 
     if (totalCollected > 0) {
