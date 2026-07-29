@@ -33,7 +33,7 @@ module.exports = {
     }
 
     try {
-      const buf = await drawLeaderboard({ entries, bgId: interaction.user.id, isOwner: interaction.user.id === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))) });
+      const buf = await drawLeaderboard({ entries, bgId: interaction.user.id, isOwner: interaction.user.id === '1476855845454217399', isAdmin: !!(interaction.member?.permissions.has('Administrator')) });
       return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'leaderboard.png' })] });
     } catch (e) {
       console.error('[리더보드] 캔버스 실패:', e.message);

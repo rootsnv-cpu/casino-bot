@@ -64,7 +64,7 @@ module.exports = {
       let boost = null;
       if (totalMult > 1) boost = { multLabel: fmtM(totalMult), remainSec, roleActive, timeActive: remainSec > 0 };
       const isOwner = target.id === OWNER_ID;
-      const isAdmin = !!(member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => member.roles.cache.has(r)));
+      const isAdmin = !!(member?.permissions.has('Administrator'));
       const buf = await drawInventory({ discord_id: target.id, titles: require('../challenge').getTitles(target.id), customTitles: cTitles, username: nick, avatarUrl, items: itemData, roles: roleData, boost, isOwner, isAdmin });
       return interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'inventory.png' })] });
     } catch (e) {

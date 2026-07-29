@@ -38,7 +38,7 @@ module.exports = {
 
     try {
       const buf = await drawAttendance({ discord_id: discordId, titles: require('../challenge').getTitles(discordId),
-        username: nick, avatarUrl, isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))),
+        username: nick, avatarUrl, isOwner: discordId === '1476855845454217399', isAdmin: !!(interaction.member?.permissions.has('Administrator')),
         already: !!res.already,
         reward: res.reward, rank: res.rank, balance: res.balance,
         streak: res.streak, streakBonus: res.streakBonus, credit: res.credit,

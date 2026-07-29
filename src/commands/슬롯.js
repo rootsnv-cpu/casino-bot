@@ -4,7 +4,7 @@ const {
   SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
   AttachmentBuilder, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle,
 } = require('discord.js');
-const { db, queries, runWithGuild, listGuildDbIds } = require('../database');
+const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('../database');
 const { chargeGameTax, bankSettle } = require('../bank');
 const eng = require('../slot-engine');
 const { drawSlotCanvas } = require('../slot-canvas');
@@ -382,7 +382,7 @@ async function doSpin(msg, uid, row, game) {
     components: lobbyRows(uid, game),
     files: filesOf(game, r.frames[r.frames.length - 1], hudEnd, { bigWin: bigWinOf(totalP, row.bet) }),
   }).catch(() => {});
-  await bragBigWin(msg.client, uid, game, row.bet, totalP, r.frames[r.frames.length - 1], hudEnd, bigWinOf(totalP, row.bet));
+  await bragBigWin(msg.client, msg.guildId, uid, game, row.bet, totalP, r.frames[r.frames.length - 1], hudEnd, bigWinOf(totalP, row.bet));
   return totalP;
 }
 
@@ -425,7 +425,7 @@ async function runAuto(msg, uid, row, game, count) {
       components: stopRow(uid),
       files: filesOf(game, r.frames[r.frames.length - 1], hudAuto, { bigWin: bigWinOf(winP, row.bet) }),
     }).catch(() => {});
-    await bragBigWin(msg.client, uid, game, row.bet, winP, r.frames[r.frames.length - 1], hudAuto, bigWinOf(winP, row.bet));
+    await bragBigWin(msg.client, msg.guildId, uid, game, row.bet, winP, r.frames[r.frames.length - 1], hudAuto, bigWinOf(winP, row.bet));
     queries.updateSlotMode.run('auto', uid); // updated_at 갱신 (스위퍼 오인 방지)
     if (i < count - 1 && !flag.stop) await sleep(1150);
   }
@@ -695,7 +695,7 @@ module.exports = {
           components: lobbyRows(uid, game),
           files: filesOf(game, buyEndFrame, hudBuyEnd, { bigWin: bigWinOf(fsP, st.bet) }),
         }).catch(() => {});
-        await bragBigWin(msg.client, uid, game, cost, fsP, buyEndFrame, hudBuyEnd, bigWinOf(fsP, st.bet));
+        await bragBigWin(msg.client, msg.guildId, uid, game, cost, fsP, buyEndFrame, hudBuyEnd, bigWinOf(fsP, st.bet));
       } catch (e) { console.error('[Slot] 프리스핀 구매 오류:', e); queries.updateSlotMode.run('idle', uid); }
       finally { RUNNING.delete(uid); }
       return;
@@ -767,13 +767,31 @@ async function notifyExpired(client, st, text) {
 
 // 대박 공개 알림: 배수 x50↑ & 순수익 5천P↑ 이면 지정 채널에 캔버스(최종 결과 그대로)+임베드 전송
 // stake=실제 지출(스핀/오토=bet, 프리스핀 구매=cost), payoutP=획득, frame/hud/bigWin=유저가 본 최종 화면 그대로
-async function bragBigWin(client, uid, game, stake, payoutP, frame, hud, bigWin) {
+// 대박 공지 채널 해석 (길드별 brag_channel, LEGACY만 상수 폴백/그 외 시스템채널)
+async function resolveBragChannel(client, guildId) {
+  const chId = runWithGuild(guildId, () => {
+    const r = queries.getSetting.get('brag_channel');
+    return (r && r.value) ? r.value : (guildId === LEGACY_GUILD ? BRAG_CHANNEL_ID : '');
+  });
+  let ch = chId ? await client.channels.fetch(chId).catch(() => null) : null;
+  if (!ch && guildId) {
+    const g = await client.guilds.fetch(guildId).catch(() => null);
+    if (g) {
+      ch = (g.systemChannel && g.systemChannel.permissionsFor(g.members.me)?.has('SendMessages'))
+        ? g.systemChannel
+        : g.channels.cache.find(c => c.type === 0 && c.permissionsFor(g.members.me)?.has('SendMessages'));
+    }
+  }
+  return ch || null;
+}
+
+async function bragBigWin(client, guildId, uid, game, stake, payoutP, frame, hud, bigWin) {
   try {
     if (!stake || payoutP <= 0) return;
     const mult = payoutP / stake;
     const net  = payoutP - stake;
     if (mult < BRAG_MIN_MULT || net < BRAG_MIN_NET) return;
-    const ch = await client.channels.fetch(BRAG_CHANNEL_ID).catch(() => null);
+    const ch = await resolveBragChannel(client, guildId);
     if (!ch || typeof ch.send !== 'function') return;
     const buf  = drawSlotCanvas({ pink: (game && game.discord_id)==='1412364934347624491', bgId: (game && game.discord_id) || null,  game, frame, hud, spinning: false, bigWin });
     const file = new AttachmentBuilder(buf, { name: 'slot.png' });

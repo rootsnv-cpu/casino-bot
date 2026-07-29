@@ -50,7 +50,7 @@ module.exports = {
 
     try {
       const buf = await drawBoostStatus({ titles: require('../challenge').getTitles(userId),
-        username: nick, avatarUrl, isOwner: userId === '1476855845454217399', isAdmin: !!(interaction.member && ['1513554970316898530','1513554970316898532','1513554970316898533','1513554970316898528'].some(r => interaction.member.roles.cache.has(r))),
+        username: nick, avatarUrl, isOwner: userId === '1476855845454217399', isAdmin: !!(interaction.member?.permissions.has('Administrator')),
         totalMult, totalMultLabel: fmt(totalMult),
         tagActive: tagMult > 1, tagMultLabel: fmt(tagMult),
         boostActive: !!boost || roleBoost > 1, boostMultLabel: fmt(boostMult),

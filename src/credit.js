@@ -1,6 +1,6 @@
 'use strict';
 
-const { db, queries, runWithGuild, listGuildDbIds } = require('./database');
+const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 const { BANK_BOT_ID } = require('./bank');
 const { EmbedBuilder } = require('discord.js');
 
@@ -160,6 +160,24 @@ function checkOverdueGuild(guildId) {
 
 // ─── 파산자 디스코드 제재 (28일 이용정지 + 공개 안내) ───
 // DB 컨텍스트(runWithGuild) 밖에서 실행 — await 이후 길드 DB 컨텍스트가 이탈하므로 순수 디스코드 작업만 수행.
+// 파산 공지 채널 해석 (길드별 bankrupt_channel, LEGACY만 상수 폴백/그 외 시스템채널)
+async function resolveBankruptChannel(client, guildId) {
+  const chId = runWithGuild(guildId, () => {
+    const r = queries.getSetting.get('bankrupt_channel');
+    return (r && r.value) ? r.value : (guildId === LEGACY_GUILD ? BANKRUPT_ANNOUNCE_CH : '');
+  });
+  let ch = chId ? await client.channels.fetch(chId).catch(() => null) : null;
+  if (!ch && guildId) {
+    const g = await client.guilds.fetch(guildId).catch(() => null);
+    if (g) {
+      ch = (g.systemChannel && g.systemChannel.permissionsFor(g.members.me)?.has('SendMessages'))
+        ? g.systemChannel
+        : g.channels.cache.find(c => c.type === 0 && c.permissionsFor(g.members.me)?.has('SendMessages'));
+    }
+  }
+  return ch || null;
+}
+
 async function handleBankruptcies(client, guildId, bankrupted) {
   if (!client || !bankrupted || !bankrupted.length) return;
   const guild = await client.guilds.fetch(guildId).catch(() => null);
@@ -176,7 +194,7 @@ async function handleBankruptcies(client, guildId, bankrupted) {
         .then(() => true).catch(() => false);
     }
 
-    const ch = await client.channels.fetch(BANKRUPT_ANNOUNCE_CH).catch(() => null);
+    const ch = await resolveBankruptChannel(client, guildId);
     if (ch) {
       const embed = new EmbedBuilder()
         .setColor(0x111827)
