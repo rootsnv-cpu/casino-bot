@@ -145,6 +145,15 @@ class RewardManager {
       const avatarUrl = (message.member && message.member.displayAvatarURL)
         ? message.member.displayAvatarURL({ extension: 'png', size: 128 })
         : message.author.displayAvatarURL({ extension: 'png', size: 128 });
+      /* 잭팟 당첨 캔버스 공지 채널: jackpot_announce_channel 설정 시 그 채널로 전송(발동=메인채팅방과 분리) */
+      let annCh = message.channel;
+      try {
+        const jac = queries.getSetting.get('jackpot_announce_channel');
+        if (jac && jac.value && jac.value !== message.channelId) {
+          const c = await message.client.channels.fetch(jac.value).catch(() => null);
+          if (c) annCh = c;
+        }
+      } catch (_) {}
       try {
         const buf = await drawChatWin({ discord_id: discordId,
           username:  nick,
@@ -154,14 +163,14 @@ class RewardManager {
           bonusText: hasBonus ? [boostBreakdown(tagMult, boostParts.timeMult, boostParts.roleMult, boostParts.titleMult), jpMult > 1 ? `🎖️칭호잭팟 +${Math.round((jpMult - 1) * 100)}%` : ''].filter(Boolean).join(' · ') : '',
           loan: loanRepay, // 대출 자동상환 캔버스에 표시
         });
-        await message.channel.send({
+        await annCh.send({
           content: `<@${discordId}>`,
           files: [new AttachmentBuilder(buf, { name: 'chatwin.png' })],
           allowedMentions: { users: [discordId] },
         }).catch(() => {});
       } catch (e) {
         console.error('[Jackpot] 캔버스 실패, 텍스트 폴백:', e.message);
-        await message.channel.send({
+        await annCh.send({
           content: `🎉 <@${discordId}> 채팅포인트 **+${amount.toLocaleString()}P** 당첨!`,
           allowedMentions: { users: [discordId] },
         }).catch(() => {});
