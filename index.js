@@ -40,6 +40,8 @@ const holdem = require('./src/casino-holdem');
 const { drawHoldemCanvas } = require('./src/holdem-canvas');
 const { drawRpsCanvas } = require('./src/rps-canvas');
 const { HorseManager } = require('./src/horse');
+const { CrazyTimePoller } = require('./src/crazy-time');
+const crazyPanel = require('./src/crazy-panel');
 const { startBridge } = require('./src/bridge');
 const { startAdminApi } = require('./src/admin-api');
 const { chargeGameTax, ensureBankAccount, bankDeposit, bankSettle } = require('./src/bank');
@@ -78,6 +80,7 @@ const panel         = new Panel(client);
 const rewardManager = new RewardManager();
 const adminPanel    = new AdminPanel(client);
 const horse         = new HorseManager(client);
+const crazyPoller   = new CrazyTimePoller();
 const notifier      = process.env.NOTIFY_CHANNEL_ID
   ? new Notifier(client, process.env.NOTIFY_CHANNEL_ID)
   : null;
@@ -94,6 +97,13 @@ poller.on('bet_result',     data => panel.onBetResult(data));
 poller.on('bet_placed',     data => panel.onBetPlaced(data));
 poller.on('connected',      ()   => console.log('[RNG] 봇 연결됨'));
 poller.on('disconnected',   ()   => console.log('[RNG] 연결 끊김'));
+crazyPoller.on('betting_open',   d => crazyPanel.onBettingOpen(d));
+crazyPoller.on('betting_closed', d => crazyPanel.onBettingClosed(d));
+crazyPoller.on('spin_result',    d => crazyPanel.onSpinResult(d));
+crazyPoller.on('bonus_open',     d => crazyPanel.onBonusOpen(d));
+crazyPoller.on('bonus_result',   d => crazyPanel.onBonusResult(d));
+crazyPoller.on('game_result',    d => crazyPanel.onGameResult(d));
+crazyPoller.on('bet_result',     d => crazyPanel.onBetResult(d));
 
 // ─── ⚡ 라이트닝 바카라 대박 공지 (라이트닝 배수 30x+ 시 채팅 채널에 캔버스+임베드) ───
 const { drawBaccaratCanvas }  = require('./src/baccarat-canvas');
@@ -182,6 +192,8 @@ client.once('ready', async () => {
   }
 
   poller.start();
+  crazyPanel.init(client);
+  crazyPoller.start();
   rewardManager.startVoiceTimer();
   attendance.startScheduler(client);
   creditSys.startScheduler(client); // 셀프대출 연체 체크 (매일 KST 자정 이후, 길드별)
@@ -194,7 +206,7 @@ client.once('ready', async () => {
   licenseNotifier.startScheduler(client); // 라이센스 만료 D-7/3/1/만료 알림 (KST 10:00)
   require('./src/invites').initCache(client); // 초대 보상: 초대코드 사용횟수 캐시 초기화
   adminPanel.resync().catch(() => {}); // 저장된 관리자 패널을 최신 버튼으로 자동 동기화
-  horse.recover().catch(() => {}); // 재시작 시 진행중 경마 환불·취소
+  // [경마 제거 → 크레이지타임 교체] horse.recover() 비활성
   startBridge(); // 마인팜 브릿지 HTTP API 기동 (마크 플러그인 ↔ 카지노 경제 연동)
   startAdminApi(client); // 관리 API(데스크톱 exe) 기동 - 127.0.0.1 SSH터널 전용
   require('./src/commands/하이로우').startSweeper(client); // 하이로우 방치 게임 자동 정산 (60초 무응답)
@@ -586,7 +598,7 @@ client.on('interactionCreate', async interaction => {
       return interaction.reply({ content: 'https://www.youtube.com/watch?v=p6I95jd3I_w' }).catch(() => {});
     }
     try {
-      await cmd.execute(interaction, poller, panel, rewardManager, adminPanel, horse);
+      await cmd.execute(interaction, poller, panel, rewardManager, adminPanel, horse, crazyPoller, crazyPanel);
     } catch (e) {
       if (e.code === 10062) return;
       console.error(`[Bot] 커맨드 오류 (${interaction.commandName}):`, e);
@@ -680,6 +692,31 @@ client.on('interactionCreate', async interaction => {
       // ──────────────────────────────────────────────
       // 바카라 배팅 버튼 → 모달
       // ──────────────────────────────────────────────
+      if (customId.startsWith('ctbet_')) {
+        const [ctact, ctgame] = customId.split('|');
+        const ctspot = ctact.replace('ctbet_', '');
+        const ctstate = crazyPoller.getGameState(ctgame);
+        if (!ctstate || !ctstate.bettingOpen) { await interaction.reply({ content: '❌ 베팅이 마감되었습니다.', flags: 64 }).catch(() => {}); return; }
+        const ctuser = queries.getUser.get(interaction.user.id);
+        if (!ctuser) { await interaction.reply({ content: '❌ 계정이 없습니다.', flags: 64 }).catch(() => {}); return; }
+        const ctg = queries.getPragGame.get(ctgame);
+        const ctmodal = new ModalBuilder().setCustomId(`ctmodal|${ctspot}|${ctgame}`).setTitle('🎡 크레이지타임 베팅').addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('amount').setLabel('베팅 금액 · 잔액 ' + ctuser.balance.toLocaleString()).setStyle(TextInputStyle.Short).setPlaceholder((ctg ? ctg.min_bet : 10) + ' ~ ' + (ctg ? ctg.max_bet : 5000000)).setRequired(true)));
+        await interaction.showModal(ctmodal).catch(() => {});
+        return;
+      }
+      if (customId.startsWith('ctbonus_')) {
+        const [ctbact, ctbrid] = customId.split('|');
+        const ctbpp = ctbact.split('_');
+        const ctbseg = ctbpp[1], ctbchoice = ctbpp.slice(2).join('_');
+        const ctbok = crazyPoller.setBonusChoice(interaction.guildId, interaction.user.id, ctbrid, ctbseg, ctbchoice);
+        await interaction.reply({ content: ctbok ? '✅ 선택 완료!' : '❌ 선택 실패 (베팅 없음/마감)', flags: 64 }).catch(() => {});
+        return;
+      }
+      if (customId === 'ctinfo' || customId === 'ctfair') {
+        await interaction.reply({ content: customId === 'ctfair' ? '🔒 크레이지타임은 라운드마다 서버시드 해시를 공개합니다 (Provably Fair).' : '🧑 30초 안에 버튼으로 베팅하세요! 보너스는 미선택 시 자동 선택됩니다.', flags: 64 }).catch(() => {});
+        return;
+      }
+
       if (customId.startsWith('bet_')) {
         const [action, gameId] = customId.split('|');
         if (!gameId || gameId === 'idle') return;
@@ -1500,6 +1537,12 @@ client.on('interactionCreate', async interaction => {
       // ──────────────────────────────────────────────
       // 경마 관리자 버튼 (시작 / 설정)
       // ──────────────────────────────────────────────
+      if (customId === 'ap_crazypanel') {
+        if (!(interaction.member?.permissions?.has('Administrator') || interaction.user.id === OWNER_ID)) { await interaction.reply({ content: '🔒 관리자 전용입니다.', flags: 64 }).catch(() => {}); return; }
+        await crazyPanel.setChannel(interaction.guildId, interaction.channelId);
+        await interaction.reply({ content: '🎡 이 채널에 크레이지타임 패널을 설치했어요! 곧 라운드가 자동 표시됩니다.', flags: 64 }).catch(() => {});
+        return;
+      }
       if (customId.startsWith('ap_horse_')) {
         const isOwner = (interaction.user.id === OWNER_ID || interaction.user.id === '1513191828629884981');
         const isAdmin = interaction.member?.permissions.has('Administrator');
@@ -1544,6 +1587,36 @@ client.on('interactionCreate', async interaction => {
 
   // ── 모달 제출 ──
   if (interaction.isModalSubmit()) {
+    if (interaction.customId.startsWith('ctmodal|')) {
+      await interaction.deferReply({ flags: 64 }).catch(() => {});
+      const [, cspot, cgame] = interaction.customId.split('|');
+      const cdid = interaction.user.id;
+      const camt = parseInt((interaction.fields.getTextInputValue('amount') || '').replace(/[^0-9]/g, ''), 10);
+      if (!camt || camt < 1) return interaction.editReply('❌ 올바른 금액을 입력하세요.');
+      const cu = queries.getUser.get(cdid);
+      if (!cu) return interaction.editReply('❌ 계정이 없습니다.');
+      const cg = queries.getPragGame.get(cgame);
+      if (!cg) return interaction.editReply('❌ 게임을 찾을 수 없습니다.');
+      const cst = crazyPoller.getGameState(cgame);
+      if (!cst || !cst.bettingOpen) return interaction.editReply('❌ 베팅이 마감되었습니다.');
+      const crid = cst.currentRound;
+      if (!crid) return interaction.editReply('❌ 진행 중인 라운드가 없습니다.');
+      if (camt < cg.min_bet) return interaction.editReply('❌ 최소 베팅 ' + cg.min_bet.toLocaleString() + 'P');
+      if (camt > cg.max_bet) return interaction.editReply('❌ 최대 베팅 ' + cg.max_bet.toLocaleString() + 'P');
+      if (queries.getBetByType.get(cgame, crid, cdid, cspot)) return interaction.editReply('❌ 이미 해당 칸에 베팅하셨습니다.');
+      try {
+        const cbal = db.transaction(() => {
+          const rr2 = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(camt, cdid, camt);
+          if (rr2.changes === 0) throw new Error('포인트가 부족합니다.');
+          const u2 = queries.getUser.get(cdid);
+          queries.logTransaction.run(cu.id, 'prag_bet', -camt, u2.balance, '크레이지타임 베팅 (' + cspot + ')', 'prag_' + crid);
+          queries.createBet.run(cgame, crid, cu.id, cdid, cspot, camt);
+          return u2.balance;
+        })();
+        crazyPoller.emit('bet_placed', { gameId: cgame, roundId: crid });
+        return interaction.editReply('✅ **' + cspot + '** 베팅 **' + camt.toLocaleString() + 'P**! 잔액 **' + cbal.toLocaleString() + 'P**');
+      } catch (e) { return interaction.editReply('❌ ' + e.message); }
+    }
     const id = interaction.customId;
 
     // 슬롯 베팅 변경 모달

@@ -391,6 +391,7 @@ function initGameSchema(db) {
   alterSafe("ALTER TABLE custom_title_grants ADD COLUMN effects TEXT DEFAULT '{}'");     // 효과 JSON {key:value} (title-badge EFFECTS)
   alterSafe('ALTER TABLE role_grants ADD COLUMN trade_count INTEGER DEFAULT 0');
   alterSafe('ALTER TABLE prag_games  ADD COLUMN commission   REAL    DEFAULT 0.05');
+  alterSafe("ALTER TABLE prag_bets ADD COLUMN bonus_choice TEXT DEFAULT ''");
   alterSafe("ALTER TABLE prag_rounds ADD COLUMN bead_plate   TEXT    DEFAULT ''");
   alterSafe("ALTER TABLE prag_games  ADD COLUMN game_type2   TEXT    DEFAULT 'baccarat'");
   alterSafe('ALTER TABLE shop_items  ADD COLUMN duration_seconds INTEGER DEFAULT 0');
@@ -432,6 +433,10 @@ function initGameSchema(db) {
   db.prepare(`
     INSERT OR IGNORE INTO prag_games (game_id, name, table_key, game_type, min_bet, max_bet, commission)
     VALUES ('rng-baccarat-1', 'RNG 바카라', 'rng-1', 'baccarat', 500, 5000000, 0.05)
+  `).run();
+  db.prepare(`
+    INSERT OR IGNORE INTO prag_games (game_id, name, table_key, game_type, min_bet, max_bet, commission)
+    VALUES ('crazy-time-1', '🎡 Crazy Time', 'crazy-1', 'crazytime', 10, 5000000, 0.05)
   `).run();
 }
 

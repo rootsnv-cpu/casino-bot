@@ -69,6 +69,7 @@ class AdminPanel {
         new ButtonBuilder().setCustomId('ap_removegame').setLabel('🗑️ 게임 제거').setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId('ap_commission').setLabel('📊 수수료 설정').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('ap_panel').setLabel('📋 배팅패널 생성').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('ap_crazypanel').setLabel('🎡 크레이지타임 설치').setStyle(ButtonStyle.Primary),
       ),
       // ── 3행: 채널 / 보상 ──
       new ActionRowBuilder().addComponents(
