@@ -83,7 +83,7 @@ function runDailyComp() {
 
   const rows = computeTurnover(since);
   const recipients = [];
-  let total = 0, totalTurnover = 0;
+  let total = 0, totalTurnover = 0, skipped = 0;
 
   const pay = db.transaction((list) => {
     for (const r of list) {
@@ -92,6 +92,7 @@ function runDailyComp() {
       if (comp < minPay) continue;
       const u = queries.getUser.get(r.did);
       if (!u) continue;
+      if (!require('./bank').spendBankFund(db, queries, comp, `롤링콤프 (${r.did})`, 'bank_comp_out')) { skipped++; continue; }
       db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').run(comp, u.id);
       const newBal = u.balance + comp;
       queries.logTransaction.run(u.id, 'comp_receive', comp, newBal, `롤링 콤프 ${rate * 100}%`, null);
@@ -106,7 +107,7 @@ function runDailyComp() {
   const loanRepays = require('./bank-loan').autoRepayMany(
     recipients.map(r => ({ id: r.did, amount: r.comp })), '롤링 콤프');
 
-  return { count: recipients.length, total, totalTurnover, recipients, rate, loanRepays };
+  return { count: recipients.length, total, totalTurnover, recipients, rate, loanRepays, skipped };
 }
 
 // ── 결과 임베드 공지 ──
@@ -127,7 +128,7 @@ async function announce(client, summary, guildId) {
     const embed = new EmbedBuilder()
       .setColor(0x3b82f6)
       .setTitle('💎 일일 롤링 콤프 지급')
-      .setDescription(desc)
+      .setDescription(desc + (summary.skipped > 0 ? '  💸 운영기금이 부족해 ' + summary.skipped + '명은 지급되지 못했어요. 게임·활동으로 채워주세요!' : ''))
       .addFields(
         { name: '대상 인원', value: `${summary.count}명`, inline: true },
         { name: '총 롤링액', value: `${summary.totalTurnover.toLocaleString()}P`, inline: true },

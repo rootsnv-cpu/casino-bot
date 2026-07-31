@@ -84,7 +84,7 @@ function runDailyPayback() {
   ).all(...GAME_TYPES, since);
 
   const recipients = [];
-  let total = 0;
+  let total = 0, skipped = 0;
 
   const pay = db.transaction((list) => {
     for (const r of list) {
@@ -92,6 +92,7 @@ function runDailyPayback() {
       let pbMult = 1; try { pbMult = require('./title-badge').effval(db, r.did, 'payback_mult') || 1; } catch (_) {}
       const payback = Math.min(Math.floor(loss * rate * pbMult), cap);
       if (payback <= 0) continue;
+      if (!require('./bank').spendBankFund(db, queries, payback, `페이백 (${r.did})`, 'bank_payback_out')) { skipped++; continue; }
       db.prepare('UPDATE users SET balance = balance + ?, payback_last_at = ? WHERE id = ?')
         .run(payback, now, r.uid);
       const newBal = r.bal + payback;
@@ -106,7 +107,7 @@ function runDailyPayback() {
   const loanRepays = require('./bank-loan').autoRepayMany(
     recipients.map(r => ({ id: r.did, amount: r.payback })), '페이백');
 
-  return { count: recipients.length, total, recipients, rate, cap, loanRepays };
+  return { count: recipients.length, total, recipients, rate, cap, loanRepays, skipped };
 }
 
 // ── 결과 임베드 공지 ──
@@ -126,7 +127,7 @@ async function announce(client, summary, guildId) {
     const embed = new EmbedBuilder()
       .setColor(0x22c55e)
       .setTitle('💰 일일 페이백 자동 지급')
-      .setDescription(desc)
+      .setDescription(desc + (summary.skipped > 0 ? '  💸 운영기금이 부족해 ' + summary.skipped + '명은 지급되지 못했어요. 게임·활동으로 채워주세요!' : ''))
       .addFields(
         { name: '대상 인원', value: `${summary.count}명`, inline: true },
         { name: '총 지급액', value: `${summary.total.toLocaleString()}P`, inline: true },

@@ -46,6 +46,7 @@ module.exports = {
       });
       let atLabel = '';
       if (!res.already) { try { const am = require('../title-badge').effval(require('../database').db, discordId, 'attend_mult') || 1; if (am > 1) atLabel = `🎖️ 칭호 출석 보너스 +${Math.round((am - 1) * 100)}% 적용!`; } catch (_) {} }
+      if (res.bankShort) return interaction.editReply({ content: `💸 운영기금이 부족해 출석 보상을 지급하지 못했어요! 게임·활동으로 자금이 채워지면 다시 지급됩니다. (출석 자체는 정상 처리됐어요)` });
       return interaction.editReply({ content: atLabel || undefined, files: [new AttachmentBuilder(buf, { name: 'attendance.png' })] });
     } catch (e) {
       console.error('[출석체크] 캔버스 실패:', e.message);

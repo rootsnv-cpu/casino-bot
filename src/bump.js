@@ -49,9 +49,12 @@ function giveBumpReward(discordId, username, messageId, reward) {
       queries.createUser.run(discordId, username);
       user = queries.getUser.get(discordId);
     }
-    db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(reward, discordId);
+    let bankShort = false;
+    if (require('./bank').spendBankFund(db, queries, reward, `범프 보상 (${discordId})`, 'bank_bump_out')) {
+      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(reward, discordId);
+    } else { bankShort = true; reward = 0; }
     let updated = queries.getUser.get(discordId);
-    queries.logTransaction.run(updated.id, 'bump_reward', reward, updated.balance, '범프 보상', messageId);
+    if (reward > 0) queries.logTransaction.run(updated.id, 'bump_reward', reward, updated.balance, '범프 보상', messageId);
     queries.addBump.run(discordId, messageId, 'disboard', reward);
 
     // ── 연속 범프 보너스 (누적 N회마다) ──
@@ -61,12 +64,14 @@ function giveBumpReward(discordId, username, messageId, reward) {
     if (every > 0 && count > 0 && count % every === 0) {
       bonus = getStreakBonus();
       if (bonus > 0) {
-        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(bonus, discordId);
-        updated = queries.getUser.get(discordId);
-        queries.logTransaction.run(updated.id, 'bump_streak_bonus', bonus, updated.balance, `범프 누적 ${count}회 보너스`, messageId);
+        if (require('./bank').spendBankFund(db, queries, bonus, `범프 누적보너스 (${discordId})`, 'bank_bump_out')) {
+          db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(bonus, discordId);
+          updated = queries.getUser.get(discordId);
+          queries.logTransaction.run(updated.id, 'bump_streak_bonus', bonus, updated.balance, `범프 누적 ${count}회 보너스`, messageId);
+        } else { bankShort = true; bonus = 0; }
       }
     }
-    return { balance: updated.balance, count, bonus };
+    return { balance: updated.balance, count, bonus, bankShort };
   })();
 }
 
@@ -89,7 +94,11 @@ async function handleBumpMessage(client, message) {
 
     let reward = getReward();
     try { reward = Math.floor(reward * (require('./title-badge').effval(db, bumper.id, 'bump_mult') || 1)); } catch (_) {} // 칭호 범프 보너스
-    const { balance, count, bonus } = giveBumpReward(bumper.id, bumper.username, message.id, reward);
+    const { balance, count, bonus, bankShort } = giveBumpReward(bumper.id, bumper.username, message.id, reward);
+    if (bankShort) {
+      await message.channel.send({ content: `<@${bumper.id}> 🚀 범프 감사합니다! 하지만 💸 운영기금이 부족해 범프 보상을 지급하지 못했어요. 게임·활동으로 자금을 채워주세요!`, allowedMentions: { users: [bumper.id] } }).catch(() => {});
+      return;
+    }
 
     // 셀프 대출 자동 상환 (보상+보너스의 설정 비율)
     const bankLoanMod = require('./bank-loan');

@@ -107,6 +107,13 @@ function reward(client, guild, _inviteeUser, rec) {
     try { amount = Math.floor(amount * (require('./title-badge').effval(db, rec.inviter_id, 'invite_mult') || 1)); } catch (_) {} // 칭호 초대 보상 부스트
     // 지급 (초대자 계정 없으면 생성)
     queries.createUser.run(rec.inviter_id, rec.inviter_id);
+    if (!require('./bank').spendBankFund(db, queries, amount, `초대 보상 (${rec.inviter_id})`, 'bank_invite_out')) {
+      queries.markInviteRewarded.run(rec.id);
+      const chId0 = (queries.getSetting.get('welcome_channel') || {}).value;
+      const ch0 = (chId0 && guild.channels.cache.get(chId0)) || guild.systemChannel || null;
+      ch0?.send({ content: `<@${rec.inviter_id}> 🎉 초대 감사합니다! 하지만 💸 운영기금이 부족해 초대 보상을 지급하지 못했어요. 게임·활동으로 자금을 채워주세요!`, allowedMentions: { users: [rec.inviter_id] } }).catch(() => {});
+      return;
+    }
     db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(amount, rec.inviter_id);
     const after = queries.getUser.get(rec.inviter_id);
     if (after) queries.logTransaction.run(after.id, 'invite_reward', amount, after.balance, `초대 보상 (초대: ${rec.invitee_id})`, null);

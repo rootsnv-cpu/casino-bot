@@ -133,6 +133,12 @@ class RewardManager {
       let jpMult = 1; try { jpMult = require('./title-badge').effval(db, discordId, 'jackpot_mult') || 1; } catch (_) {} // 칭호 잭팟 당첨금 부스트
       const amount      = Math.floor(baseAmount * jackpotMult * jpMult);
 
+      // 잭팟 당첨금은 운영기금에서 지급 (부족 시 당첨 무효 + 안내, 제로섬)
+      if (!require('./bank').spendBankFund(db, queries, amount, `채팅잭팟 당첨 (${discordId})`, 'bank_jackpot_out')) {
+        await message.channel.send({ content: `<@${discordId}> 🎰 잭팟에 당첨됐지만 💸 운영기금이 부족해 지급하지 못했어요! 게임·활동으로 자금이 채워지면 다시 지급됩니다.`, allowedMentions: { users: [discordId] } }).catch(() => {});
+        console.log('[Jackpot] ' + discordId + ' 당첨 but 운영기금 부족 미지급 (' + amount + 'P)');
+        return;
+      }
       this._givePoints(discordId, message.author.username, amount, 'chat_jackpot', '채팅 잭팟 당첨');
       this._tryItemDrop(message, discordId); // 잭팟 당첨 시 특별 확률로 탐아권/방어권 드랍
 

@@ -116,10 +116,13 @@ function doCheckIn(discordId, username) {
     // 커스텀 칭호 출석 부스트 효과(attend_mult)
     try { reward = Math.floor(reward * (require('./title-badge').effval(db, discordId, 'attend_mult') || 1)); } catch (_) {}
 
+    let bankShort = false;
+    if (require('./bank').spendBankFund(db, queries, reward, `출석 보상 (${discordId})`, 'bank_attend_out')) {
+      db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(reward, discordId);
+    } else { bankShort = true; reward = 0; }
     queries.addAttendance.run(discordId, dateKey, rank, reward);
-    db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(reward, discordId);
     let updated = queries.getUser.get(discordId);
-    queries.logTransaction.run(updated.id, 'attendance', reward, updated.balance, '출석체크 보상', dateKey);
+    if (reward > 0) queries.logTransaction.run(updated.id, 'attendance', reward, updated.balance, '출석체크 보상', dateKey);
 
     // ── 연속 출석 보너스 (N일 연속마다) ──
     const streak = calcStreak(discordId, dateKey);
@@ -128,12 +131,14 @@ function doCheckIn(discordId, username) {
     if (streakDays > 0 && streak > 0 && streak % streakDays === 0) {
       streakBonus = getStreakBonus();
       if (streakBonus > 0) {
-        db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(streakBonus, discordId);
-        updated = queries.getUser.get(discordId);
-        queries.logTransaction.run(updated.id, 'attendance_streak', streakBonus, updated.balance, `연속 출석 ${streak}일 보너스`, dateKey);
+        if (require('./bank').spendBankFund(db, queries, streakBonus, `연속출석 보너스 (${discordId})`, 'bank_attend_out')) {
+          db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(streakBonus, discordId);
+          updated = queries.getUser.get(discordId);
+          queries.logTransaction.run(updated.id, 'attendance_streak', streakBonus, updated.balance, `연속 출석 ${streak}일 보너스`, dateKey);
+        } else { bankShort = true; streakBonus = 0; }
       }
     }
-    return { already: false, reward, rank, balance: updated.balance, streak, streakBonus };
+    return { already: false, reward, rank, balance: updated.balance, streak, streakBonus, bankShort };
   })();
 
   // ── 신용점수 +2 (출석 = 신용 회복 루트) ──

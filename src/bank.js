@@ -63,6 +63,21 @@ function bankSettle(db, queries, net, reason, type = 'game_settle') {
   try { require('./bank-panel').refresh(); } catch (_) {}
 }
 
+// 운영기금에서 amount 지급(차감). 잔액 부족(< amount)이면 차감 안 하고 false 반환.
+// 채팅/음성 적립 외 보상을 제로섬화 — BANK 하한 0 보장. (nara=부족시 미지급 정책)
+function spendBankFund(db, queries, amount, reason, type = 'bank_reward_out') {
+  amount = Math.trunc(amount || 0);
+  if (amount <= 0) return true;
+  ensureBankAccount(db, queries);
+  const bank = queries.getUser.get(BANK_BOT_ID);
+  if (!bank || bank.balance < amount) return false;
+  db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(amount, BANK_BOT_ID);
+  const b2 = queries.getUser.get(BANK_BOT_ID);
+  if (b2) queries.logTransaction.run(b2.id, type, -amount, b2.balance, reason, null);
+  try { require('./bank-panel').refresh(); } catch (_) {}
+  return true;
+}
+
 // 게임 승리 순익에 칭호 game_payout_bonus(%) 추가 → 증액된 payout 반환 (승리 시만)
 //  payout=총 반환액, staked=베팅액. 순익(payout-staked)에만 보너스 적용 → bankSettle/세금 자동 전파.
 function applyPayoutBonus(db, discordId, payout, staked) {
@@ -88,4 +103,4 @@ function titleGameLabel(db, discordId) {
   return parts.join(' · ');
 }
 
-module.exports = { BANK_BOT_ID, TAX_RATE, chargeGameTax, ensureBankAccount, bankDeposit, bankSettle, applyPayoutBonus, titleGameLabel };
+module.exports = { BANK_BOT_ID, TAX_RATE, chargeGameTax, ensureBankAccount, bankDeposit, bankSettle, spendBankFund, applyPayoutBonus, titleGameLabel };
