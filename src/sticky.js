@@ -32,7 +32,9 @@ function stickyChannelId(guildId) {
   });
 }
 
-function buildStickyEmbed() {
+function buildStickyEmbed(guildId) {
+  const bpCh = guildId ? runWithGuild(guildId, () => { const r = queries.getSetting.get('bank_panel_channel'); return r && r.value ? r.value : null; }) : null;
+  const loanLink = bpCh ? `<#${bpCh}> — 버튼 한 번으로 즉시 셀프 대출! (신용등급별 한도·이자)` : '운영기금 패널에서 버튼 한 번으로 즉시 셀프 대출! (신용등급별 한도·이자)';
   return new EmbedBuilder()
     .setColor(0xf59e0b)
     .setTitle('💸 포인트가 부족하다면?')
@@ -49,7 +51,7 @@ function buildStickyEmbed() {
       },
       {
         name: '🏦 대출은?',
-        value: '<#1523149889515552769> — 버튼 한 번으로 즉시 셀프 대출! (신용등급별 한도·이자)',
+        value: loanLink,
         inline: false,
       },
       {
@@ -122,7 +124,7 @@ async function _postFresh(gid, channel) {
     );
     if (old) await old.delete().catch(() => {});
   } catch (_) {}
-  const sent = await channel.send({ embeds: [buildStickyEmbed()] });
+  const sent = await channel.send({ embeds: [buildStickyEmbed(gid)] });
   const st = stateOf(gid);
   st.lastStickyId = sent.id; st.lastPostedAt = Date.now(); st.msgCount = 0; st.nextThreshold = pickThreshold();
   return sent;
@@ -161,7 +163,7 @@ async function handleStickyMessage(msg) {
       const old = await msg.channel.messages.fetch(st.lastStickyId).catch(() => null);
       if (old) await old.delete().catch(() => {});
     }
-    const sent = await msg.channel.send({ embeds: [buildStickyEmbed()] });
+    const sent = await msg.channel.send({ embeds: [buildStickyEmbed(msg.guildId)] });
     st.lastStickyId = sent.id; st.lastPostedAt = Date.now(); st.msgCount = 0; st.nextThreshold = pickThreshold();
     console.log('[Sticky] ' + msg.guildId + ' 갱신: ' + sent.id + ' <- ' + msg.author.username + ' | 다음 ' + st.nextThreshold + '개');
   } catch (e) { console.error('[Sticky] handle error:', e.message); }

@@ -712,8 +712,22 @@ client.on('interactionCreate', async interaction => {
         await interaction.reply({ content: ctbok ? '✅ 선택 완료!' : '❌ 선택 실패 (베팅 없음/마감)', flags: 64 }).catch(() => {});
         return;
       }
-      if (customId === 'ctinfo' || customId === 'ctfair') {
-        await interaction.reply({ content: customId === 'ctfair' ? '🔒 크레이지타임은 라운드마다 서버시드 해시를 공개합니다 (Provably Fair).' : '🧑 30초 안에 버튼으로 베팅하세요! 보너스는 미선택 시 자동 선택됩니다.', flags: 64 }).catch(() => {});
+      if (customId === 'ctinfo') {
+        const ctig = 'crazy-time-1';
+        const ctist = crazyPoller.getGameState(ctig);
+        const ctirid = ctist ? ctist.currentRound : null;
+        const ctidid = interaction.user.id;
+        const cticur = ctirid ? db.prepare(`SELECT bet_type, amount, bonus_choice FROM prag_bets WHERE game_id = ? AND round_id = ? AND discord_id = ? AND result = 'pending'`).all(ctig, ctirid, ctidid) : [];
+        const ctirec = db.prepare(`SELECT bet_type, amount, result, payout FROM prag_bets WHERE game_id = ? AND discord_id = ? AND result != 'pending' ORDER BY id DESC LIMIT 6`).all(ctig, ctidid);
+        let ctimsg = '🎡 **내 크레이지타임 베팅**';
+        if (cticur.length) ctimsg += '\n\n**⏳ 이번 라운드 (진행 중)**\n' + cticur.map(b => '· ' + b.bet_type + ' ' + b.amount.toLocaleString() + 'P' + (b.bonus_choice ? ' (보너스: ' + b.bonus_choice + ')' : '')).join('\n');
+        else ctimsg += '\n\n이번 라운드 베팅 없음 — 휠 아래 버튼으로 베팅하세요!';
+        if (ctirec.length) ctimsg += '\n\n**📊 최근 결과**\n' + ctirec.map(b => '· ' + b.bet_type + ' ' + b.amount.toLocaleString() + 'P → ' + (b.result === 'win' ? '✅ +' + (b.payout || 0).toLocaleString() + 'P' : '❌ 꽝')).join('\n');
+        await interaction.reply({ content: ctimsg, flags: 64 }).catch(() => {});
+        return;
+      }
+      if (customId === 'ctfair') {
+        await interaction.reply({ content: '🔒 크레이지타임은 라운드마다 서버시드 해시를 공개합니다 (Provably Fair). 라운드 종료 시 시드 공개로 검증돼요.', flags: 64 }).catch(() => {});
         return;
       }
 

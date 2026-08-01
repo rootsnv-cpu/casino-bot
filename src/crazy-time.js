@@ -84,11 +84,12 @@ class CrazyTimePoller extends EventEmitter {
   // ── 유저 보너스 선택 수집 (index 버튼 핸들러 → 호출) ──
   setBonusChoice(guildId, discordId, roundId, seg, choice) {
     try {
-      runWithGuild(guildId, () => {
-        db.prepare("UPDATE prag_bets SET bonus_choice = ? WHERE game_id = ? AND round_id = ? AND discord_id = ? AND bet_type = ?")
+      const changes = runWithGuild(guildId, () => {
+        const r = db.prepare("UPDATE prag_bets SET bonus_choice = ? WHERE game_id = ? AND round_id = ? AND discord_id = ? AND bet_type = ?")
           .run(String(choice), GAME_ID, roundId, discordId, seg);
+        return r.changes;
       });
-      return true;
+      return changes > 0;
     } catch (e) { console.error('[CrazyTime] 선택 저장 실패:', e.message); return false; }
   }
 
