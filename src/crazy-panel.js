@@ -21,6 +21,7 @@ function betRows(disabled) {
   return [
     new ActionRowBuilder().addComponents(b('1',SPOTS[0][1],ButtonStyle.Primary), b('2',SPOTS[1][1],ButtonStyle.Primary), b('5',SPOTS[2][1],ButtonStyle.Primary), b('10',SPOTS[3][1],ButtonStyle.Primary)),
     new ActionRowBuilder().addComponents(b('coinflip',SPOTS[4][1],ButtonStyle.Success), b('pachinko',SPOTS[5][1],ButtonStyle.Success), b('cashhunt',SPOTS[6][1],ButtonStyle.Success), b('crazytime',SPOTS[7][1],ButtonStyle.Danger)),
+    new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('ctpre_num|' + GAME_ID).setLabel('🔢 숫자 올인').setStyle(ButtonStyle.Primary), new ButtonBuilder().setCustomId('ctpre_bonus|' + GAME_ID).setLabel('🎁 보너스 올인').setStyle(ButtonStyle.Success), new ButtonBuilder().setCustomId('ctpre_high|' + GAME_ID).setLabel('💎 5·10·보너스').setStyle(ButtonStyle.Danger)),
     new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('ctinfo').setLabel('🧑 내 베팅').setStyle(ButtonStyle.Secondary), new ButtonBuilder().setCustomId('ctfair').setLabel('🔒 공정성').setStyle(ButtonStyle.Secondary)),
   ];
 }

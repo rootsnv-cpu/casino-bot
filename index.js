@@ -692,6 +692,18 @@ client.on('interactionCreate', async interaction => {
       // ──────────────────────────────────────────────
       // 바카라 배팅 버튼 → 모달
       // ──────────────────────────────────────────────
+      if (customId.startsWith('ctpre_')) {
+        const [ctpact, ctpgame] = customId.split('|');
+        const ctppreset = ctpact.replace('ctpre_', '');
+        const ctpst = crazyPoller.getGameState(ctpgame);
+        if (!ctpst || !ctpst.bettingOpen) { await interaction.reply({ content: '❌ 베팅이 마감되었습니다.', flags: 64 }).catch(() => {}); return; }
+        const ctpuser = queries.getUser.get(interaction.user.id);
+        if (!ctpuser) { await interaction.reply({ content: '❌ 계정이 없습니다.', flags: 64 }).catch(() => {}); return; }
+        const ctplabel = ctppreset === 'bonus' ? '🎁 보너스 4칸' : ctppreset === 'num' ? '🔢 숫자 4칸' : '💎 5·10·보너스 6칸';
+        const ctpmodal = new ModalBuilder().setCustomId('ctpremodal|' + ctppreset + '|' + ctpgame).setTitle('올인 베팅 · ' + ctplabel).addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('amount').setLabel('칸당 베팅 금액 · 잔액 ' + ctpuser.balance.toLocaleString()).setStyle(TextInputStyle.Short).setPlaceholder('각 칸에 이 금액씩 베팅됩니다').setRequired(true)));
+        await interaction.showModal(ctpmodal).catch(() => {});
+        return;
+      }
       if (customId.startsWith('ctbet_')) {
         const [ctact, ctgame] = customId.split('|');
         const ctspot = ctact.replace('ctbet_', '');
@@ -1601,6 +1613,39 @@ client.on('interactionCreate', async interaction => {
 
   // ── 모달 제출 ──
   if (interaction.isModalSubmit()) {
+    if (interaction.customId.startsWith('ctpremodal|')) {
+      await interaction.deferReply({ flags: 64 }).catch(() => {});
+      const [, cppreset, cpgame] = interaction.customId.split('|');
+      const cpdid = interaction.user.id;
+      const cpamt = parseInt((interaction.fields.getTextInputValue('amount') || '').replace(/[^0-9]/g, ''), 10);
+      if (!cpamt || cpamt < 1) return interaction.editReply('❌ 올바른 금액을 입력하세요.');
+      const cpuser = queries.getUser.get(cpdid); if (!cpuser) return interaction.editReply('❌ 계정이 없습니다.');
+      const cpg = queries.getPragGame.get(cpgame); if (!cpg) return interaction.editReply('❌ 게임을 찾을 수 없습니다.');
+      const cpst = crazyPoller.getGameState(cpgame);
+      if (!cpst || !cpst.bettingOpen) return interaction.editReply('❌ 베팅이 마감되었습니다.');
+      const cprid = cpst.currentRound; if (!cprid) return interaction.editReply('❌ 진행 중인 라운드가 없습니다.');
+      if (cpamt < cpg.min_bet) return interaction.editReply('❌ 칸당 최소 베팅 ' + cpg.min_bet.toLocaleString() + 'P');
+      if (cpamt > cpg.max_bet) return interaction.editReply('❌ 칸당 최대 베팅 ' + cpg.max_bet.toLocaleString() + 'P');
+      const cpspots = cppreset === 'bonus' ? ['coinflip','pachinko','cashhunt','crazytime'] : cppreset === 'num' ? ['1','2','5','10'] : ['5','10','coinflip','pachinko','cashhunt','crazytime'];
+      try {
+        const cpres = db.transaction(() => {
+          let placed = 0, skipped = 0;
+          for (const sp of cpspots) {
+            if (queries.getBetByType.get(cpgame, cprid, cpdid, sp)) { skipped++; continue; }
+            const rr3 = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(cpamt, cpdid, cpamt);
+            if (rr3.changes === 0) break;
+            const u3 = queries.getUser.get(cpdid);
+            queries.logTransaction.run(cpuser.id, 'prag_bet', -cpamt, u3.balance, '크레이지타임 올인베팅 (' + sp + ')', 'prag_' + cprid);
+            queries.createBet.run(cpgame, cprid, cpuser.id, cpdid, sp, cpamt);
+            placed++;
+          }
+          return { placed, skipped, bal: queries.getUser.get(cpdid).balance };
+        })();
+        crazyPoller.emit('bet_placed', { gameId: cpgame, roundId: cprid });
+        if (cpres.placed === 0) return interaction.editReply('❌ 베팅 실패 (이미 전부 베팅했거나 잔액 부족)');
+        return interaction.editReply('✅ **' + cpres.placed + '칸** 각 ' + cpamt.toLocaleString() + 'P 베팅! (총 ' + (cpres.placed * cpamt).toLocaleString() + 'P' + (cpres.skipped ? ', ' + cpres.skipped + '칸은 이미 베팅함' : '') + ') 잔액 **' + cpres.bal.toLocaleString() + 'P**');
+      } catch (e) { return interaction.editReply('❌ ' + e.message); }
+    }
     if (interaction.customId.startsWith('ctmodal|')) {
       await interaction.deferReply({ flags: 64 }).catch(() => {});
       const [, cspot, cgame] = interaction.customId.split('|');

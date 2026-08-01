@@ -67,12 +67,12 @@ function drawCrazyWheel(opts = {}) {
 function drawCoin(ctx, x, y, r, color, mult, win) {
   ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fillStyle=color; ctx.fill();
   ctx.strokeStyle = win?'#fbbf24':'rgba(0,0,0,0.3)'; ctx.lineWidth = win?7:3; ctx.stroke();
-  gtext(ctx,`×${mult}`,x,y,f(30,'bold'),'#fff','center');
+  gtext(ctx,`×${mult ?? '?'}`,x,y,f(30,'bold'),'#fff','center');
 }
 function drawFlapper(ctx, x, y, color, name, mult) {
   rr(ctx,x-75,y-65,150,130,14); ctx.fillStyle=color+'dd'; ctx.fill();
   gtext(ctx,name,x,y-22,f(20,'bold'),'#fff','center');
-  gtext(ctx,`×${mult}`,x,y+22,f(30,'bold'),'#fff','center');
+  gtext(ctx,`×${mult ?? '?'}`,x,y+22,f(30,'bold'),'#fff','center');
 }
 function drawPachinkoBoard(ctx, cx, cy) {
   for (let row=0;row<6;row++) for (let col=0;col<=row+4;col++){ const px=cx-(row+4)*17+col*34, py=cy-95+row*30; ctx.beginPath(); ctx.arc(px,py,4,0,Math.PI*2); ctx.fillStyle='#64748b'; ctx.fill(); }
@@ -87,11 +87,11 @@ function drawCrazyBonus(opts = {}) {
     const rc = result.resultColor;
     drawCoin(ctx,300,240,95,'#ef4444',result.red,rc==='red');
     drawCoin(ctx,600,240,95,'#3b82f6',result.blue,rc==='blue');
-    gtext(ctx,`${rc==='red'?'🔴 빨강':'🔵 파랑'} 당첨! ×${rc==='red'?result.red:result.blue}`,W/2,420,f(26,'bold'),'#22c55e','center');
+    gtext(ctx, rc ? `${rc==='red'?'🔴 빨강':'🔵 파랑'} 당첨! ×${(rc==='red'?result.red:result.blue) ?? '?'}` : '🪙 빨강/파랑 중 선택하세요! (미선택 시 자동)', W/2,420,f(24,'bold'), rc?'#22c55e':'#fbbf24','center');
   } else if (seg === 'pachinko') {
     gtext(ctx,'🔵 PACHINKO',W/2,54,f(34,'bold'),'#14b8a6','center');
     drawPachinkoBoard(ctx,W/2,230);
-    gtext(ctx,`×${result.mult}`,W/2,410,f(46,'bold'),'#fbbf24','center');
+    gtext(ctx,`×${result.mult ?? '?'}`,W/2,410,f(46,'bold'),'#fbbf24','center');
   } else if (seg === 'cashhunt') {
     gtext(ctx,'📦 CASH HUNT · 보물상자',W/2,50,f(30,'bold'),'#22c55e','center');
     const boxes = result.boxes||[];
