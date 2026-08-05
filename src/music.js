@@ -117,6 +117,31 @@ async function search(query) {
   };
 }
 
+// ─── 🍪 쿠키 유효성 테스트 (yt-dlp --simulate, 실제 로그인 상태 확인) ───
+function checkCookies() {
+  return new Promise((resolve) => {
+    const p = spawn(YTDLP, [
+      '--cookies', COOKIES, '-f', 'bestaudio', '--simulate', '--no-warnings',
+      'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    ], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    p.stderr.on('data', d => err += d);
+    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} resolve({ ok: false, reason: '응답 시간 초과' }); }, 30000);
+    p.on('error', e => { clearTimeout(timer); resolve({ ok: false, reason: e.message }); });
+    p.on('close', code => {
+      clearTimeout(timer);
+      if (code === 0) return resolve({ ok: true });
+      const low = err.toLowerCase();
+      let reason;
+      if (/no longer valid|rotated/.test(low)) reason = '쿠키 만료됨 (브라우저 로테이션) — 재발급 필요';
+      else if (/sign in|login_required|not a bot/.test(low)) reason = '로그인 필요 (쿠키 만료/무효) — 재발급 필요';
+      else if (/cookies/.test(low)) reason = '쿠키 파일 문제';
+      else reason = (err.split('\n').filter(Boolean).pop() || 'exit ' + code).slice(0, 180);
+      resolve({ ok: false, reason });
+    });
+  });
+}
+
 // ─── 음성 연결 (길드별 1회, 이벤트 바인딩) ───
 async function ensureConnection(state, guildId, voiceChannel) {
   if (state.connection && state.voiceChannelId === voiceChannel.id && state.player
@@ -389,4 +414,4 @@ function leaveGuild(guildId) {
   return true;
 }
 
-module.exports = { setup, ready, handleMessage, handleButton, setChannel, musicChannelId, leaveGuild };
+module.exports = { setup, ready, handleMessage, handleButton, setChannel, musicChannelId, leaveGuild, checkCookies };
