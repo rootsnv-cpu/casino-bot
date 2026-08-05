@@ -8,12 +8,15 @@
     "deploy": "node deploy-commands.js"
   },
   "dependencies": {
-    "@discordjs/voice": "^0.18.0",
+    "@discordjs/opus": "^0.10.0",
+    "@discordjs/voice": "^0.19.2",
     "@napi-rs/canvas": "^1.0.0",
+    "@noble/ciphers": "^2.2.0",
     "better-sqlite3": "^9.4.3",
     "discord.js": "^14.15.3",
     "dotenv": "^16.4.5",
     "https-proxy-agent": "^9.0.0",
+    "lavalink-client": "^2.10.3",
     "node-fetch": "^2.7.0",
     "tweetnacl": "^1.0.3",
     "ws": "^8.17.1"

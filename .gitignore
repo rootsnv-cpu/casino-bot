@@ -29,3 +29,5 @@ logs/
 .DS_Store
 Thumbs.db
 *.removed*
+yt-cookies.txt
+yt-cookies-orig.txt

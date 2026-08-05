@@ -1,5 +1,8 @@
 'use strict';
 
+// 서버 IPv6 반쪽 라우팅 회피: discord 음성(discord.media 등)이 죽은 IPv6로 연결되는 것 방지 → IPv4 우선
+require('dns').setDefaultResultOrder('ipv4first');
+
 require('dotenv').config();
 const {
   Client, GatewayIntentBits, Collection,
@@ -50,6 +53,7 @@ const bankPanel = require('./src/bank-panel');
 const bankLoan = require('./src/bank-loan');
 const creditSys = require('./src/credit');
 const { initSticky, handleStickyMessage } = require('./src/sticky');
+const music                   = require('./src/music');
 
 // ─── 봇 소유자 ID (서버 관리자 권한 없어도 항상 접근 가능) ───
 const OWNER_ID = '1476855845454217399';
@@ -81,6 +85,7 @@ const rewardManager = new RewardManager();
 const adminPanel    = new AdminPanel(client);
 const horse         = new HorseManager(client);
 const crazyPoller   = new CrazyTimePoller();
+music.setup(client); // 🎵 Lavalink 매니저 생성 + raw voice 이벤트 릴레이 등록
 const notifier      = process.env.NOTIFY_CHANNEL_ID
   ? new Notifier(client, process.env.NOTIFY_CHANNEL_ID)
   : null;
@@ -192,6 +197,7 @@ client.once('ready', async () => {
   }
 
   poller.start();
+  music.ready(client).catch(e => console.error('[Music] 재시작 패널 복구 실패:', e.message)); // 🎵 재시작 시 음악 패널 idle 리셋
   crazyPanel.init(client);
   crazyPoller.start();
   rewardManager.startVoiceTimer();
@@ -443,6 +449,7 @@ client.on('messageCreate', msg => {
   handleBumpMessage(client, msg);
   airdrop.addActivity(msg);
   handleStickyMessage(msg);
+  music.handleMessage(msg).catch(() => {}); // 🎵 음악 전용 채널 곡 입력 → 재생/큐추가
   require('./src/invites').onMessage(msg); // 초대 보상: 초대된 사람 채팅 카운트 → 조건 달성 시 지급
 
   // ─── prefix 커맨드 (!해 !통묶 !소명) ───
@@ -613,6 +620,11 @@ client.on('interactionCreate', async interaction => {
   if (interaction.isButton()) {
     try {
       const customId = interaction.customId;
+
+      // ── 🎵 음악 플레이어 컨트롤 버튼 ──
+      if (customId.startsWith('music_')) {
+        return music.handleButton(interaction);
+      }
 
       // ── 칭호 강화/리롤 확인 버튼 (상점 collector 폐기 → 일반 버튼 핸들러) ──
       if (customId.startsWith('titlereroll_') || customId.startsWith('titleenhance_')) {
