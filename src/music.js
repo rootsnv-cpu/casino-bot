@@ -58,6 +58,7 @@ function getState(guildId) {
       volume: DEFAULT_VOL, loop: 'off', paused: false,
       voiceChannelId: null, textChannelId: null, proc: null, resource: null,
       leaveTimer: null, progressTimer: null, thumbImg: null, panelMsg: null, destroyed: false,
+      connectPromise: null,
     };
     _guilds.set(guildId, s);
   }
@@ -144,52 +145,71 @@ function checkCookies() {
 
 // ─── 음성 연결 (길드별 1회, 이벤트 바인딩) ───
 async function ensureConnection(state, guildId, voiceChannel) {
+  // 1) 이미 같은 채널에 Ready면 그대로 재사용
   if (state.connection && state.voiceChannelId === voiceChannel.id && state.player
       && state.connection.state.status === VoiceConnectionStatus.Ready) return true;
-  try { if (state.connection) state.connection.destroy(); } catch (_) {}
-  const connection = joinVoiceChannel({
-    channelId: voiceChannel.id, guildId,
-    adapterCreator: voiceChannel.guild.voiceAdapterCreator, selfDeaf: true,
-  });
-  const player = createAudioPlayer();
-  connection.subscribe(player);
-  connection.on('stateChange', (o, n) => { if (o.status !== n.status) console.log('[Music] 음성 상태:', o.status, '->', n.status); });
-  player.on(AudioPlayerStatus.Idle, () => {
-    if (state.destroyed) return;
-    if (state.paused) return; // 일시정지는 Idle 아님(안전장치)
-    playNext(state, guildId);
-  });
-  player.on('error', e => {
-    console.error('[Music] player 오류:', e.message);
-    if (!state.destroyed) { state.current = null; playNext(state, guildId); }
-  });
-  connection.on(VoiceConnectionStatus.Disconnected, async () => {
-    try {
-      await Promise.race([
-        entersState(connection, VoiceConnectionStatus.Signalling, 5000),
-        entersState(connection, VoiceConnectionStatus.Connecting, 5000),
-      ]);
-    } catch (_) { destroy(state, guildId); }
-  });
-  state.connection = connection;
-  state.player = player;
-  state.voiceChannelId = voiceChannel.id;
-  // 실제 UDP/암호화 핸드셰이크가 끝나 Ready 될 때까지 대기 (안 되면 소리 안 나감)
-  try {
-    await entersState(connection, VoiceConnectionStatus.Ready, 20000);
-    console.log('[Music] 음성 연결 Ready ✓', guildId);
-    return true;
-  } catch (e) {
-    console.error('[Music] 음성 연결 실패 (Ready 타임아웃):', e.message);
-    try { connection.destroy(); } catch (_) {}
-    state.connection = null; state.player = null; state.voiceChannelId = null;
-    return false;
+  // 2) 같은 채널로 연결 시도가 이미 진행 중이면 새로 만들지 말고 그 결과를 기다림 (동시 곡 입력 race 방지)
+  if (state.connectPromise && state.voiceChannelId === voiceChannel.id) {
+    try { return await state.connectPromise; } catch (_) { /* 실패 시 아래에서 재시도 */ }
   }
+  // 3) 같은 채널에 연결이 살아있지만 아직 Ready 전이면 파괴하지 말고 Ready 될 때까지 대기
+  if (state.connection && state.voiceChannelId === voiceChannel.id
+      && state.connection.state.status !== VoiceConnectionStatus.Destroyed) {
+    try { await entersState(state.connection, VoiceConnectionStatus.Ready, 20000); return true; }
+    catch (_) { /* 대기 실패 → 아래에서 새로 연결 */ }
+  }
+  // 4) 실제 새 연결 — connectPromise로 감싸 동시 호출을 하나로 수렴
+  state.connectPromise = (async () => {
+    try { if (state.connection) state.connection.destroy(); } catch (_) {}
+    const connection = joinVoiceChannel({
+      channelId: voiceChannel.id, guildId,
+      adapterCreator: voiceChannel.guild.voiceAdapterCreator, selfDeaf: true,
+    });
+    const player = createAudioPlayer();
+    connection.subscribe(player);
+    connection.on('stateChange', (o, n) => { if (o.status !== n.status) console.log('[Music] 음성 상태:', o.status, '->', n.status); });
+    player.on(AudioPlayerStatus.Idle, () => {
+      if (state.destroyed) return;
+      if (state.paused) return; // 일시정지는 Idle 아님(안전장치)
+      playNext(state, guildId);
+    });
+    player.on('error', e => {
+      console.error('[Music] player 오류:', e.message);
+      if (!state.destroyed) { state.current = null; playNext(state, guildId); }
+    });
+    connection.on(VoiceConnectionStatus.Disconnected, async () => {
+      try {
+        await Promise.race([
+          entersState(connection, VoiceConnectionStatus.Signalling, 5000),
+          entersState(connection, VoiceConnectionStatus.Connecting, 5000),
+        ]);
+      } catch (_) { destroy(state, guildId); }
+    });
+    state.connection = connection;
+    state.player = player;
+    state.voiceChannelId = voiceChannel.id;
+    // 실제 UDP/암호화 핸드셰이크가 끝나 Ready 될 때까지 대기 (안 되면 소리 안 나감)
+    try {
+      await entersState(connection, VoiceConnectionStatus.Ready, 20000);
+      console.log('[Music] 음성 연결 Ready ✓', guildId);
+      return true;
+    } catch (e) {
+      console.error('[Music] 음성 연결 실패 (Ready 타임아웃):', e.message);
+      try { connection.destroy(); } catch (_) {}
+      state.connection = null; state.player = null; state.voiceChannelId = null;
+      return false;
+    }
+  })();
+  try { return await state.connectPromise; }
+  finally { state.connectPromise = null; }
 }
 
 // ─── 스트림 시작 (yt-dlp spawn → @discordjs/voice) ───
 function startStream(state, guildId, track) {
   if (state.proc) { try { state.proc.kill('SIGKILL'); } catch (_) {} state.proc = null; }
+  // 이전 오디오 리소스(ffmpeg 변환 스트림) 정리 — 곡 교체 시 ffmpeg 프로세스 누수 차단
+  if (state.resource && state.resource.playStream) { try { state.resource.playStream.destroy(); } catch (_) {} }
+  state.resource = null;
   const proc = spawn(YTDLP, [
     '--cookies', COOKIES, '-f', 'bestaudio[ext=webm]/bestaudio/best',
     '-o', '-', '--no-playlist', '--quiet', '--no-warnings', track.url,
@@ -237,6 +257,7 @@ function destroy(state, guildId) {
   clearTimeout(state.leaveTimer);
   clearInterval(state.progressTimer);
   if (state.proc) { try { state.proc.kill('SIGKILL'); } catch (_) {} }
+  if (state.resource && state.resource.playStream) { try { state.resource.playStream.destroy(); } catch (_) {} }
   if (state.connection) { try { state.connection.destroy(); } catch (_) {} }
   _guilds.delete(guildId);
   setIdle(guildId).catch(() => {});
