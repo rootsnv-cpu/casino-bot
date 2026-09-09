@@ -74,19 +74,21 @@ const EFFECT_BY_KEY = {};
 for (const e of EFFECTS) EFFECT_BY_KEY[e.key] = e;
 // 실제 적용 훅이 구현된 효과 (배포마다 확장) — EFFECTS.hooked 일괄 갱신
 const HOOKED_KEYS = new Set([
-  'game_tax_cut', 'earn_mult', 'drop_bonus', 'payback_mult', 'comp_mult', 'attend_mult', 'loan_rate_cut', 'loan_limit_mult',
+  'game_tax_cut', 'earn_mult', 'payback_mult', 'comp_mult', 'attend_mult', 'loan_rate_cut', 'loan_limit_mult',
   'bump_mult', 'invite_mult', 'challenge_mult', 'jackpot_mult', 'horse_odds_mult', 'ppotji_mult', 'transfer_fee_waive',
   'shop_discount', 'lotto_discount', 'jackpot_chance_bonus', 'boost_time_mult', 'autorepay_cut', 'jackpot_cd_cut', 'daily_bonus',
-  'role_slot_priority', 'slot_buy_discount', 'prog_weight_mult', 'defense_bonus',
+  'role_slot_priority', 'slot_buy_discount', 'prog_weight_mult',
   'credit_recover', 'timeout_reduce', 'game_payout_bonus', 'jackpot_min_up',
 ]);
 for (const e of EFFECTS) e.hooked = HOOKED_KEYS.has(e.key);
+
+// 방어권 관련 획득 효과 비활성화 (2026-09-09): 탐아권 폐지 + 방어권 시스템방어 전환으로 무의미/과잉
+const DISABLED_EFFECT_KEYS = new Set(['drop_bonus', 'defense_bonus']);
 
 // 롤 효과 풀 — 작동 효과 중 부여 적합, [레어값, 에픽값, 전설값]
 const ROLL_POOL = {
   game_tax_cut: [0.02, 0.035, 1.0],
   earn_mult:    [1.2, 1.5, 2.0],
-  drop_bonus:   [2, 4, 8],
   payback_mult: [1.2, 1.5, 2.0],
   comp_mult:    [1.2, 1.5, 2.0],
   attend_mult:  [1.3, 1.7, 2.5],
@@ -108,7 +110,6 @@ const ROLL_POOL = {
   daily_bonus:  [1.3, 1.7, 2.5],
   slot_buy_discount: [0.1, 0.2, 0.5],
   prog_weight_mult:  [1.15, 1.3, 1.6],
-  defense_bonus:     [0.15, 0.30, 0.60],
   credit_recover:    [10, 25, 50],
   timeout_reduce:    [0.2, 0.4, 0.7],
   game_payout_bonus: [0.05, 0.1, 0.2],
@@ -260,6 +261,7 @@ function getTitleEffects(db, discordId) {
 
 // 편의 접근자 (mult류 기본 1, pct/ppt류 기본 0)
 function effval(db, discordId, key) {
+  if (DISABLED_EFFECT_KEYS.has(key)) { const _m = EFFECT_BY_KEY[key]; return _m && _m.kind === 'mult' ? 1 : 0; }
   const v = getTitleEffects(db, discordId)[key];
   const meta = EFFECT_BY_KEY[key];
   if (v == null) return meta && meta.kind === 'mult' ? 1 : 0;

@@ -418,6 +418,12 @@ function initGameSchema(db) {
     created_at INTEGER DEFAULT (unixepoch())
   )`);
 
+  // 환영 발송 이력 — 이미 환영한 유저 재입장/역할 재획득 시 중복 발송 방지
+  db.exec(`CREATE TABLE IF NOT EXISTS welcomed_users (
+    discord_id  TEXT PRIMARY KEY,
+    welcomed_at INTEGER DEFAULT (unixepoch())
+  )`);
+
   // 신용도 시스템 (셀프대출)
   alterSafe('ALTER TABLE users ADD COLUMN credit_score INTEGER DEFAULT 500');
   db.exec(`CREATE TABLE IF NOT EXISTS credit_log (
@@ -515,6 +521,9 @@ function buildGameQueries(db) {
     getUser:         db.prepare('SELECT * FROM users WHERE discord_id = ?'),
     getUserByName:   db.prepare('SELECT * FROM users WHERE username = ? LIMIT 1'),
     createUser:      db.prepare('INSERT OR IGNORE INTO users (discord_id, username) VALUES (?, ?)'),
+    // 환영 발송 이력 (중복 환영 방지)
+    isWelcomed:      db.prepare('SELECT 1 FROM welcomed_users WHERE discord_id = ?'),
+    markWelcomed:    db.prepare('INSERT OR IGNORE INTO welcomed_users (discord_id, welcomed_at) VALUES (?, unixepoch())'),
     getBalance:        db.prepare('SELECT balance FROM users WHERE discord_id = ?'),
     getBalanceRank:    db.prepare('SELECT discord_id, username, balance FROM users ORDER BY balance DESC LIMIT 10'),
     // Transactions

@@ -5,7 +5,7 @@ require('dns').setDefaultResultOrder('ipv4first');
 
 require('dotenv').config();
 const {
-  Client, GatewayIntentBits, Collection,
+  Client, GatewayIntentBits, Collection, Options,
   ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder,
   EmbedBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder,
 } = require('discord.js');
@@ -57,6 +57,9 @@ const music                   = require('./src/music');
 
 // ─── 봇 소유자 ID (서버 관리자 권한 없어도 항상 접근 가능) ───
 const OWNER_ID = '1476855845454217399';
+// 방어권 시스템방어: 봇이 직접 건 타임아웃(/해 등)은 자동방어 제외 (자기 타임아웃 되돌림 방지)
+const _botTimeoutGuard = new Set();
+function _guardBotTimeout(id) { _botTimeoutGuard.add(id); setTimeout(() => _botTimeoutGuard.delete(id), 15000); }
 
 // ─── Discord 클라이언트 ───
 const client = new Client({
@@ -69,6 +72,25 @@ const client = new Client({
     GatewayIntentBits.GuildPresences,
     GatewayIntentBits.GuildInvites,
   ],
+
+  // ── 메모리 누수 차단: 캐시 상한 (무제한 캐시가 OOM 원인이었음, 2026-09-08) ──
+  makeCache: Options.cacheWithLimits({
+    ...Options.DefaultMakeCacheSettings,
+    MessageManager: 50,          // 채널당 메시지 캐시 무제한→50 (첨부/내용 보유가 최대 누수원)
+    GuildMemberManager: { maxSize: 2000, keepOverLimit: m => m.id === m.client.user.id },
+    UserManager:        { maxSize: 2000, keepOverLimit: u => u.id === u.client.user.id },
+    PresenceManager:    { maxSize: 500 },   // 난사 온라인판정 유지하되 상한
+    ReactionManager: 0,
+  }),
+
+  // ── 주기적 스위핑: 오래된 캐시 evict ──
+  sweepers: {
+    ...Options.DefaultSweeperSettings,
+    messages:     { interval: 300,  lifetime: 600 },   // 5분마다, 10분 지난 메시지 제거
+    presences:    { interval: 600,  filter: () => () => true },
+    users:        { interval: 3600, filter: () => u => u.id !== u.client.user.id },
+    guildMembers: { interval: 3600, filter: () => m => m.id !== m.client.user.id },
+  },
 });
 
 // ─── 커맨드 로드 ───
@@ -385,6 +407,7 @@ client.on('guildCreate', guild => {
 
 // ─── 서버 신규 입장 → 자동 가입 + 환영 메시지 ───
 client.on('guildMemberAdd', member => {
+  try { if (member.user && !member.user.bot) require('./src/newbie').setNewbie(member.id, require('./src/newbie').NEWBIE_DAYS, 'auto'); } catch (_) {}
   enterGuild(member.guild?.id);
   if (member.user.bot) return;
   const existing = queries.getUser.get(member.user.id);
@@ -419,6 +442,33 @@ client.on('guildMemberUpdate', (oldMember, newMember) => {
   enterGuild(newMember.guild?.id);
   if (newMember.user && newMember.user.bot) return;
   require('./src/commands/환영메세지').onMemberUpdate(oldMember, newMember);
+
+  // ── 방어권 시스템 타임아웃 방어 (도파민 1513 전용) ──
+  // 관리자/디스코드 네이티브 타임아웃이 새로 걸리면, 방어권 보유 유저는 자동 해제 + 방어권 1개 소모
+  try {
+    if (newMember.guild?.id === '1513554970304319528') {
+      const _now = Date.now();
+      const _before = oldMember.communicationDisabledUntilTimestamp || 0;
+      const _after  = newMember.communicationDisabledUntilTimestamp || 0;
+      if (_after > _now && !(_before > _now) && !_botTimeoutGuard.has(newMember.id)) {
+        const _def = queries.getDefenseInventory.get(newMember.id);
+        if (_def && _def.quantity > 0) {
+          newMember.timeout(null, '방어권 자동 방어').then(() => {
+            db.prepare('UPDATE user_inventory SET quantity = quantity - 1 WHERE discord_id = ? AND item_id = ?').run(newMember.id, _def.item_id);
+            db.prepare('DELETE FROM user_inventory WHERE discord_id = ? AND item_id = ? AND quantity <= 0').run(newMember.id, _def.item_id);
+            console.log('[Defense] 시스템 타임아웃 방어: ' + (newMember.user?.username || newMember.id) + ' (' + _def.name + ' 소모)');
+            newMember.send('🛡️ **' + newMember.guild.name + '**에서 걸린 타임아웃을 **방어권**으로 자동 방어했습니다. (' + _def.name + ' 1개 소모)').catch(() => {});
+            try {
+              const _ch = newMember.guild.channels.cache.get('1513554970992181345');
+              if (_ch) _ch.send({ embeds: [ new EmbedBuilder().setColor(0x3498db).setTitle('🛡️ 방어권 발동').setDescription('<@' + newMember.id + '> 님이 걸린 타임아웃을 **방어권**으로 막았습니다!').setFooter({ text: _def.name + ' 1개 소모' }).setTimestamp() ], allowedMentions: { users: [newMember.id] } }).catch(() => {});
+            } catch (_) {}
+          }).catch((e) => {
+            console.log('[Defense] 방어 실패(역할 위계 추정): ' + (newMember.user?.username || newMember.id) + ' — ' + e.message);
+          });
+        }
+      }
+    }
+  } catch (e) { console.error('[Defense] 시스템방어 오류:', e.message); }
 
   // 역할 회수 감지(수동/서버설정 불문) → 역할복권 인벤 기록 자동 삭제 (동기화)
   try {
@@ -478,6 +528,7 @@ client.on('messageCreate', msg => {
         });
         if (!eligible.length) { await msg.reply('❌ 타임아웃 가능한 멤버가 없습니다.'); return; }
         const victim = eligible[Math.floor(Math.random() * eligible.length)];
+        _guardBotTimeout(victim.id); // 방어권 자동방어 대상서 제외(봇 자기 타임아웃)
         try { await victim.timeout(10_000, '해 - 랜덤 타임아웃'); } catch {
           await msg.reply('❌ 타임아웃 권한 없음.'); return;
         }
@@ -515,6 +566,37 @@ client.on('messageCreate', msg => {
           .setTimestamp();
         await msg.channel.send({ embeds: [embed] });
 
+      } else if (cmd === '!뉴비') {
+        if ((msg.author.id !== OWNER_ID && msg.author.id !== '1513191828629884981')) return;
+        if (!target) { await msg.reply('❌ `!뉴비 @유저 [일]` — 일 생략 시 2일 보호 (타임아웃 면제 + 적립 2배)'); return; }
+        const nb1 = require('./src/newbie');
+        const daysArg = args.slice(1).find(a => /^\d+$/.test(a));
+        const days = daysArg !== undefined ? parseInt(daysArg, 10) : nb1.NEWBIE_DAYS;
+        const nbExp = nb1.setNewbie(target.id, days, msg.author.id);
+        const { EmbedBuilder: EB1 } = require('discord.js');
+        const nbEmbed = new EB1().setColor(0x22c55e).setTitle('🐣 뉴비 보호')
+          .setDescription('<@' + target.id + '>님이 **' + days + '일간 뉴비 보호**를 받습니다.\n타임아웃(갈/난사) 면제 + 채팅/음성 적립 ' + nb1.NEWBIE_MULT + '배')
+          .addFields({ name: '해제 시각', value: '<t:' + nbExp + ':R>', inline: true })
+          .setFooter({ text: '지정: ' + msg.author.username }).setTimestamp();
+        await msg.channel.send({ embeds: [nbEmbed] });
+      } else if (cmd === '!뉴비컷') {
+        if ((msg.author.id !== OWNER_ID && msg.author.id !== '1513191828629884981')) return;
+        if (!target) { await msg.reply('❌ !뉴비컷 @유저'); return; }
+        const nb2 = require('./src/newbie');
+        if (!nb2.isNewbie(target.id)) { await msg.reply('⚠️ 뉴비 보호 상태가 아닙니다.'); return; }
+        nb2.clearNewbie(target.id);
+        await msg.reply('✂️ <@' + target.id + '>님의 뉴비 보호를 해제했습니다.');
+      } else if (cmd === '!뉴비조회' || cmd === '!뉴비목록') {
+        if ((msg.author.id !== OWNER_ID && msg.author.id !== '1513191828629884981')) return;
+        const nb3 = require('./src/newbie');
+        const nbList = nb3.listNewbies();
+        const { EmbedBuilder: EB3 } = require('discord.js');
+        if (!nbList.length) { await msg.reply('🐣 현재 뉴비 보호 중인 유저가 없습니다.'); return; }
+        const nbLines = nbList.map(r => '• <@' + r.discord_id + '> — 해제 <t:' + r.expires_at + ':R>' + (r.created_by === 'auto' ? ' (자동)' : ''));
+        const nbEmbed3 = new EB3().setColor(0x22c55e).setTitle('🐣 뉴비 보호 목록 (' + nbList.length + '명)')
+          .setDescription(nbLines.join('\n').slice(0, 4000))
+          .setFooter({ text: '타임아웃 면제 + 적립 ' + nb3.NEWBIE_MULT + '배 · !뉴비 / !뉴비컷 으로 관리' }).setTimestamp();
+        await msg.channel.send({ embeds: [nbEmbed3] });
       } else if (cmd === '!소명') {
         if ((msg.author.id !== OWNER_ID && msg.author.id !== '1513191828629884981')) return; // 오너 전용
         if (!target) { await msg.reply('❌ !소명 @유저'); return; }
@@ -537,6 +619,13 @@ client.on('messageCreate', msg => {
         const { drawHihi } = require('./src/ui-canvas');
         const buf = await drawHihi();
         await msg.channel.send({ files: [new AttachmentBuilder(buf, { name: 'hihi.png' })] });
+      } else if (cmd === '!필필') {
+        const _pnow = Date.now();
+        if (_pnow - ((global._pilpilCD = global._pilpilCD || new Map()).get(msg.author.id) || 0) < 60000) return; // 쿨타임 1분 (전원 사용 가능)
+        global._pilpilCD.set(msg.author.id, _pnow);
+        const { drawHihi } = require('./src/ui-canvas');
+        const buf = await drawHihi({ name: '김 필 필', subtitle: '백수  ( 알콜중독자 )', title: '술캠의 악마' });
+        await msg.channel.send({ files: [new AttachmentBuilder(buf, { name: 'pilpil.png' })] });
       } else if (cmd === '!찐막') {
         if (msg.author.id !== '1474230163079303169') return; // 지정 유저 전용
         const _jnow = Date.now();

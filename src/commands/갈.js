@@ -25,6 +25,10 @@ module.exports = {
     ),
 
   async execute(interaction) {
+    // ⛔ 도파민(1513) 탐아권 기능 종료
+    if (interaction.guild?.id === '1513554970304319528') {
+      return interaction.reply({ content: '⛔ 타임아웃권(탐아) 기능은 종료되었습니다.', flags: 64 }).catch(() => {});
+    }
     const target = interaction.options.getUser('대상');
 
     if (target.id === interaction.user.id) {
@@ -37,6 +41,8 @@ module.exports = {
     try { await interaction.deferReply({ flags: 64 }); } catch { return; }
 
     const discordId = interaction.user.id;
+    if (require('../freeze').isFrozen(interaction.user.id)) return interaction.editReply({ content: '🔒 **통묶** 상태입니다. (아이템 사용 불가)', flags: 64 });
+    if (require('../newbie').isNewbie(target.id)) return interaction.editReply({ content: '🐣 <@' + target.id + '>님은 뉴비 보호중이라 타임아웃할 수 없습니다.', flags: 64 });
 
     // 타임아웃권 + 관리자 탐아 보유 확인
     const timeoutItems = queries.getTimeoutInventory.all(discordId);

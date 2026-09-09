@@ -74,6 +74,10 @@ module.exports = {
       .setRequired(true)),
 
   async execute(interaction) {
+    // ⛔ 도파민(1513) 탐아권 기능 종료
+    if (interaction.guild?.id === '1513554970304319528') {
+      return interaction.reply({ content: '⛔ 난사(탐아권) 기능은 종료되었습니다.', flags: 64 }).catch(() => {});
+    }
     const target   = interaction.options.getUser('대상');
     const casterId = interaction.user.id;
 
@@ -82,6 +86,9 @@ module.exports = {
     }
     if (target.bot) {
       return interaction.reply({ content: '❌ 봇은 지목할 수 없습니다.', flags: 64 }).catch(() => {});
+    }
+    if (require('../newbie').isNewbie(target.id)) {
+      return interaction.reply({ content: '🐣 <@' + target.id + '>님은 뉴비 보호중이라 지목할 수 없습니다.', flags: 64 }).catch(() => {});
     }
 
     try { await interaction.deferReply(); } catch { return; }
@@ -131,6 +138,7 @@ module.exports = {
       if ((m.id === OWNER_ID || m.id === '1513191828629884981')) continue;                 // 봇 소유자 보호
       if (m.id === guild.ownerId) continue;            // 서버장 보호
       if (!m.moderatable) continue;                    // 봇이 타임아웃 불가(관리자/상위역할) 제외
+      if (require('../newbie').isNewbie(m.id)) continue;  // 뉴비 보호 제외
       pool.push(m);
     }
     // ── 활동 유저 우선 랜덤: 온라인 AND 최근 3시간(채팅·음성·게임) 활동자 70%, 나머지 전체 30% ──

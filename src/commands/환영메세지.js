@@ -5,7 +5,7 @@ const {
 } = require('discord.js');
 const { queries } = require('../database');
 
-const DEFAULT_TEMPLATE = '👋 {유저} 님, 어서오세요!\n<#1513554970857967704> 채널에 자기소개 ㄱㄱ';
+const DEFAULT_TEMPLATE = '👋 {유저} 님, {서버}에 오신 걸 환영합니다! 😊';
 
 function gs(key) {
   const r = queries.getSetting.get(key);
@@ -91,6 +91,11 @@ module.exports = {
       if (!chId) return;
       const ch = member.guild.channels.cache.get(chId);
       if (!ch) { console.log('[Welcome] 채널 없음, 발송 스킵:', chId); return; }
+      // 중복 환영 방지: 이미 환영한 유저(재입장/역할 재획득)는 스킵. INSERT OR IGNORE 원자적 클레임
+      try {
+        const claim = queries.markWelcomed.run(member.id);
+        if (!claim.changes) { console.log('[Welcome] 이미 환영함, 스킵:', member.user.username); return; }
+      } catch (_) {}
       const text = renderTemplate(gs('welcome_message') || DEFAULT_TEMPLATE, member);
       ch.send({ content: text, allowedMentions: { parse: [], users: [member.id] } }).catch(() => {});
       console.log(`[Welcome] 환영 메시지 발송: ${member.user.username}`);
