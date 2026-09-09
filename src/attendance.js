@@ -4,7 +4,7 @@ const { EmbedBuilder } = require('discord.js');
 const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 
 // ─── 출석체크 설정 (채널/역할 고정값) ───
-const ANNOUNCE_CHANNEL_ID = '1513554970992181339';
+const ANNOUNCE_CHANNEL_ID = '1543270604201926786';
 const ATTEND_ROLE_ID      = '1513554970304319537';
 const DEFAULT_REWARD      = 10;
 

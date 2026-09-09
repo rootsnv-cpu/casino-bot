@@ -13,6 +13,7 @@ module.exports = {
       .setMaxLength(12)),
 
   async execute(interaction) {
+    if (require('../freeze').isFrozen(interaction.user.id)) return interaction.reply({ content: '🔒 **통묶** 상태입니다. (아이템 사용 불가)', flags: 64 }).catch(() => {});
     const title = (interaction.options.getString('칭호') || '').trim();
     if (!title || title.length > 12) {
       return interaction.reply({ content: '❌ 칭호는 1~12자로 입력해주세요.', flags: 64 });

@@ -23,7 +23,7 @@ const OVERDUE_DAILY_PENALTY = 10; // 연체 시 매일 차감
 // ─── 신용불량(파산) 처리 상수 ───
 const RESET_SCORE          = START_SCORE;              // 파산 시 신용점수 원복값
 const BANKRUPT_TIMEOUT_MS  = 28 * 24 * 60 * 60 * 1000; // 28일 이용정지(타임아웃)
-const BANKRUPT_ANNOUNCE_CH = '1513554970992181339';    // 파산 공개 안내 채널(메인)
+const BANKRUPT_ANNOUNCE_CH = '1543270604201926786';    // 파산 공개 안내 채널(메인)
 
 function getScore(discordId) {
   const row = db.prepare('SELECT credit_score FROM users WHERE discord_id = ?').get(discordId);

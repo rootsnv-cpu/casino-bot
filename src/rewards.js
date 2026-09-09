@@ -84,7 +84,7 @@ class RewardManager {
     this.chatCooldowns.set(discordId, now);
     const tagMult   = await this._getTagMultiplier(discordId, message.author);
     const boostMult = this._getBoostMultiplier(discordId, message.member);
-    this._givePoints(discordId, message.author.username, points, 'chat_reward', '채팅 활동 보상', tagMult * boostMult);
+    this._givePoints(discordId, message.author.username, points, 'chat_reward', '채팅 활동 보상', tagMult * boostMult * (require('./newbie').isNewbie(discordId) ? require('./newbie').NEWBIE_MULT : 1));
   }
 
   // ─── 채팅 잭팟 판정 (확률 당첨, 쿨다운으로 도배 방지) ───
@@ -223,7 +223,7 @@ class RewardManager {
           if (allowed !== null && session.channelId && !allowed.has(session.channelId)) return;
           const tagMult   = await this._getTagMultiplier(discordId, session.member?.user);
           const boostMult = this._getBoostMultiplier(discordId, session.member);
-          this._givePoints(discordId, session.username, points, 'voice_reward', '보이스 활동 보상 (1분)', tagMult * boostMult);
+          this._givePoints(discordId, session.username, points, 'voice_reward', '보이스 활동 보상 (1분)', tagMult * boostMult * (require('./newbie').isNewbie(discordId) ? require('./newbie').NEWBIE_MULT : 1));
           paid++;
         });
       }

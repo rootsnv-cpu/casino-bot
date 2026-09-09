@@ -1062,7 +1062,7 @@ async function drawChallenges(o) { useTheme(o);
 }
 
 // ── 김히히 스탯카드 (!히히, 재미용 네온 RPG 카드) ──
-async function drawHihi() {
+async function drawHihi(opts = {}) {
   BG_ID = null; PINK_MODE = false; C = BASE_C; // 고정 카드: 직전 상태 오염 차단
   const W = 640;
   const stats = [
@@ -1087,13 +1087,13 @@ async function drawHihi() {
   ctx.strokeStyle = C.purple; ctx.lineWidth = 2.5; rr(ctx, 14, 14, W - 28, H - 28, 20); ctx.stroke(); ctx.restore();
 
   // 이름 헤더
-  gtext(ctx, '김 히 히', W / 2, 62, f(46, 'bold'), C.red, 28, 'center', 'middle');
-  gtext(ctx, '대학생  ( 힘을 숨김 )', W / 2, 108, f(17, 'bold'), C.dim, 4, 'center', 'middle');
+  gtext(ctx, opts.name || '김 히 히', W / 2, 62, f(46, 'bold'), C.red, 28, 'center', 'middle');
+  gtext(ctx, opts.subtitle || '대학생  ( 힘을 숨김 )', W / 2, 108, f(17, 'bold'), C.dim, 4, 'center', 'middle');
   goldLine(ctx, 138, W);
 
   // 레벨 + 칭호
   gtext(ctx, 'LV. 21', 44, 180, f(32, 'bold'), C.gold, 16, 'left', 'middle');
-  gtext(ctx, '도섭의 숫캐구리', W - 44, 168, f(20, 'bold'), C.purple, 12, 'right', 'middle');
+  gtext(ctx, opts.title || '도섭의 숫캐구리', W - 44, 168, f(20, 'bold'), C.purple, 12, 'right', 'middle');
   gtext(ctx, '공격력 +15%', W - 44, 198, f(14, 'bold'), C.cyan, 4, 'right', 'middle');
   goldLine(ctx, 224, W);
 

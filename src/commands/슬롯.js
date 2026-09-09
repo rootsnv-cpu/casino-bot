@@ -23,7 +23,7 @@ const MAX_MULT = 5000;        // 유닛당 배당 캡 x5000
 const IDLE_SEC = 60;          // 스핀 종료 후 무조작 시 세션 자동 종료 (1분)
 
 // 대박 공개 채널 알림 — 배수 x50 이상 AND 순수익 5천P 이상일 때만
-const BRAG_CHANNEL_ID = '1513554970992181339';
+const BRAG_CHANNEL_ID = '1543270604201926786';
 const BRAG_MIN_MULT   = 50;
 const BRAG_MIN_NET    = 5000;
 

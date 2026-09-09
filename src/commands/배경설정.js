@@ -19,6 +19,7 @@ module.exports = {
 
   async execute(interaction) {
     const discordId = interaction.user.id;
+    if (require('../freeze').isFrozen(interaction.user.id)) return interaction.reply({ content: '🔒 **통묶** 상태입니다. (아이템 사용 불가)', flags: 64 }).catch(() => {});
     const isOwner = OWNER_IDS.includes(discordId);
     const row = db.prepare('SELECT status FROM user_bg WHERE discord_id = ?').get(discordId);
     if (!isOwner && !row) {

@@ -4,7 +4,7 @@ const https = require('https');
 const Database = require('/opt/casino-bot/node_modules/better-sqlite3');
 
 const DB_PATH = '/opt/casino-bot/data/casino.db';
-const MAIN_CHANNEL = '1513554970992181339';
+const MAIN_CHANNEL = '1543270604201926786';
 const token = process.env.BOT_TOKEN;
 const gid = process.env.GUILD_ID;
 const doSend = process.argv.includes('--send');

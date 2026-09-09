@@ -2,7 +2,7 @@ require('dotenv').config({ path: '/opt/casino-bot/.env' });
 const https = require('https');
 const Database = require('/opt/casino-bot/node_modules/better-sqlite3');
 const db = new Database('/opt/casino-bot/data/casino.db', { readonly: true });
-const MAIN = '1513554970992181339';
+const MAIN = '1543270604201926786';
 const token = process.env.BOT_TOKEN;
 const gid = process.env.GUILD_ID;
 const doSend = process.argv.includes('--send');
