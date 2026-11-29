@@ -21,6 +21,7 @@ const { BANK_BOT_ID } = require('./bank');
 const freezeMod = require('./freeze');
 const auction = require('./auction'); // 경매 관리(목록/생성/종료/취소)
 const AUCTION_HOST_ID = '1476855845454217399'; // 경매 주최자 기본값(오너) — 낙찰품 전달 문의 대상
+const MASTER_GUILD = '1503248193792639028'; // 마스터(라이센스 본부) — 탈퇴 금지 가드
 
 const PORT   = parseInt(process.env.ADMIN_API_PORT || '8790', 10);
 const HOST   = '127.0.0.1'; // SSH 터널 전용 — 외부 바인드 금지
@@ -1116,6 +1117,35 @@ function listBotGuilds() {
   return { ok: true, guilds: out };
 }
 
+// ─── 서버(길드) 삭제: 봇이 속해 있으면 탈퇴 + 길드 DB 아카이브 ───
+//  · 메인(LEGACY)/마스터 길드는 가드로 거부(치명적 오탈퇴 방지).
+//  · 봇이 이미 나간(캐시에 없는) 길드는 DB만 아카이브 → 선택 목록에서 사라짐.
+//  · DB는 삭제가 아니라 .bak_left_<ts> 로 리네임(복구 가능).
+async function guildLeave(b) {
+  const gid = String((b && b.guild_id) || '').trim();
+  if (!gid) return { ok: false, error: 'no_guild' };
+  if (gid === LEGACY_GUILD) return { ok: false, error: '운영(메인) 길드는 삭제할 수 없습니다' };
+  if (gid === MASTER_GUILD) return { ok: false, error: '마스터(라이센스 본부) 길드는 삭제할 수 없습니다' };
+
+  let left = false, dbArchived = false, guildName = null;
+  try {
+    const g = _client && _client.guilds ? _client.guilds.cache.get(gid) : null;
+    if (g) { guildName = g.name; await g.leave(); left = true; }
+  } catch (e) { return { ok: false, error: 'leave_failed:' + e.message }; }
+
+  try {
+    const p = path.join(__dirname, '..', 'data', 'guilds', gid + '.db');
+    if (fs.existsSync(p)) {
+      const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+      fs.renameSync(p, p + '.bak_left_' + ts);
+      dbArchived = true;
+    }
+  } catch (_) { /* DB 아카이브 실패는 치명 아님 — 탈퇴는 이미 됨 */ }
+
+  if (!left && !dbArchived) return { ok: false, error: 'nothing_removed (봇 비소속 + DB 없음)' };
+  return { ok: true, left, dbArchived, name: guildName };
+}
+
 // ─── 라우팅 ───
 // ─── 경매 관리 ───
 function auctionList() {
@@ -1181,6 +1211,11 @@ async function handle(req, res) {
 
   // 봇이 속한 길드 목록 (길드 컨텍스트 불필요)
   if (method === 'GET' && p === '/admin/guilds') return send(res, 200, listBotGuilds());
+  // 서버 삭제(봇 탈퇴 + DB 아카이브) — 특정 길드 대상, 길드 컨텍스트 불필요
+  if (method === 'POST' && p === '/admin/guild/leave') {
+    const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+    return send(res, 200, await guildLeave(b));
+  }
 
   // 요청 대상 길드 컨텍스트로 감싸 이후 모든 라우트가 해당 길드의 DB/채널/역할을 바라보게 함
   const gid = url.searchParams.get('guild') || LEGACY_GUILD;
