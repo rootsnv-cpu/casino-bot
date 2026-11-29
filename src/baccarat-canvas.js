@@ -2,6 +2,9 @@
 
 const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
 const OG = require('./owner-bg'); // 봇 오너 전용 banner 배경
+// 카드 룩을 홀덤/블랙잭과 통일 — 베이스 카드는 blackjack-canvas 의 drawCard 를 그대로 사용.
+// (홀덤·하이로우도 이미 이 drawCard 를 공유함. 순환참조 없음: blackjack 은 baccarat 를 require 하지 않음)
+const { drawCard: drawCardBase } = require('./blackjack-canvas');
 
 // 한글 폰트 등록 (서버 Noto CJK / 로컬 맑은고딕)
 let KR = 'sans-serif';
@@ -162,52 +165,25 @@ function drawHeader(ctx, phase, winner) {
 }
 
 // ── 플레잉 카드 ──
+// 베이스 카드는 홀덤/블랙잭과 동일한 drawCardBase 로 그린다(룩 통일).
+// 라이트닝 배수가 있으면 그 위에 골드 테두리 + ⚡배수 뱃지만 덧그려 바카라 고유 연출을 보존.
 function drawCard(ctx, code, x, y, w, h, hidden, lightMult) {
+  drawCardBase(ctx, code, x, y, w, h, hidden);
+  if (!lightMult || hidden) return;
+  // 골드 하이라이트 테두리 (반경 8 — drawCardBase 와 동일)
   ctx.save();
-  if (lightMult) { ctx.shadowColor = C.gold; ctx.shadowBlur = 22; }
-  const g = ctx.createLinearGradient(x, y, x, y+h);
-  if (hidden) { g.addColorStop(0, '#243b6b'); g.addColorStop(1, '#16233f'); }
-  else if (lightMult) { g.addColorStop(0, '#fffdf2'); g.addColorStop(1, '#fde9b0'); }
-  else { g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#dfe6ee'); }
-  ctx.fillStyle = g;
-  rr(ctx, x, y, w, h, 10); ctx.fill();
+  ctx.shadowColor = C.gold; ctx.shadowBlur = 14;
+  ctx.strokeStyle = C.gold; ctx.lineWidth = 3;
+  rr(ctx, x, y, w, h, 8); ctx.stroke();
   ctx.restore();
-  ctx.strokeStyle = hidden ? '#3a5a8f' : (lightMult ? C.gold : 'rgba(0,0,0,0.15)');
-  ctx.lineWidth = lightMult ? 3 : 1.5;
-  rr(ctx, x, y, w, h, 10); ctx.stroke();
-
-  if (hidden) {
-    ctx.save(); ctx.translate(0,0);
-    bolt(ctx, x+w/2, y+h/2, h*0.5, 'rgba(120,160,220,0.5)', 0);
-    ctx.restore();
-    return;
-  }
-  if (!code || code.length < 2) return;
-  const suit = code.slice(-1);
-  const rankStr = RANK[code.slice(0,-1)] || code.slice(0,-1);
-  const suitStr = SUIT[suit] || suit;
-  const col = SUIT_RED[suit] ? '#dc2626' : '#0C0E12';
-  // 코너 랭크
-  ctx.fillStyle = col;
-  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.font = f(Math.floor(h*0.19), 'bold');
-  ctx.fillText(rankStr, x+7, y+6);
-  ctx.font = f(Math.floor(h*0.15));
-  ctx.fillText(suitStr, x+8, y+6+Math.floor(h*0.2));
-  // 중앙 수트
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = f(Math.floor(h*0.42));
-  ctx.fillText(suitStr, x+w/2, y+h*0.55);
   // 라이트닝 배수 뱃지
-  if (lightMult) {
-    const bw = Math.max(34, w*0.62), bh = 22, bx = x+w/2-bw/2, by = y+h-bh+2;
-    ctx.save();
-    ctx.shadowColor = C.gold; ctx.shadowBlur = 10;
-    ctx.fillStyle = C.gold; rr(ctx, bx, by, bw, bh, 7); ctx.fill();
-    ctx.restore();
-    glowText(ctx, 'x'+lightMult, x+w/2, by+bh/2, f(14, 'bold'), '#120F0A', 0, 'center', 'middle');
-    bolt(ctx, bx+9, by+bh/2, 15, '#120F0A', 0);
-  }
+  const bw = Math.max(34, w*0.62), bh = 22, bx = x+w/2-bw/2, by = y+h-bh+2;
+  ctx.save();
+  ctx.shadowColor = C.gold; ctx.shadowBlur = 10;
+  ctx.fillStyle = C.gold; rr(ctx, bx, by, bw, bh, 7); ctx.fill();
+  ctx.restore();
+  glowText(ctx, 'x'+lightMult, x+w/2, by+bh/2, f(14, 'bold'), '#120F0A', 0, 'center', 'middle');
+  bolt(ctx, bx+9, by+bh/2, 15, '#120F0A', 0);
 }
 
 // ── 라이트닝 카드 (골드 테마) ──
