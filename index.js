@@ -31,6 +31,7 @@ const lottery                 = require('./src/lottery');
 const redistribute            = require('./src/redistribute');
 const autoBurn                = require('./src/auto-burn');
 const giveaway                = require('./src/giveaway');
+const auction                 = require('./src/auction');
 const help                    = require('./src/help');
 const { approveLoan, repayLoan, forceCollect, loanStatusText, calcInterest } = require('./src/loans');
 const {
@@ -251,6 +252,7 @@ client.once('ready', async () => {
   lottoPromo.startScheduler(client); // 통합복권 프로모 자동원복 (crontab → 봇내부 이전)
   progressive.startScheduler(client); // 프로그레시브 잭팟 라운드 자동 정산
   giveaway.startScheduler(client); // 경품(버튼 추첨) 마감 자동 추첨
+  auction.startScheduler(client);  // 경매 마감 자동 낙찰 (길드별 순회)
   autoBurn.startScheduler(client); // 자동 회수·소각 (메인서버, ~2026-08-05, KST 11:00)
   licenseNotifier.startScheduler(client); // 라이센스 만료 D-7/3/1/만료 알림 (KST 10:00)
   require('./src/invites').initCache(client); // 초대 보상: 초대코드 사용횟수 캐시 초기화
@@ -831,6 +833,11 @@ client.on('interactionCreate', async interaction => {
         return giveaway.handleButton(interaction);
       }
 
+      // ── 경매 입찰/내역/즉시낙찰 버튼 ──
+      if (customId.startsWith('auction_')) {
+        return auction.handleButton(interaction);
+      }
+
       // ── 도전과제 보상 수령 버튼 ──
       if (customId.startsWith('chal_')) {
         return require('./src/commands/도전과제').handleButton(interaction);
@@ -1006,7 +1013,10 @@ client.on('interactionCreate', async interaction => {
   }
 
   // ── 모달 제출 ──
-  if (interaction.isModalSubmit()) return require('./src/handlers/modals').handle(interaction, handlerCtx);
+  if (interaction.isModalSubmit()) {
+    if (interaction.customId.startsWith('auction_')) return auction.handleModal(interaction);
+    return require('./src/handlers/modals').handle(interaction, handlerCtx);
+  }
 });
 
 

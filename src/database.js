@@ -312,6 +312,36 @@ function initGameSchema(db) {
       joined_at   INTEGER DEFAULT (unixepoch()),
       PRIMARY KEY (giveaway_id, discord_id)
     );
+    -- ── 경매(관리진이 열고 멤버가 입찰, 커스텀 텍스트 상품, escrow 방식) ──
+    -- escrow: 현재 최고가(top_bid)만큼이 항상 운영기금에 예치됨. 역전 시 직전 입찰자 즉시 환불,
+    --         낙찰 시 예치금은 운영기금에 잔류(싱크·총량중립). 취소 시 현 최고입찰자 환불.
+    CREATE TABLE IF NOT EXISTS auctions (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id     TEXT    NOT NULL,
+      message_id     TEXT,
+      host_id        TEXT    NOT NULL,
+      item_text      TEXT    NOT NULL,           -- 커스텀 상품명
+      desc_text      TEXT    DEFAULT NULL,        -- 설명(선택)
+      start_price    INTEGER NOT NULL DEFAULT 0,  -- 시작가(최초 최소 입찰액)
+      min_increment  INTEGER NOT NULL DEFAULT 1,  -- 최소 입찰 단위
+      buyout_price   INTEGER DEFAULT NULL,        -- 즉시낙찰가(NULL=없음)
+      anti_snipe_sec INTEGER NOT NULL DEFAULT 0,  -- 마감직전 입찰 시 연장 초(0=off)
+      top_bidder_id  TEXT    DEFAULT NULL,        -- 현재 최고 입찰자
+      top_bid        INTEGER NOT NULL DEFAULT 0,  -- 현재 최고가(= 예치금)
+      bid_count      INTEGER NOT NULL DEFAULT 0,
+      image_url      TEXT    DEFAULT NULL,
+      status         TEXT    NOT NULL DEFAULT 'active', -- active/ended/cancelled
+      created_at     INTEGER DEFAULT (unixepoch()),
+      end_at         INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS auction_bids (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      auction_id  INTEGER NOT NULL,
+      discord_id  TEXT    NOT NULL,
+      amount      INTEGER NOT NULL,
+      created_at  INTEGER DEFAULT (unixepoch())
+    );
+    CREATE INDEX IF NOT EXISTS idx_auction_bids_aid ON auction_bids(auction_id, id DESC);
     CREATE TABLE IF NOT EXISTS horse_races (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       guild_id    TEXT,
@@ -820,6 +850,21 @@ function buildGameQueries(db) {
     gawGetEntry:     db.prepare("SELECT * FROM giveaway_entries WHERE giveaway_id = ? AND discord_id = ?"),
     gawListEntries:  db.prepare("SELECT discord_id, fee_paid FROM giveaway_entries WHERE giveaway_id = ? ORDER BY joined_at"),
     gawCountEntries: db.prepare("SELECT COUNT(*) AS cnt FROM giveaway_entries WHERE giveaway_id = ?"),
+    // ─── 경매 (Auction) ───
+    aucCreate:      db.prepare(`INSERT INTO auctions
+                       (channel_id, host_id, item_text, desc_text, start_price, min_increment, buyout_price, anti_snipe_sec, image_url, end_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    aucSetMessage:  db.prepare("UPDATE auctions SET message_id = ? WHERE id = ?"),
+    aucGet:         db.prepare("SELECT * FROM auctions WHERE id = ?"),
+    aucGetActive:   db.prepare("SELECT * FROM auctions WHERE status = 'active' ORDER BY id"),
+    aucGetDue:      db.prepare("SELECT * FROM auctions WHERE status = 'active' AND end_at <= ?"),
+    aucSetStatus:   db.prepare("UPDATE auctions SET status = ? WHERE id = ?"),
+    aucExtend:      db.prepare("UPDATE auctions SET end_at = ? WHERE id = ?"),
+    // 입찰 반영 (최고가 갱신). 호출 측 트랜잭션 안에서 escrow 이동과 함께 사용.
+    aucSetTop:      db.prepare("UPDATE auctions SET top_bidder_id = ?, top_bid = ?, bid_count = bid_count + 1 WHERE id = ?"),
+    aucAddBid:      db.prepare("INSERT INTO auction_bids (auction_id, discord_id, amount) VALUES (?, ?, ?)"),
+    aucListBids:    db.prepare("SELECT discord_id, amount, created_at FROM auction_bids WHERE auction_id = ? ORDER BY id DESC LIMIT ?"),
+    aucCountBidders: db.prepare("SELECT COUNT(DISTINCT discord_id) AS cnt FROM auction_bids WHERE auction_id = ?"),
     // Horse Racing (경마)
     hrCreate:       db.prepare("INSERT INTO horse_races (guild_id, channel_id, status, horses, pot, close_at) VALUES (?, ?, ?, ?, ?, ?)"),
     hrSetMessage:   db.prepare("UPDATE horse_races SET message_id = ? WHERE id = ?"),
