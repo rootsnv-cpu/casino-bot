@@ -1,0 +1,9 @@
+{
+  "pick_timeout_sec": 60,
+  "dungeons": [
+    { "key": "beach",  "name": "해변",  "emoji": "🏖️", "min_level": 1, "max_level": 29, "reward_pct": 0.08, "dur_cost": [1, 5],   "base_success": 0.40, "max_success": 0.95 },
+    { "key": "shrine", "name": "신사",  "emoji": "⛩️", "min_level": 1, "max_level": 39, "reward_pct": 0.10, "dur_cost": [5, 10],  "base_success": 0.20, "max_success": 0.90 },
+    { "key": "tower",  "name": "타워",  "emoji": "🗼", "min_level": 1, "max_level": 44, "reward_pct": 0.12, "dur_cost": [10, 20], "base_success": 0.10, "max_success": 0.80 },
+    { "key": "castle", "name": "성",    "emoji": "🏰", "min_level": 1, "max_level": 50, "reward_pct": 0.14, "dur_cost": [20, 30], "base_success": 0.02, "max_success": 0.60 }
+  ]
+}

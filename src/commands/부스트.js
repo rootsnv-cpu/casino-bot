@@ -2,7 +2,7 @@
 
 const { SlashCommandBuilder, EmbedBuilder, AttachmentBuilder } = require('discord.js');
 const { db, queries } = require('../database');
-const { fmt, boostBreakdown } = require('../boost-format');
+const { fmt, boostBreakdown, hasGuildTag } = require('../boost-format');
 const { drawBoost } = require('../ui-canvas');
 
 // ─── 부스트 기본값 (관리자 패널 '⚡ 부스트 설정'으로 bot_settings 조정 가능) ───
@@ -76,10 +76,9 @@ module.exports = {
       const mr = queries.getSetting.get('tag_bonus_multiplier');
       if (mr) tagBonusMult = parseFloat(mr.value) || 1.5;
       if (tagBonusEnabled) {
-        const guildId = process.env.GUILD_ID;
+        const guildId = interaction.guildId; // 커맨드 친 길드 기준(기존 env GUILD_ID=죽은 1513 비교 버그)
         const u = await interaction.client.users.fetch(discordId, { force: true });
-        if (guildId && u?.primaryGuild?.identityEnabled === true &&
-            u.primaryGuild.identityGuildId === guildId) {
+        if (hasGuildTag(u?.primaryGuild, guildId)) {
           tagMult = tagBonusMult;
         }
       }

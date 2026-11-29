@@ -3,7 +3,7 @@ const { SlashCommandBuilder } = require('discord.js');
 const { db } = require('../database');
 
 module.exports = {
-  data: new SlashCommandBuilder()
+  _data: new SlashCommandBuilder() // 통합 /칭호 설정 으로 이전 — 로더가 등록 건너뜀(execute만 위임용 보존)
     .setName('칭호설정')
     .setDescription('통합복권에서 획득한 커스텀 칭호권으로 나만의 칭호를 설정합니다 (딱 1회)')
     .addStringOption(o => o

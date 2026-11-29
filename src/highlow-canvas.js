@@ -17,7 +17,7 @@ try {
 //  p: 'H'(하이)/'T'(타이)/'L'(로우)
 // ============================================================
 const W = 760, H = 348, PAD = 24, HEADER_H = 64;
-const C = { gold:'#fbbf24', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purple:'#a855f7', white:'#f8fafc', dim:'rgba(248,250,252,0.5)' };
+const C = { gold:'#D8C79B', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purple:'#2FBF84', white:'#f8fafc', dim:'rgba(248,250,252,0.5)' };
 
 function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
 function rr(ctx, x, y, w, h, r) { if (w<=0||h<=0) return; r=Math.min(r,w/2,h/2); ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
@@ -39,7 +39,7 @@ function drawHighlowCanvas(opts) {
 
   // 배경
   const bg = ctx.createLinearGradient(0,0,0,H);
-  bg.addColorStop(0,'#141026'); bg.addColorStop(0.5,'#0a1120'); bg.addColorStop(1,'#05070f');
+  bg.addColorStop(0,'#0F0E12'); bg.addColorStop(0.5,'#0a1120'); bg.addColorStop(1,'#050607');
   ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
   if (opts.bgId) OG.drawUserBg(ctx, W, H, opts.bgId); // 커스텀 배경 유저
   const rg = ctx.createRadialGradient(W/2,26,20,W/2,26,W*0.7);
@@ -51,7 +51,7 @@ function drawHighlowCanvas(opts) {
   hg.addColorStop(0,'#161033'); hg.addColorStop(0.5,'#1d1440'); hg.addColorStop(1,'#161033');
   ctx.fillStyle = hg; ctx.fillRect(0,0,W,HEADER_H);
   const lg = ctx.createLinearGradient(0,0,W,0);
-  lg.addColorStop(0,'rgba(251,191,36,0)'); lg.addColorStop(0.5,C.gold); lg.addColorStop(1,'rgba(251,191,36,0)');
+  lg.addColorStop(0,'rgba(216,199,155,0)'); lg.addColorStop(0.5,C.gold); lg.addColorStop(1,'rgba(216,199,155,0)');
   ctx.fillStyle = lg; ctx.fillRect(0,HEADER_H-3,W,3);
   bolt(ctx, PAD+14, HEADER_H/2+2, 42, C.gold, 12);
   gtext(ctx,'N F L   E X C L U S I V E', PAD+34, HEADER_H/2-14, f(10,'bold'), C.cyan, 6, 'left','middle');
@@ -65,7 +65,7 @@ function drawHighlowCanvas(opts) {
   // 좌측 정보 패널
   const px = PAD, py = HEADER_H+16, pw = 300, ph = 150;
   ctx.fillStyle = 'rgba(255,255,255,0.03)'; rr(ctx,px,py,pw,ph,14); ctx.fill();
-  ctx.strokeStyle = 'rgba(251,191,36,0.2)'; ctx.lineWidth=1; rr(ctx,px,py,pw,ph,14); ctx.stroke();
+  ctx.strokeStyle = 'rgba(216,199,155,0.2)'; ctx.lineWidth=1; rr(ctx,px,py,pw,ph,14); ctx.stroke();
   gtext(ctx,'스텝', px+20, py+26, f(14,'bold'), C.dim, 0, 'left','middle');
   gtext(ctx,`${opts.steps}${opts.maxSteps?' / '+opts.maxSteps:''}`, px+pw-20, py+26, f(18,'bold'), C.white, 0, 'right','middle');
   gtext(ctx,'베팅', px+20, py+52, f(14,'bold'), C.dim, 0, 'left','middle');

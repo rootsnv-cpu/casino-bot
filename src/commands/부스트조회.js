@@ -2,7 +2,7 @@
 
 const { SlashCommandBuilder, EmbedBuilder, AttachmentBuilder } = require('discord.js');
 const { db, queries } = require('../database');
-const { fmt, boostBreakdown } = require('../boost-format');
+const { fmt, boostBreakdown, hasGuildTag } = require('../boost-format');
 const { drawBoostStatus } = require('../ui-canvas');
 
 module.exports = {
@@ -21,10 +21,9 @@ module.exports = {
     try {
       const tagEnabled = queries.getSetting.get('tag_bonus_enabled');
       if (tagEnabled && tagEnabled.value !== '0') {
-        const guildId = process.env.GUILD_ID;
+        const guildId = interaction.guildId; // 커맨드 친 길드 기준(기존 env GUILD_ID=죽은 1513 비교 버그)
         const fetched = await interaction.client.users.fetch(userId, { force: true }).catch(() => null);
-        if (fetched?.primaryGuild?.identityEnabled === true &&
-            fetched.primaryGuild.identityGuildId === guildId) {
+        if (hasGuildTag(fetched?.primaryGuild, guildId)) {
           const mr = queries.getSetting.get('tag_bonus_multiplier');
           tagMult = mr ? (parseFloat(mr.value) || 1.5) : 1.5;
         }

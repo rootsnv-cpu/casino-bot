@@ -26,6 +26,8 @@ function describeBands(bands, price) {
     if (b.t === 'defense') return `· 🛡️ 방어권 ${b.pct}% (#${b.item})`;
     if (b.t === 'role')    return `· 🎭 <@&${b.role}> ${b.pct}% (${b.days}일${b.max ? `, 정원 ${b.max}` : ''})`;
     if (b.t === 'refund')  return `· 💰 환급 ${b.pct}% (구매금액의 ${b.back}%${price ? ` ≈ ${Math.floor(price * b.back / 100).toLocaleString()}P` : ''})`;
+    if (b.t === 'item')    return `· 🎁 지급아이템 #${b.item} ${b.pct}%`;
+    if (b.t === 'personal_role') return `· ${b.variant === 'gradient' ? '🌈 그라데이션 역할권' : '🎨 개인역할권'} ${b.pct}%`;
     return `· ${b.t} ${b.pct}%`;
   }).join('\n');
 }

@@ -18,7 +18,7 @@ module.exports = {
     .setDescription("딜러와 1:1 카지노 홀덤 (Ante/Call/Fold + AA 보너스)")
     .addIntegerOption(o => o
       .setName('금액')
-      .setDescription('Ante 베팅 금액 (P) · Call 시 Ante×2 추가')
+      .setDescription('Ante 베팅 금액 (P) · Call 시 Ante×2 추가 → 잔액은 Ante×3 이상 필요')
       .setRequired(true)
       .setMinValue(MIN_ANTE))
     .addIntegerOption(o => o
@@ -44,8 +44,23 @@ module.exports = {
     const existing = queries.getHoldemGame.get(discordId);
     if (existing) return interaction.editReply('❌ 이미 진행 중인 홀덤 게임이 있습니다. 먼저 끝내주세요.');
 
+    // 선 계산: 카지노홀덤은 Call(=Ante×2)까지 가야 완주. 처음 베팅 때
+    //  완주 총액(Ante + Call 2×Ante + AA = Ante×3 + AA)이 있는지 먼저 확인한다.
+    //  → 콜 자금이 없어 좋은 패(에어라인 등)를 강제 폴드하는 상황을 원천 차단.
+    const callReserve = ante * 2;             // Call 시 추가될 베팅
+    const needTotal   = ante + callReserve + aa; // 완주에 필요한 총액
+    if (user.balance < needTotal) {
+      const maxAnte = Math.floor((user.balance - aa) / 3);
+      return interaction.editReply(
+        '❌ 포인트 부족 — 카지노홀덤은 **Call(Ante×2)**까지 고려해 **Ante×3**가 필요해요.\n' +
+        '· Ante ' + ante.toLocaleString() + 'P → 완주에 **' + needTotal.toLocaleString() + 'P** 필요' + (aa > 0 ? ' (AA ' + aa.toLocaleString() + 'P 포함)' : '') + '\n' +
+        '· 현재 잔액 **' + user.balance.toLocaleString() + 'P**\n' +
+        '· 지금 잔액으론 ' + (maxAnte >= MIN_ANTE ? '최대 Ante **' + maxAnte.toLocaleString() + 'P**' : '베팅 가능한 Ante가 없어요 (최소 ' + MIN_ANTE.toLocaleString() + 'P 필요)')
+      );
+    }
+
+    // Ante(+AA)만 선 차감 (Call 몫은 완주 자금 확인됨 → Call 버튼에서 차감)
     const total = ante + aa;
-    if (user.balance < total) return interaction.editReply('❌ 잔액 부족. 현재 잔액: ' + user.balance.toLocaleString() + 'P (필요: ' + total.toLocaleString() + 'P)');
 
     // Ante(+AA) 차감
     const upd = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(total, discordId, total);
@@ -71,7 +86,7 @@ module.exports = {
 
     const rows = buildHoldemButtons(gameId);
     const msg = await interaction.editReply({
-      content: fairLine,
+      content: '💰 Call(Ante×2 = ' + callReserve.toLocaleString() + 'P) 자금 확보됨 — 콜/폴드 자유롭게 선택하세요.\n' + fairLine,
       files: [new AttachmentBuilder(buf, { name: 'holdem.png' })],
       embeds: [], components: rows,
     });

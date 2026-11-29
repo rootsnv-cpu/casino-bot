@@ -1,0 +1,140 @@
+{
+  "daily_limit": 20,
+  "cooldown_sec": 100,
+  "max_level": 10,
+  "level_exp": [
+    0,
+    30,
+    80,
+    170,
+    320,
+    560,
+    920,
+    1450,
+    2200,
+    3300
+  ],
+  "level_success": [
+    0.7,
+    0.72,
+    0.74,
+    0.76,
+    0.78,
+    0.81,
+    0.84,
+    0.87,
+    0.9,
+    0.93
+  ],
+  "fail_money": [
+    10,
+    20
+  ],
+  "common_qty": [
+    {
+      "qty": 1,
+      "chance": 60,
+      "exp": 1
+    },
+    {
+      "qty": 3,
+      "chance": 30,
+      "exp": 2
+    },
+    {
+      "qty": 5,
+      "chance": 10,
+      "exp": 3
+    }
+  ],
+  "grade_exp": {
+    "super": 5,
+    "legend": 20,
+    "heaven": 100,
+    "dia": 300
+  },
+  "grades": [
+    {
+      "grade": "common",
+      "label": "일반",
+      "emoji": "🟢",
+      "base": 70,
+      "slope": -1.5
+    },
+    {
+      "grade": "super",
+      "label": "슈퍼",
+      "emoji": "🔵",
+      "base": 22,
+      "slope": 0.5
+    },
+    {
+      "grade": "legend",
+      "label": "전설",
+      "emoji": "🟣",
+      "base": 6,
+      "slope": 0.3
+    },
+    {
+      "grade": "heaven",
+      "label": "천상",
+      "emoji": "⭐",
+      "base": 1.5,
+      "slope": 0.12
+    },
+    {
+      "grade": "dia",
+      "label": "다이아",
+      "emoji": "💎",
+      "base": 0.5,
+      "slope": 0.04
+    }
+  ],
+  "market": {
+    "base_price": {
+      "common": 50,
+      "super": 300,
+      "legend": 2000,
+      "heaven": 15000,
+      "dia": 50000
+    },
+    "min_price": {
+      "common": 20,
+      "super": 120,
+      "legend": 800,
+      "heaven": 6000,
+      "dia": 20000
+    },
+    "max_price": {
+      "common": 120,
+      "super": 800,
+      "legend": 5000,
+      "heaven": 40000,
+      "dia": 120000
+    },
+    "walk_pct": 0.08,
+    "event_chance": 0.05,
+    "event_pct": 0.35,
+    "vat": 0.05,
+    "tick_min": 20,
+    "buy_grades": [
+      "common",
+      "super",
+      "legend"
+    ],
+    "hold_limit": {
+      "common": 100000,
+      "super": 20000,
+      "legend": 2000,
+      "heaven": 500,
+      "dia": 100
+    }
+  },
+  "__checks__": [
+    {
+      "path": "common_qty",
+      "key": "chance",
+      "sum": 100
+    }
+  ]
+}

@@ -146,4 +146,33 @@ function forceCollect(borrowerId, adminId) {
   return { ok: true, collected: totalCollected };
 }
 
-module.exports = { calcInterest, totalOwed, loanStatusText, approveLoan, repayLoan, forceCollect };
+// ─── 대출 제의 자동 만료 (무응답 N시간 → 취소 + 제의자 예치금 반환) ───
+//   대상: status='pending' AND is_offer=1 (제의만 — 신청은 예치금 없어 환불 대상 아님).
+//   설정: bot_settings.loan_offer_expiry_hours (기본 24, 0 이하면 비활성).
+//   현재 길드 컨텍스트(runWithGuild)에서 호출. 반환: 만료 처리된 제의 목록(알림용).
+function expireOffers() {
+  let hrs = 24;
+  try { const r = queries.getSetting.get('loan_offer_expiry_hours'); if (r && r.value !== '' && r.value != null) hrs = parseFloat(r.value); } catch (_) {}
+  if (!(hrs > 0)) return [];
+  const now    = Math.floor(Date.now() / 1000);
+  const cutoff = now - Math.floor(hrs * 3600);
+  let stale = [];
+  try { stale = db.prepare("SELECT * FROM loans WHERE status='pending' AND is_offer=1 AND created_at < ?").all(cutoff); } catch (_) { return []; }
+  const expired = [];
+  for (const l of stale) {
+    try {
+      db.transaction(() => {
+        queries.updateLoanStatus.run('cancelled', l.id);
+        if (l.lender_id) {
+          db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(l.principal, l.lender_id);
+          const lender = queries.getUser.get(l.lender_id);
+          if (lender) queries.logTransaction.run(lender.id, 'loan_offer_refund', l.principal, lender.balance, `대출 제의 만료 자동철회 (ID:${l.id})`, `loan_${l.id}`);
+        }
+      })();
+      expired.push({ loanId: l.id, lenderId: l.lender_id, borrowerId: l.borrower_id, principal: l.principal });
+    } catch (e) { console.error('[Loan] 제의 만료 처리 오류:', e.message); }
+  }
+  return expired;
+}
+
+module.exports = { calcInterest, totalOwed, loanStatusText, approveLoan, repayLoan, forceCollect, expireOffers };

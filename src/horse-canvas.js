@@ -16,8 +16,8 @@ try {
 } catch (_) {}
 
 const W = 900, PAD = 22, HEADER_H = 78, LANE_H = 64, FOOT_H = 46;
-const C = { gold:'#fbbf24', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purple:'#a855f7', white:'#f8fafc', dim:'rgba(248,250,252,0.55)' };
-const LANE_COLORS = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#ec4899', '#14b8a6', '#eab308'];
+const C = { gold:'#D8C79B', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purple:'#2FBF84', white:'#f8fafc', dim:'rgba(248,250,252,0.55)' };
+const LANE_COLORS = ['#ef4444', '#3b82f6', '#22c55e', '#C2A878', '#2FBF84', '#ec4899', '#14b8a6', '#CDB884'];
 function laneColor(i) { return LANE_COLORS[i % LANE_COLORS.length]; }
 
 function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
@@ -65,7 +65,7 @@ function drawHorseCanvas(opts) {
   hg.addColorStop(0,'#1a1030'); hg.addColorStop(0.5,'#231442'); hg.addColorStop(1,'#1a1030');
   ctx.fillStyle = hg; ctx.fillRect(0,0,W,HEADER_H);
   const lg = ctx.createLinearGradient(0,0,W,0);
-  lg.addColorStop(0,'rgba(251,191,36,0)'); lg.addColorStop(0.5,C.gold); lg.addColorStop(1,'rgba(251,191,36,0)');
+  lg.addColorStop(0,'rgba(216,199,155,0)'); lg.addColorStop(0.5,C.gold); lg.addColorStop(1,'rgba(216,199,155,0)');
   ctx.fillStyle = lg; ctx.fillRect(0,HEADER_H-3,W,3);
   bolt(ctx, PAD+14, HEADER_H/2, 46, C.gold, 12);
   gtext(ctx,'N F L   E X C L U S I V E', PAD+34, 24, f(11,'bold'), C.cyan, 6, 'left','middle');
@@ -94,7 +94,7 @@ function drawHorseCanvas(opts) {
     ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.02)' : 'rgba(255,255,255,0.04)';
     ctx.fillRect(PAD, top, W - PAD*2, LANE_H);
     if (phase === 'result') {
-      ctx.fillStyle = isWin ? 'rgba(251,191,36,0.14)' : 'rgba(0,0,0,0.3)';
+      ctx.fillStyle = isWin ? 'rgba(216,199,155,0.14)' : 'rgba(0,0,0,0.3)';
       ctx.fillRect(PAD, top, W - PAD*2, LANE_H);
       if (isWin) { ctx.strokeStyle = C.gold; ctx.lineWidth=2; ctx.strokeRect(PAD+1, top+1, W-PAD*2-2, LANE_H-2); }
     }

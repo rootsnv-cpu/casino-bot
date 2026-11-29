@@ -42,15 +42,46 @@ function bonusRows(seg, roundId) {
   return rows;
 }
 
-async function _send(gid, payload) {
+// 길드별 직렬화 락 — betting_open/closed/spin/bonus 이벤트가 동시에 _send 를 호출하면
+//  첫 send 가 _messages 캐시에 반영되기 전 다음 호출이 또 신규 생성 → 패널 중복 게시 버그.
+//  gid 단위로 순차 실행해 첫 호출만 생성, 이후는 캐시 편집으로 수렴.
+const _locks = new Map(); // gid -> 직전 작업 Promise(큐 꼬리)
+function _withLock(gid, fn) {
+  const prev = _locks.get(gid) || Promise.resolve();
+  const next = prev.then(fn, fn); // 이전 성공/실패 무관하게 이어서 실행
+  _locks.set(gid, next.catch(() => {}));
+  return next;
+}
+
+// 길드별 채널에 전송/갱신. 실패는 로깅(이전엔 무로깅이라 깜깜이 디버깅 불가였음).
+function _send(gid, payload) {
+  return _withLock(gid, () => _sendInner(gid, payload));
+}
+
+async function _sendInner(gid, payload) {
   const c = chId(gid); if (!c) return;
-  const ch = await _client.channels.fetch(c).catch(() => null); if (!ch) return;
+  let fetchErr = null;
+  const ch = await _client.channels.fetch(c).catch((e) => { fetchErr = e; return null; });
+  if (!ch) {
+    // 영구 실패(채널 삭제·접근불가)면 길드 패널 설정을 비워 activeGuilds에서 제외 → 무한 재시도 스팸 종료.
+    if (fetchErr && [10003 /*Unknown Channel*/, 50001 /*Missing Access*/].includes(fetchErr.code)) {
+      console.error('[CrazyPanel] ' + gid + ' 죽은 채널 자동 해제 ' + c + ' (' + fetchErr.message + ')');
+      runWithGuild(gid, () => { try { queries.setSetting.run(CHANNEL_KEY, ''); queries.setSetting.run(MSG_KEY, ''); } catch (_) {} });
+      _messages.delete(gid);
+    } else {
+      console.error('[CrazyPanel] ' + gid + ' 채널못찾음 ' + c + (fetchErr ? ': ' + fetchErr.message : ''));
+    }
+    return;
+  }
   const cur = _messages.get(gid);
-  if (cur) { try { await cur.edit(payload); return; } catch (_) { _messages.delete(gid); } }
+  if (cur) { try { await cur.edit(payload); return; } catch (e) { console.error('[CrazyPanel] ' + gid + ' edit실패: ' + e.message); _messages.delete(gid); } }
   const savedId = runWithGuild(gid, () => { const r = queries.getSetting.get(MSG_KEY); return r && r.value ? r.value : null; });
   if (savedId) { const old = await ch.messages.fetch(savedId).catch(() => null); if (old) { try { await old.edit(payload); _messages.set(gid, old); return; } catch (_) {} } }
-  const sent = await ch.send(payload); _messages.set(gid, sent);
-  runWithGuild(gid, () => queries.setSetting.run(MSG_KEY, sent.id));
+  try {
+    const sent = await ch.send(payload); _messages.set(gid, sent);
+    runWithGuild(gid, () => queries.setSetting.run(MSG_KEY, sent.id));
+    console.log('[CrazyPanel] ' + gid + ' 신규게시 ' + sent.id);
+  } catch (e) { console.error('[CrazyPanel] ' + gid + ' send실패: ' + e.message); }
 }
 function _att(buf) { return new AttachmentBuilder(buf, { name: 'crazy.png' }); }
 

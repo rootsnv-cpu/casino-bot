@@ -18,12 +18,12 @@ const TIERS = [
   { min:   0, grade: 5, emoji: '🔴', name: '5등급', limitMult: 0,   rateMult: 0   },
 ];
 
-const OVERDUE_DAILY_PENALTY = 10; // 연체 시 매일 차감
+const OVERDUE_DAILY_PENALTY = 250; // 연체 시 매일 차감
 
 // ─── 신용불량(파산) 처리 상수 ───
 const RESET_SCORE          = START_SCORE;              // 파산 시 신용점수 원복값
-const BANKRUPT_TIMEOUT_MS  = 28 * 24 * 60 * 60 * 1000; // 28일 이용정지(타임아웃)
-const BANKRUPT_ANNOUNCE_CH = '1543270604201926786';    // 파산 공개 안내 채널(메인)
+const BANKRUPT_TIMEOUT_MS  = 1 * 24 * 60 * 60 * 1000; // 1일 이용정지(타임아웃)
+const BANKRUPT_ANNOUNCE_CH = '1513554970992181339';    // 파산 공개 안내 채널(메인)
 
 function getScore(discordId) {
   const row = db.prepare('SELECT credit_score FROM users WHERE discord_id = ?').get(discordId);
@@ -158,7 +158,7 @@ function checkOverdueGuild(guildId) {
   return { flipped, penalized, bankrupted };
 }
 
-// ─── 파산자 디스코드 제재 (28일 이용정지 + 공개 안내) ───
+// ─── 파산자 디스코드 제재 (1일 이용정지 + 공개 안내) ───
 // DB 컨텍스트(runWithGuild) 밖에서 실행 — await 이후 길드 DB 컨텍스트가 이탈하므로 순수 디스코드 작업만 수행.
 // 파산 공지 채널 해석 (길드별 bankrupt_channel, LEGACY만 상수 폴백/그 외 시스템채널)
 async function resolveBankruptChannel(client, guildId) {
@@ -190,7 +190,7 @@ async function handleBankruptcies(client, guildId, bankrupted) {
     const member = await guild.members.fetch(b.borrowerId).catch(() => null);
     let timedOut = false;
     if (member) {
-      timedOut = await member.timeout(BANKRUPT_TIMEOUT_MS, '신용점수 0 — 신용불량 28일 이용정지')
+      timedOut = await member.timeout(BANKRUPT_TIMEOUT_MS, '신용점수 0 — 신용불량 1일 이용정지')
         .then(() => true).catch(() => false);
     }
 
@@ -201,7 +201,7 @@ async function handleBankruptcies(client, guildId, bankrupted) {
         .setTitle('💥 신용불량 발생')
         .setDescription(`<@${b.borrowerId}> 님의 신용점수가 **0점**에 도달했습니다.`)
         .addFields(
-          { name: '⛔ 제재',     value: timedOut ? '**28일 이용정지** 적용' : '이용정지 적용 실패(봇 권한 확인 필요)', inline: false },
+          { name: '⛔ 제재',     value: timedOut ? '**1일 이용정지** 적용' : '이용정지 적용 실패(봇 권한 확인 필요)', inline: false },
           { name: '🔄 신용점수', value: `**0점 → ${RESET_SCORE}점** 초기화`, inline: false },
           { name: '📌 사유',     value: '대출 연체 누적으로 신용점수 소진', inline: false },
         )
@@ -215,6 +215,18 @@ async function handleBankruptcies(client, guildId, bankrupted) {
 function kstDateKey() {
   const kst = new Date(Date.now() + 9 * 3600 * 1000);
   return kst.toISOString().slice(0, 10);
+}
+
+// 만료된 대출 제의 → 제의자에게 DM 통지 (best-effort, DM 닫혀있으면 조용히 무시)
+async function notifyExpiredOffers(client, offers) {
+  if (!client) return;
+  for (const o of offers) {
+    if (!o.lenderId) continue;
+    try {
+      const user = await client.users.fetch(o.lenderId).catch(() => null);
+      if (user) await user.send(`💳 대출 제의 #${o.loanId} 가 응답이 없어 자동 철회되었어요. 예치금 **${Number(o.principal).toLocaleString()}P** 이 반환되었습니다.`).catch(() => {});
+    } catch (_) {}
+  }
 }
 
 // 매분 tick — KST 자정 넘으면 길드별 하루 1회 연체 체크 (payback 패턴)
@@ -240,6 +252,10 @@ function startScheduler(client) {
         handleBankruptcies(client, gid, result.bankrupted)
           .catch(e => console.error(`[Credit] ${gid} 파산 처리 오류:`, e.message));
       }
+      // 대출 제의 만료 자동철회 (매 틱, 길드별 — 무응답 예치금 묶임 방지)
+      let expiredOffers = [];
+      try { expiredOffers = runWithGuild(gid, () => require('./loans').expireOffers()) || []; } catch (e) { console.error(`[Loan] ${gid} 제의 만료 오류:`, e.message); }
+      if (expiredOffers.length) notifyExpiredOffers(client, expiredOffers).catch(() => {});
     }
   };
   setInterval(tickAll, 60000);

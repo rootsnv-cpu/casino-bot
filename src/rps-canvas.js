@@ -17,8 +17,8 @@ try {
 //        winner(challenger|opponent|draw), countdown, timerRemain
 // ============================================================
 const W = 860, H = 400, PAD = 22, HEADER_H = 66;
-const C = { gold:'#fbbf24', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purple:'#a855f7', white:'#f8fafc', dim:'rgba(248,250,252,0.5)' };
-const CH_COL = { scissors:'#fbbf24', rock:'#94a3b8', paper:'#22c55e' };
+const C = { gold:'#D8C79B', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purple:'#2FBF84', white:'#f8fafc', dim:'rgba(248,250,252,0.5)' };
+const CH_COL = { scissors:'#D8C79B', rock:'#94a3b8', paper:'#22c55e' };
 const CH_KO  = { scissors:'가위', rock:'바위', paper:'보' };
 
 function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
@@ -83,19 +83,19 @@ function drawRpsCanvas(opts) {
   const canvas = createCanvas(W, H); const ctx = canvas.getContext('2d');
   // 배경
   const bg = ctx.createLinearGradient(0,0,0,H);
-  bg.addColorStop(0,'#141026'); bg.addColorStop(0.5,'#0a1020'); bg.addColorStop(1,'#05070f');
+  bg.addColorStop(0,'#0F0E12'); bg.addColorStop(0.5,'#0a1020'); bg.addColorStop(1,'#050607');
   ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
   if (opts.bgId) OG.drawUserBg(ctx, W, H, opts.bgId); // 커스텀 배경 유저
   const rg = ctx.createRadialGradient(W/2,30,20,W/2,30,W*0.7);
-  rg.addColorStop(0,'rgba(168,85,247,0.18)'); rg.addColorStop(1,'rgba(0,0,0,0)');
+  rg.addColorStop(0,'rgba(47,191,132,0.18)'); rg.addColorStop(1,'rgba(0,0,0,0)');
   ctx.fillStyle = rg; ctx.fillRect(0,0,W,240);
 
   // 헤더
   const hg = ctx.createLinearGradient(0,0,W,0);
-  hg.addColorStop(0,'#1a0f2e'); hg.addColorStop(0.5,'#241236'); hg.addColorStop(1,'#1a0f2e');
+  hg.addColorStop(0,'#121114'); hg.addColorStop(0.5,'#17151A'); hg.addColorStop(1,'#121114');
   ctx.fillStyle = hg; ctx.fillRect(0,0,W,HEADER_H);
   const lg = ctx.createLinearGradient(0,0,W,0);
-  lg.addColorStop(0,'rgba(251,191,36,0)'); lg.addColorStop(0.5,C.gold); lg.addColorStop(1,'rgba(251,191,36,0)');
+  lg.addColorStop(0,'rgba(216,199,155,0)'); lg.addColorStop(0.5,C.gold); lg.addColorStop(1,'rgba(216,199,155,0)');
   ctx.fillStyle = lg; ctx.fillRect(0,HEADER_H-3,W,3);
   bolt(ctx, PAD+14, HEADER_H/2+2, 42, C.gold, 12);
   gtext(ctx,'N F L   E X C L U S I V E', PAD+34, HEADER_H/2-14, f(10,'bold'), C.cyan, 6, 'left','middle');
@@ -131,7 +131,7 @@ function drawRpsCanvas(opts) {
   // 푸터
   const footerY = H - 42;
   ctx.fillStyle = 'rgba(255,255,255,0.03)'; rr(ctx, PAD, footerY, W-PAD*2, 34, 10); ctx.fill();
-  ctx.strokeStyle = 'rgba(251,191,36,0.18)'; ctx.lineWidth=1; rr(ctx, PAD, footerY, W-PAD*2, 34, 10); ctx.stroke();
+  ctx.strokeStyle = 'rgba(216,199,155,0.18)'; ctx.lineWidth=1; rr(ctx, PAD, footerY, W-PAD*2, 34, 10); ctx.stroke();
   const fcy = footerY+17;
   gtext(ctx,'베팅', PAD+16, fcy, f(12,'bold'), C.dim, 0, 'left','middle');
   gtext(ctx, bet.toLocaleString()+'P', PAD+50, fcy, f(17,'bold'), C.gold, 6, 'left','middle');

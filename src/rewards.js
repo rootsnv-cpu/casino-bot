@@ -26,6 +26,10 @@ class RewardManager {
   // ─── 설정 조회 ───
   getChatPoints()    { const r = queries.getSetting.get('chat_reward');           return r ? (parseInt(r.value) || 0) : 0; }
   getVoicePoints()   { const r = queries.getSetting.get('voice_reward');          return r ? (parseInt(r.value) || 0) : 0; }
+  // 음성 지급 주기(초). 설정 없으면 60(기존 1분 동작 보존). 길드별로 늘려 쿨 효과(예: 180=3분마다 지급).
+  getVoiceIntervalSec() { const r = queries.getSetting.get('voice_reward_interval_sec'); return r ? (parseInt(r.value) || 60) : 60; }
+  // 마이크 꺼짐(음소거) 시 음성 적립 차단 여부. '1'이면 ON, 없음/그 외 = OFF(기존 동작 보존, 길드 opt-in).
+  voiceRequireMic() { const r = queries.getSetting.get('voice_require_mic'); return !!r && r.value === '1'; }
   isChatEnabled()    { const r = queries.getSetting.get('chat_reward_enabled');   return !r || r.value !== '0'; }
   isVoiceEnabled()   { const r = queries.getSetting.get('voice_reward_enabled');  return !r || r.value !== '0'; }
 
@@ -193,7 +197,7 @@ class RewardManager {
     if (!this.voiceSessions.has(discordId)) {
       // guildId 미지정 시 현재 컨텍스트(voiceStateUpdate 핸들러)에서 캡처
       const gid = guildId || currentGuild();
-      this.voiceSessions.set(discordId, { username, channelId, joinTime: Date.now(), member, guildId: gid });
+      this.voiceSessions.set(discordId, { username, channelId, joinTime: Date.now(), lastPay: Date.now(), member, guildId: gid });
       console.log(`[Reward] 보이스 입장: ${username}`);
     }
   }
@@ -221,9 +225,23 @@ class RewardManager {
           if (this._isBlacklisted(session.channelId)) return;
           const allowed = this._getAllowedVoiceChannels();
           if (allowed !== null && session.channelId && !allowed.has(session.channelId)) return;
+          // 음성 상태 게이트: 헤드셋(소리) 끄면 적립 중단(켜면 다음 틱 자동 재개) + 채널에 혼자면 스킵
+          const _vs = this.client?.guilds.cache.get(session.guildId)?.voiceStates.cache.get(discordId);
+          if (_vs) {
+            if (_vs.selfDeaf || _vs.serverDeaf) return;                         // 소리 끔 = 방치 → 미지급
+            if (this.voiceRequireMic() && (_vs.selfMute || _vs.serverMute)) return; // 마이크 끔 = 미지급(길드 opt-in)
+            const _ch = _vs.channel;
+            if (_ch && _ch.members.filter(m => !m.user.bot).size < 2) return;   // 채널에 혼자 → 미지급
+          }
+          // 지급 주기 게이트: 마지막 지급 후 interval(기본 60초) 경과 시 1회 지급.
+          //   방치/소리끔으로 위에서 return 된 틱은 lastPay 를 밀지 않아 주기가 누적되지 않음(활동한 시간만 카운트).
+          const _intervalMs = this.getVoiceIntervalSec() * 1000;
+          if (Date.now() - (session.lastPay || session.joinTime || 0) < _intervalMs) return;
+          session.lastPay = Date.now();
           const tagMult   = await this._getTagMultiplier(discordId, session.member?.user);
           const boostMult = this._getBoostMultiplier(discordId, session.member);
-          this._givePoints(discordId, session.username, points, 'voice_reward', '보이스 활동 보상 (1분)', tagMult * boostMult * (require('./newbie').isNewbie(discordId) ? require('./newbie').NEWBIE_MULT : 1));
+          this._givePoints(discordId, session.username, points, 'voice_reward', '보이스 활동 보상', tagMult * boostMult * (require('./newbie').isNewbie(discordId) ? require('./newbie').NEWBIE_MULT : 1));
+          try { queries.addVoiceMinutes.run(Math.max(1, Math.round(this.getVoiceIntervalSec() / 60)), discordId); } catch (_) {} // 레벨: 음성 랭킹용 체류분 적산
           paid++;
         });
       }
@@ -351,18 +369,14 @@ class RewardManager {
     try {
       const r = queries.getSetting.get('tag_bonus_enabled');
       if (!r || r.value === '0') return 1;
-      const guildId = process.env.GUILD_ID;
+      const guildId = currentGuild(); // 멀티테넌트: 적립이 일어나는 현재 길드의 태그와 매칭 (env 하드코딩 버그 수정)
       if (!guildId) return 1;
-      let checkUser = user;
-      if (!checkUser?.primaryGuild && this.client) {
-        try {
-          checkUser = await this.client.users.fetch(discordId, { force: true });
-        } catch (fe) {
-          console.error('[Reward] user fetch 실패:', fe.message);
-        }
-      }
-      if (checkUser?.primaryGuild?.identityEnabled === true &&
-          checkUser.primaryGuild.identityGuildId === guildId) {
+      // 서버태그 판정은 게이트웨이 author의 primaryGuild가 유일한 소스다.
+      // REST GET /users/:id 는 primary_guild(clan/identity)를 포함하지 않음 → force fetch는 항상 null 반환, 무의미+rate-limit만 유발하므로 제거.
+      const pg = user?.primaryGuild;
+      // 버그수정: 태그를 달고도 identityEnabled가 true가 아니라 null로 들어오는 부분 payload가 존재.
+      // identityGuildId가 이 길드면 사용자가 명시적으로 끈(false) 게 아닌 한 태그로 인정.
+      if (pg && pg.identityGuildId === guildId && pg.identityEnabled !== false) {
         const mr = queries.getSetting.get('tag_bonus_multiplier');
         return mr ? (parseFloat(mr.value) || 1.5) : 1.5;
       }

@@ -4,7 +4,7 @@ const { SlashCommandBuilder } = require('discord.js');
 const music = require('../music');
 
 module.exports = {
-  data: new SlashCommandBuilder()
+  _data: new SlashCommandBuilder() // 통합 /음악 정지 로 이전 — 로더가 등록 건너뜀(execute만 위임용 보존)
     .setName('ㅂㅂ')
     .setDescription('🎵 재생을 멈추고 음악봇을 음성 채널에서 내보냅니다'),
   async execute(interaction) {

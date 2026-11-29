@@ -30,9 +30,9 @@ const HEADER_H = 74;
 const ROAD_Y = 470, ROAD_H = 78;
 
 const C = {
-  gold:   '#fbbf24',
-  goldDk: '#b45309',
-  purple: '#a855f7',
+  gold:   '#D8C79B',
+  goldDk: '#8A7445',
+  purple: '#2FBF84',
   cyan:   '#22d3ee',
   player: '#3b82f6',
   banker: '#ef4444',
@@ -104,14 +104,14 @@ function drawBackground(ctx, bgId) {
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, '#120a24');
   g.addColorStop(0.5, '#0a0f1e');
-  g.addColorStop(1, '#05070f');
+  g.addColorStop(1, '#050607');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
   if (bgId) OG.drawUserBg(ctx, W, H, bgId); // 커스텀 배경 유저
   // 상단 보라 글로우
   const rg = ctx.createRadialGradient(W/2, 40, 20, W/2, 40, W*0.7);
-  rg.addColorStop(0, 'rgba(168,85,247,0.22)');
-  rg.addColorStop(1, 'rgba(168,85,247,0)');
+  rg.addColorStop(0, 'rgba(47,191,132,0.22)');
+  rg.addColorStop(1, 'rgba(47,191,132,0)');
   ctx.fillStyle = rg;
   ctx.fillRect(0, 0, W, 300);
   // 은은한 배경 볼트들
@@ -124,16 +124,16 @@ function drawBackground(ctx, bgId) {
 // ── 헤더 ──
 function drawHeader(ctx, phase, winner) {
   const g = ctx.createLinearGradient(0, 0, W, 0);
-  g.addColorStop(0, '#1a0f2e');
-  g.addColorStop(0.5, '#241236');
-  g.addColorStop(1, '#1a0f2e');
+  g.addColorStop(0, '#121114');
+  g.addColorStop(0.5, '#17151A');
+  g.addColorStop(1, '#121114');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, HEADER_H);
   // 하단 골드 라인
   const lg = ctx.createLinearGradient(0, 0, W, 0);
-  lg.addColorStop(0, 'rgba(251,191,36,0)');
+  lg.addColorStop(0, 'rgba(216,199,155,0)');
   lg.addColorStop(0.5, C.gold);
-  lg.addColorStop(1, 'rgba(251,191,36,0)');
+  lg.addColorStop(1, 'rgba(216,199,155,0)');
   ctx.fillStyle = lg;
   ctx.fillRect(0, HEADER_H-3, W, 3);
 
@@ -186,7 +186,7 @@ function drawCard(ctx, code, x, y, w, h, hidden, lightMult) {
   const suit = code.slice(-1);
   const rankStr = RANK[code.slice(0,-1)] || code.slice(0,-1);
   const suitStr = SUIT[suit] || suit;
-  const col = SUIT_RED[suit] ? '#dc2626' : '#0f172a';
+  const col = SUIT_RED[suit] ? '#dc2626' : '#0C0E12';
   // 코너 랭크
   ctx.fillStyle = col;
   ctx.textAlign = 'left'; ctx.textBaseline = 'top';
@@ -205,8 +205,8 @@ function drawCard(ctx, code, x, y, w, h, hidden, lightMult) {
     ctx.shadowColor = C.gold; ctx.shadowBlur = 10;
     ctx.fillStyle = C.gold; rr(ctx, bx, by, bw, bh, 7); ctx.fill();
     ctx.restore();
-    glowText(ctx, 'x'+lightMult, x+w/2, by+bh/2, f(14, 'bold'), '#1a1000', 0, 'center', 'middle');
-    bolt(ctx, bx+9, by+bh/2, 15, '#1a1000', 0);
+    glowText(ctx, 'x'+lightMult, x+w/2, by+bh/2, f(14, 'bold'), '#120F0A', 0, 'center', 'middle');
+    bolt(ctx, bx+9, by+bh/2, 15, '#120F0A', 0);
   }
 }
 
@@ -253,7 +253,7 @@ function drawRoad(ctx, beadPlate) {
   const x = PAD, y = ROAD_Y, w = W-PAD*2, h = ROAD_H;
   ctx.fillStyle = 'rgba(255,255,255,0.03)';
   rr(ctx, x, y, w, h, 10); ctx.fill();
-  ctx.strokeStyle = 'rgba(251,191,36,0.25)'; ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(216,199,155,0.25)'; ctx.lineWidth = 1;
   rr(ctx, x, y, w, h, 10); ctx.stroke();
 
   glowText(ctx, 'ROAD MAP', x+14, y+16, f(12, 'bold'), C.dim, 0, 'left', 'middle');
@@ -387,7 +387,7 @@ function drawBaccaratCanvas(opts) {
       const py = zy+zh+14;
       const pairMax = Math.max(totals.player_pair||0, totals.banker_pair||0, 1);
       const pw = (W-PAD*2-gap)/2;
-      drawBetZonePair(ctx, PAD, py, pw, 30, 'P PAIR  11:1', '#a78bfa', totals.player_pair||0, pairMax);
+      drawBetZonePair(ctx, PAD, py, pw, 30, 'P PAIR  11:1', '#5FD3A0', totals.player_pair||0, pairMax);
       drawBetZonePair(ctx, PAD+pw+gap, py, pw, 30, 'B PAIR  11:1', '#f472b6', totals.banker_pair||0, pairMax);
       if (lightningFee && phase !== 'closed') {
         bolt(ctx, PAD+8, py+52, 20, C.gold, 6);
@@ -481,7 +481,7 @@ function drawLightStripSmall(ctx, lightning, x, y, maxW, h) {
   for (let i=0;i<n;i++) {
     const l = lightning[i];
     const suit = l.card.slice(-1);
-    ctx.fillStyle = 'rgba(251,191,36,0.12)';
+    ctx.fillStyle = 'rgba(216,199,155,0.12)';
     rr(ctx, sx, y, cw, h, 6); ctx.fill();
     ctx.strokeStyle = C.gold; ctx.lineWidth = 1;
     rr(ctx, sx, y, cw, h, 6); ctx.stroke();

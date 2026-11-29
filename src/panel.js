@@ -124,8 +124,16 @@ class Panel {
       info._msg = msg;
       return msg;
     } catch (e) {
-      console.error(`[Panel] _fetchMsg 실패 key=${key} channelId=${info.channelId} messageId=${info.messageId}: ${e.message}`);
       info._msg = null;
+      // 영구 실패(채널/메시지 삭제·접근불가)면 저장 참조를 제거해 무한 재시도 스팸을 끊는다.
+      const dead = [10003 /*Unknown Channel*/, 10008 /*Unknown Message*/, 50001 /*Missing Access*/].includes(e && e.code);
+      if (dead) {
+        console.error(`[Panel] 죽은 패널 자동 제거 key=${key} (${e.message})`);
+        this.panels.delete(key);
+        try { this._save(); } catch (_) {}
+      } else {
+        console.error(`[Panel] _fetchMsg 실패 key=${key} channelId=${info.channelId} messageId=${info.messageId}: ${e.message}`);
+      }
       return null;
     }
   }

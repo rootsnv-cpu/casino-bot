@@ -4,13 +4,25 @@
 //  머니휠 54칸 + Top Slot + 보너스 4종. prag_rounds/prag_bets 재사용(game_id=crazy-time-1).
 //  정산 = bankSettle 제로섬. 당첨 절대 상한 1억P. 배수 캡 없음.
 const EventEmitter = require('events');
-const { db, queries, runWithGuild, listGuildDbIds } = require('./database');
+const { db, queries, runWithGuild, listGuildDbIds, LEGACY_GUILD } = require('./database');
 const { chargeGameTax, bankSettle, applyPayoutBonus } = require('./bank');
 const fairness = require('./fairness');
 
 const GAME_ID   = 'crazy-time-1';
 const GAME_NAME = '🎡 Crazy Time';
-const BETTING_MS      = 30_000;
+const BETTING_MS      = 30_000;   // 기본 베팅시간(설정 crazy_betting_sec 로 오버라이드)
+
+// 베팅 윈도우(ms). 엔진은 전역 단일 루프라 메인(LEGACY) 길드 설정을 전역값으로 사용.
+// 설정 없음/범위밖(5~300s)이면 기본 30초. 읽기 실패해도 폴백 → 루프 절대 안 죽음.
+function bettingMs() {
+  try {
+    const v = runWithGuild(LEGACY_GUILD, () => {
+      const r = queries.getSetting.get('crazy_betting_sec');
+      return r && r.value != null ? parseInt(r.value) : 0;
+    });
+    return (Number.isFinite(v) && v >= 5 && v <= 300) ? v * 1000 : BETTING_MS;
+  } catch { return BETTING_MS; }
+}
 const BONUS_SELECT_MS = 30_000;   // 보너스 선택 대기(미선택 자동)
 const RESULT_DELAY    = 8_000;
 const MAX_PAYOUT      = 100_000_000; // 당첨 절대 상한 1억P
@@ -123,8 +135,9 @@ class CrazyTimePoller extends EventEmitter {
     this._currentRound = roundId; this._bettingOpen = true;
     for (const gid of listGuildDbIds()) runWithGuild(gid, () => queries.createRound.run(GAME_ID, roundId));
 
-    this.emit('betting_open', { gameId: GAME_ID, gameName: GAME_NAME, roundId, timeMs: BETTING_MS, roundHash: this._roundHash, history: [...this._history] });
-    await this._sleep(BETTING_MS);
+    const betMs = bettingMs();
+    this.emit('betting_open', { gameId: GAME_ID, gameName: GAME_NAME, roundId, timeMs: betMs, roundHash: this._roundHash, history: [...this._history] });
+    await this._sleep(betMs);
     if (!this._running) return;
 
     this._bettingOpen = false;

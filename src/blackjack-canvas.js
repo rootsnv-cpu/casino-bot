@@ -22,7 +22,7 @@ try {
 // ============================================================
 const W = 900, H = 500, PAD = 24, HEADER_H = 68;
 const C = {
-  gold:'#fbbf24', purple:'#a855f7', cyan:'#22d3ee', green:'#22c55e',
+  gold:'#D8C79B', purple:'#2FBF84', cyan:'#22d3ee', green:'#22c55e',
   red:'#ef4444', blue:'#3b82f6', white:'#f8fafc', dim:'rgba(248,250,252,0.5)',
 };
 const SUIT = { H:'♥', D:'♦', C:'♣', S:'♠' };
@@ -70,7 +70,7 @@ function drawCard(ctx, code, x, y, w, h, hidden) {
   if (!code || code.length < 2) return;
   const suit = code.slice(-1);
   const rank = code.slice(0, -1) === 'T' ? '10' : code.slice(0, -1);
-  const col = SUIT_RED[suit] ? '#dc2626' : '#0f172a';
+  const col = SUIT_RED[suit] ? '#dc2626' : '#0C0E12';
   const suitStr = SUIT[suit] || suit;
   ctx.fillStyle = col;
   ctx.textAlign = 'left'; ctx.textBaseline = 'top';
@@ -157,7 +157,7 @@ function drawBlackjackCanvas(opts) {
 
   // 배경
   const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, '#0f1f14'); bg.addColorStop(0.5, '#0a1220'); bg.addColorStop(1, '#05070f');
+  bg.addColorStop(0, '#0f1f14'); bg.addColorStop(0.5, '#0A0B0D'); bg.addColorStop(1, '#050607');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
   if (opts.bgId) OG.drawUserBg(ctx, W, H, opts.bgId); // 커스텀 배경 유저
   const rg = ctx.createRadialGradient(W/2, 30, 20, W/2, 30, W*0.7);
@@ -166,10 +166,10 @@ function drawBlackjackCanvas(opts) {
 
   // 헤더
   const hg = ctx.createLinearGradient(0, 0, W, 0);
-  hg.addColorStop(0, '#10241a'); hg.addColorStop(0.5, '#14301f'); hg.addColorStop(1, '#10241a');
+  hg.addColorStop(0, '#0D1A14'); hg.addColorStop(0.5, '#14301f'); hg.addColorStop(1, '#0D1A14');
   ctx.fillStyle = hg; ctx.fillRect(0, 0, W, HEADER_H);
   const lg = ctx.createLinearGradient(0, 0, W, 0);
-  lg.addColorStop(0, 'rgba(251,191,36,0)'); lg.addColorStop(0.5, C.gold); lg.addColorStop(1, 'rgba(251,191,36,0)');
+  lg.addColorStop(0, 'rgba(216,199,155,0)'); lg.addColorStop(0.5, C.gold); lg.addColorStop(1, 'rgba(216,199,155,0)');
   ctx.fillStyle = lg; ctx.fillRect(0, HEADER_H-3, W, 3);
   bolt(ctx, PAD+16, HEADER_H/2+2, 44, C.gold, 12);
   gtext(ctx, 'N F L   E X C L U S I V E', PAD+38, HEADER_H/2-16, f(11, 'bold'), C.cyan, 6, 'left', 'middle');
@@ -212,7 +212,7 @@ function drawBlackjackCanvas(opts) {
 
   // 푸터 패널
   ctx.fillStyle = 'rgba(255,255,255,0.03)'; rr(ctx, PAD, footerY, secW, 52, 12); ctx.fill();
-  ctx.strokeStyle = 'rgba(251,191,36,0.2)'; ctx.lineWidth = 1; rr(ctx, PAD, footerY, secW, 52, 12); ctx.stroke();
+  ctx.strokeStyle = 'rgba(216,199,155,0.2)'; ctx.lineWidth = 1; rr(ctx, PAD, footerY, secW, 52, 12); ctx.stroke();
   const fcy = footerY+26;
   gtext(ctx, 'BET', PAD+18, fcy, f(12, 'bold'), C.dim, 0, 'left', 'middle');
   gtext(ctx, bet.toLocaleString()+' P', PAD+52, fcy, f(20, 'bold'), C.gold, 8, 'left', 'middle');

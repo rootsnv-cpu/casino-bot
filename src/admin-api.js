@@ -11,6 +11,8 @@
 const http   = require('http');
 const crypto = require('crypto');
 const fs     = require('fs');
+const path   = require('path');
+const ECO_CFG = require('./economy/config'); // 육성경제 config 로더(load/validateAll/clearCache)
 const OG     = require('./owner-bg'); // 유저별 커스텀 배경
 const { getGuildBundle, LEGACY_GUILD, runWithGuild, currentGuild, listGuildDbIds } = require('./database');
 const credit = require('./credit');
@@ -504,30 +506,74 @@ function lotteryRefill(body) {
   return { ok: true, name: item.name, before: res.before, after: res.after, reset: qty === null };
 }
 
-// ─── 경마 설정 (horse_config JSON 필드 편집 — 다음 레이스부터 실시간 반영) ───
-const HORSE_DEF = { numHorses: 5, minBet: 10, maxBet: 10000, betWindowSec: 60, restPauseSec: 12, houseEdge: 0.10 };
-function horseConfigGet() {
+// ─── 크레이지타임 설정 (경마 대체 게임) ───
+//  panel_channel : 길드별 패널 표시 채널(bot_settings.crazy_panel_channel)
+//  betting_sec   : 전역 베팅시간(5~300초). 엔진은 단일 루프라 메인 길드 값만 유효.
+function crazyConfigGet() {
   const { queries } = bundle();
-  let cfg = { ...HORSE_DEF };
-  try { const r = queries.getSetting.get('horse_config'); if (r && r.value) cfg = { ...cfg, ...JSON.parse(r.value) }; } catch {}
-  return { ok: true, config: cfg };
+  const gv = (k) => { try { const r = queries.getSetting.get(k); return r && r.value != null ? r.value : ''; } catch { return ''; } };
+  return { ok: true, config: {
+    panel_channel: gv('crazy_panel_channel'),
+    betting_sec:   gv('crazy_betting_sec'),
+  } };
 }
-function horseConfigSet(body) {
+function crazyConfigSet(body) {
   const { queries } = bundle();
-  let cfg = { ...HORSE_DEF };
-  try { const r = queries.getSetting.get('horse_config'); if (r && r.value) cfg = { ...cfg, ...JSON.parse(r.value) }; } catch {}
   const b = body || {};
-  const int = (k, min, max) => { const v = parseInt(b[k]); if (Number.isFinite(v) && v >= min && v <= max) cfg[k] = v; };
-  const flt = (k, min, max) => { const v = parseFloat(b[k]); if (Number.isFinite(v) && v >= min && v <= max) cfg[k] = v; };
-  int('numHorses', 2, 12);
-  int('minBet', 1, 100000000);
-  int('maxBet', 1, 1000000000);
-  int('betWindowSec', 10, 600);
-  int('restPauseSec', 1, 300);
-  flt('houseEdge', 0, 0.5);
-  if (cfg.maxBet < cfg.minBet) return { ok: false, error: 'maxBet_lt_minBet' };
-  queries.setSetting.run('horse_config', JSON.stringify(cfg));
-  return { ok: true, config: cfg };
+  const out = {};
+  if ('panel_channel' in b) {
+    const ch = String(b.panel_channel || '').trim();
+    queries.setSetting.run('crazy_panel_channel', ch);
+    out.panel_channel = ch;
+    // 패널 모듈 메시지 캐시 초기화 → 다음 라운드부터 새 채널에 게시
+    try { const g = _guild(); if (g) require('./crazy-panel').setChannel(g.id, ch); } catch {}
+  }
+  if ('betting_sec' in b) {
+    const v = parseInt(b.betting_sec);
+    if (Number.isFinite(v) && v >= 5 && v <= 300) { queries.setSetting.run('crazy_betting_sec', String(v)); out.betting_sec = v; }
+    else return { ok: false, error: 'betting_sec_range(5~300)' };
+  }
+  return { ok: true, ...out };
+}
+
+// ─── 육성경제 config 편집 (src/economy/config/*.json 직접 편집 + 확률합 검증 후 핫리로드) ───
+const ECO_CFG_DIR = path.join(__dirname, 'economy', 'config');
+function ecoSafeName(n) { return /^[a-z0-9_]+$/i.test(n || '') ? n : null; }
+function ecoConfigList() {
+  try {
+    const files = fs.readdirSync(ECO_CFG_DIR).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort();
+    return { ok: true, files };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+function ecoConfigGet(name) {
+  const n = ecoSafeName(name);
+  if (!n) return { ok: false, error: 'bad_name' };
+  try { return { ok: true, name: n, content: fs.readFileSync(path.join(ECO_CFG_DIR, n + '.json'), 'utf8') }; }
+  catch (e) { return { ok: false, error: 'read: ' + e.message }; }
+}
+function ecoConfigSave(body) {
+  const { name, content } = body || {};
+  const n = ecoSafeName(name);
+  if (!n) return { ok: false, error: 'bad_name' };
+  const file = path.join(ECO_CFG_DIR, n + '.json');
+  if (!fs.existsSync(file)) return { ok: false, error: 'no_such_file' };
+  // 1) JSON 문법 검증
+  let parsed;
+  try { parsed = JSON.parse(content); } catch (e) { return { ok: false, error: 'json_syntax: ' + e.message }; }
+  if (!parsed || typeof parsed !== 'object') return { ok: false, error: 'not_object' };
+  // 2) 백업 → 기록 → 캐시버스트 → validateAll(확률표). 실패 시 원복(런타임 안전 유지).
+  let backup = null;
+  try { backup = fs.readFileSync(file, 'utf8'); } catch {}
+  try {
+    fs.writeFileSync(file, content, 'utf8');
+    ECO_CFG.clearCache();
+    ECO_CFG.validateAll();            // 확률합 어긋나면 throw
+    return { ok: true, name: n, note: 'lazy 소비 모듈은 즉시 반영. inventory(general)만 재시작 후 반영.' };
+  } catch (e) {
+    try { if (backup != null) fs.writeFileSync(file, backup, 'utf8'); } catch {}
+    try { ECO_CFG.clearCache(); } catch {}
+    return { ok: false, error: 'validate: ' + e.message };
+  }
 }
 
 // 통합복권 역할 상품 드롭다운용 길드 역할 목록
@@ -918,6 +964,32 @@ function inventoryClear(body) {
 }
 
 // ─── 기능 설정 (bot_settings 그룹별 화이트리스트 GUI) ───
+// ─── 레벨 / 티켓 / 감쇠 (exe 제어용) ───
+function ticketStats() {
+  try {
+    const { db } = bundle(); const q = require('./ticket-db').tq(db);
+    const all = q.countAll.get().c, open = q.countOpen.get().c;
+    return { ok: true, all, open, closed: all - open, avgFirstResp: q.avgFirstResp.get().a, avgHandle: q.avgHandle.get().a, stars: q.avgStars.get() };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+function ticketPanels() {
+  try {
+    const { db } = bundle(); const q = require('./ticket-db').tq(db);
+    return { ok: true, panels: q.listPanels.all().map(p => ({ id: p.id, name: p.name, category_id: p.category_id, support_roles: p.support_roles, transcript_channel: p.transcript_channel, feedback: p.feedback, max_per_user: p.max_per_user, form_id: p.form_id })) };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+function levelTop(limit) {
+  try {
+    const { queries } = bundle(); const level = require('./level');
+    const rows = queries.rankLifetime.all(Math.min(parseInt(limit) || 10, 50), 0);
+    return { ok: true, users: rows.map((r, i) => ({ rank: i + 1, discord_id: r.discord_id, username: r.username, xp: r.lifetime_xp, level: level.levelOfXp(queries, r.lifetime_xp) })) };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+function decayRunNow() {
+  try { const r = require('./inactivity-decay').decayGuild(currentGuild(), true); return { ok: true, result: r || { affected: 0, total: 0 } }; }
+  catch (e) { return { ok: false, error: e.message }; }
+}
+
 const SETTINGS_GROUPS = {
   '출석': ['attendance_enabled', 'attendance_reward'],
   '출석 등수': ['attendance_rank_enabled', 'attend_rank1_reward', 'attend_rank2_reward', 'attend_rank3_reward'],
@@ -932,10 +1004,17 @@ const SETTINGS_GROUPS = {
     'prog_rate_baccarat', 'prog_rate_blackjack', 'prog_rate_highlow', 'prog_rate_lotto', 'prog_rate_oddeven', 'prog_rate_rps', 'prog_rate_slot'],
   '슬롯 RTP': ['slot_rtp_gemrush', 'slot_rtp_sevens', 'slot_rtp_sugarpop', 'slot_rtp_thunder', 'slot_rtp_wolfmoon'],
   '적립': ['chat_reward', 'chat_reward_enabled', 'voice_reward', 'voice_reward_enabled'],
+  '음성/도박 노브': ['voice_reward_interval_sec', 'voice_require_mic', 'game_cooldown_enabled', 'game_cooldown_sec'],
+  '테러방지(안티뉴크)': ['an_enabled', 'an_threshold', 'an_window', 'an_suspicious_bot'],
+  '자동검열(오토모드)': ['am_invite', 'am_spam', 'am_mention', 'am_profanity', 'am_phishing', 'am_timeout_ms'],
+  '보안 코어/격리': ['sec_setup_done', 'sec_log_channel', 'quarantine_mod_role'],
   '환영 메시지': ['welcome_enabled', 'welcome_channel', 'welcome_role'],
   '커스텀칭호 강화': ['title_max_effects', 'title_enhance_chance_0', 'title_enhance_chance_1', 'title_enhance_chance_2'],
   '뽀찌': ['pobchi_enabled', 'pobchi_amount', 'pobchi_max_balance', 'pobchi_daily_limit', 'pobchi_overdue_limit'],
   '뽀찌 rare우대': ['pobchi_rare_role', 'pobchi_rare_amount', 'pobchi_rare_daily_limit'],
+  '레벨 시스템': ['level_enabled', 'level_formula', 'level_xp_mult', 'level_xp_types', 'level_stack_mode', 'level_announce_mode', 'level_announce_channel', 'level_announce_text', 'level_top_role'],
+  '비활성 감쇠': ['decay_enabled', 'decay_days', 'decay_pct', 'decay_amount', 'decay_min', 'decay_floor', 'decay_interval_hours', 'decay_announce'],
+  '티켓 노브': ['ticket_server_max', 'ticket_msgticket_perm'],
   '기타': ['transfer_fee', 'shop_enabled'],
 };
 const SETTINGS_WL = new Set(Object.values(SETTINGS_GROUPS).flat());
@@ -1126,10 +1205,16 @@ async function handle(req, res) {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
       return send(res, 200, lotteryRefill(b));
     }
-    if (method === 'GET' && p === '/admin/horse/config') return send(res, 200, horseConfigGet());
-    if (method === 'POST' && p === '/admin/horse/config') {
+    if (method === 'GET' && p === '/admin/crazy/config') return send(res, 200, crazyConfigGet());
+    if (method === 'POST' && p === '/admin/crazy/config') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
-      return send(res, 200, horseConfigSet(b));
+      return send(res, 200, crazyConfigSet(b));
+    }
+    if (method === 'GET' && p === '/admin/economy/configs') return send(res, 200, ecoConfigList());
+    if (method === 'GET' && p === '/admin/economy/config')  return send(res, 200, ecoConfigGet(url.searchParams.get('name')));
+    if (method === 'POST' && p === '/admin/economy/config') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, ecoConfigSave(b));
     }
     if (method === 'POST' && p === '/admin/item/grant') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
@@ -1170,6 +1255,10 @@ async function handle(req, res) {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
       return send(res, 200, await userBgRemove(b));
     }
+    if (method === 'GET' && p === '/admin/tickets/stats')  return send(res, 200, ticketStats());
+    if (method === 'GET' && p === '/admin/tickets/panels') return send(res, 200, ticketPanels());
+    if (method === 'GET' && p === '/admin/level/top')      return send(res, 200, levelTop(url.searchParams.get('limit')));
+    if (method === 'POST' && p === '/admin/decay/run')     return send(res, 200, decayRunNow());
     if (method === 'GET' && p === '/admin/settings') return send(res, 200, settingsGet());
     if (method === 'POST' && p === '/admin/settings') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });

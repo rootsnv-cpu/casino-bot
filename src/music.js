@@ -18,6 +18,14 @@ const MSG_KEY     = 'music_panel_message_id';
 const EMBED_COLOR = 0x1db954;
 const YTDLP       = '/usr/local/bin/yt-dlp';
 const COOKIES     = '/opt/casino-bot/yt-cookies.txt';
+// 선택: 유튜브 IP 봇게이트 우회용 프록시. global_settings 'music_proxy'에 URL 넣으면 전 yt-dlp 호출에 --proxy 적용.
+//  예: http://user:pass@host:port  또는  socks5://host:port
+let _proxyArgs = [];
+function loadProxy() {
+  try { const r = queries.getGlobalSetting && queries.getGlobalSetting.get('music_proxy'); _proxyArgs = (r && r.value) ? ['--proxy', r.value] : []; }
+  catch (_) { _proxyArgs = []; }
+  if (_proxyArgs.length) console.log('[Music] 프록시 적용:', _proxyArgs[1].replace(/\/\/[^@]*@/, '//***@'));
+}
 const DEFAULT_VOL = 60;
 const MAX_VOL     = 150;
 const LEAVE_MS    = 300000; // 큐 비면 5분 후 자동 퇴장
@@ -65,7 +73,7 @@ function getState(guildId) {
   return s;
 }
 
-function setup(client) { _client = client; console.log('[Music] yt-dlp 음성 엔진 준비'); }
+function setup(client) { _client = client; loadProxy(); console.log('[Music] yt-dlp 음성 엔진 준비'); }
 // 봇 재시작 시: 저장된 음악채널 패널들을 '대기 중'으로 리셋 (재시작으로 멈춘 재생중 카드 정리)
 async function ready(client) {
   if (client) _client = client;
@@ -90,7 +98,7 @@ async function loadThumb(url) {
 // ─── yt-dlp 검색 (곡명 → ytsearch1 / URL은 그대로) ───
 function ytdlpJson(args) {
   return new Promise((resolve, reject) => {
-    const p = spawn(YTDLP, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(YTDLP, [..._proxyArgs, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     p.stdout.on('data', d => out += d);
     p.stderr.on('data', d => err += d);
@@ -122,7 +130,7 @@ async function search(query) {
 function checkCookies() {
   return new Promise((resolve) => {
     const p = spawn(YTDLP, [
-      '--cookies', COOKIES, '-f', 'bestaudio', '--simulate', '--no-warnings',
+      ..._proxyArgs, '--cookies', COOKIES, '-f', 'bestaudio', '--simulate', '--no-warnings',
       'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
     ], { stdio: ['ignore', 'ignore', 'pipe'] });
     let err = '';
@@ -145,6 +153,7 @@ function checkCookies() {
 
 // ─── 음성 연결 (길드별 1회, 이벤트 바인딩) ───
 async function ensureConnection(state, guildId, voiceChannel) {
+  try { require('./voice-camp').suspend(guildId); } catch (_) {} // 음악이 음성연결 점유 → 알박기 양보(길드당 1채널)
   // 1) 이미 같은 채널에 Ready면 그대로 재사용
   if (state.connection && state.voiceChannelId === voiceChannel.id && state.player
       && state.connection.state.status === VoiceConnectionStatus.Ready) return true;
@@ -211,7 +220,7 @@ function startStream(state, guildId, track) {
   if (state.resource && state.resource.playStream) { try { state.resource.playStream.destroy(); } catch (_) {} }
   state.resource = null;
   const proc = spawn(YTDLP, [
-    '--cookies', COOKIES, '-f', 'bestaudio[ext=webm]/bestaudio/best',
+    ..._proxyArgs, '--cookies', COOKIES, '-f', 'bestaudio[ext=webm]/bestaudio/best',
     '-o', '-', '--no-playlist', '--quiet', '--no-warnings', track.url,
   ], { stdio: ['ignore', 'pipe', 'ignore'] });
   state.proc = proc;
@@ -260,6 +269,7 @@ function destroy(state, guildId) {
   if (state.resource && state.resource.playStream) { try { state.resource.playStream.destroy(); } catch (_) {} }
   if (state.connection) { try { state.connection.destroy(); } catch (_) {} }
   _guilds.delete(guildId);
+  try { require('./voice-camp').resume(guildId); } catch (_) {} // 음악 종료 → 알박기 복귀
   setIdle(guildId).catch(() => {});
 }
 

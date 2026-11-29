@@ -5,7 +5,7 @@ const progressive = require('../progressive');
 const { drawProgRank } = require('../ui-canvas');
 
 module.exports = {
-  data: new SlashCommandBuilder()
+  _data: new SlashCommandBuilder() // 통합 /순위 로 이전 — 로더가 등록 건너뜀(execute만 위임용 보존)
     .setName('등수')
     .setDescription('프로그레시브 잭팟 순위 · 상금 풀 · 내 예상 수령액 확인'),
 

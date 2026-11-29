@@ -4,7 +4,7 @@ const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
 const music = require('../music');
 
 module.exports = {
-  data: new SlashCommandBuilder()
+  _data: new SlashCommandBuilder() // 통합 /음악 설치 로 이전 — 로더가 등록 건너뜀(execute만 위임용 보존)
     .setName('음악채널')
     .setDescription('🎵 이 채널을 음악 전용 채널로 지정하고 플레이어 패널을 설치합니다 (관리자)')
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),

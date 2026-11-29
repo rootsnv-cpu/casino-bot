@@ -14,6 +14,15 @@ if (!fs.existsSync(guildsDir)) fs.mkdirSync(guildsDir, { recursive: true });
 // 컨텍스트가 없는 경로(스케줄러/게임루프)도 이 길드로 귀결 → 운영 봇 동작 불변.
 const LEGACY_GUILD = '1513554970304319528';
 
+// 트랜잭션 훅 — logTransaction 기록 시마다 부가 처리(레벨 XP 적산 등)를 실행한다.
+//  late-bind: database.js는 level.js를 require하지 않고, level.js가 로드될 때 자신을 등록한다(순환참조 회피).
+//  훅은 raw guild db와 {user_id,type,amount,balance,...}를 받는다. 예외는 삼켜 적립을 절대 깨지 않는다.
+let _txHook = null;
+function setTransactionHook(fn) { _txHook = fn; }
+// raw db → guildId 역매핑(훅에서 길드 식별용). getGuildBundle/부팅 시 채운다.
+const _dbGuild = new WeakMap();
+function guildIdOfDb(d) { return _dbGuild.get(d) || LEGACY_GUILD; }
+
 // ─────────────────────────────────────────────────────────────
 //  게임/경제 스키마 (길드별 DB에 적용) — 라이센스 테이블 제외
 // ─────────────────────────────────────────────────────────────
@@ -411,6 +420,7 @@ function initGameSchema(db) {
   // payback/comp 등이 사용하는 추가 컬럼 (운영 DB엔 이미 존재할 수 있음)
   alterSafe('ALTER TABLE users ADD COLUMN payback_last_at INTEGER DEFAULT 0');
   alterSafe('ALTER TABLE loans       ADD COLUMN front_fee     INTEGER DEFAULT 0');
+  alterSafe('ALTER TABLE loans       ADD COLUMN is_offer      INTEGER DEFAULT 0'); // 1=대출 제의(제의자 예치금 보유), 0=신청/레거시 → 만료 자동환불 대상 구분
   db.exec(`CREATE TABLE IF NOT EXISTS user_freezes (
     discord_id TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL,
@@ -435,6 +445,46 @@ function initGameSchema(db) {
     created_at  INTEGER DEFAULT (unixepoch())
   )`);
 
+  // ─── 레벨 시스템 (fold-in: XP = 활동 적립 누적, users 레코드에 녹임) ───
+  //  별도 XP 화폐를 만들지 않고, transactions의 활동 type 적립분을 그대로 레벨 XP로 적산한다.
+  alterSafe('ALTER TABLE users ADD COLUMN lifetime_xp   INTEGER DEFAULT 0'); // 누적 XP(단조 증가, 레벨 산출 기준)
+  alterSafe('ALTER TABLE users ADD COLUMN weekly_xp     INTEGER DEFAULT 0'); // 주간 XP(랭킹용, weekly_key 바뀌면 0)
+  alterSafe('ALTER TABLE users ADD COLUMN monthly_xp    INTEGER DEFAULT 0'); // 월간 XP(랭킹용, monthly_key 바뀌면 0)
+  alterSafe("ALTER TABLE users ADD COLUMN weekly_key    TEXT DEFAULT ''");   // 주 식별키(KST 월요일 기준), lazy 리셋 판정
+  alterSafe("ALTER TABLE users ADD COLUMN monthly_key   TEXT DEFAULT ''");   // 월 식별키(KST), lazy 리셋 판정
+  alterSafe('ALTER TABLE users ADD COLUMN voice_minutes INTEGER DEFAULT 0'); // 누적 음성 체류(분) — 음성 랭킹용
+  alterSafe('ALTER TABLE users ADD COLUMN last_level    INTEGER DEFAULT 0'); // 마지막으로 announce/역할동기화 한 레벨
+  db.exec(`CREATE TABLE IF NOT EXISTS level_rewards (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    level      INTEGER NOT NULL,
+    role_id    TEXT    NOT NULL,
+    created_at INTEGER DEFAULT (unixepoch()),
+    UNIQUE(level, role_id)
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS level_channels (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id      TEXT    NOT NULL UNIQUE,
+    is_category    INTEGER DEFAULT 0,
+    required_level INTEGER NOT NULL,
+    auto_role_id   TEXT,
+    created_at     INTEGER DEFAULT (unixepoch())
+  )`);
+  // 범용 스티키(채널별 고정 메시지) — /스티키 커맨드. 채널당 1행.
+  db.exec(`CREATE TABLE IF NOT EXISTS sticky_boards (
+    channel_id  TEXT PRIMARY KEY,
+    content     TEXT NOT NULL,
+    as_embed    INTEGER DEFAULT 0,
+    threshold   INTEGER DEFAULT 3,
+    last_msg_id TEXT,
+    created_by  TEXT,
+    created_at  INTEGER DEFAULT (unixepoch())
+  )`);
+
+  
+  // transactions 핫패스 인덱스: 콤프/페이백/소각/도전과제/감쇠가 user_id+type+created_at 범위로 조회(91만행 풀스캔 제거)
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_tx_user_type_created ON transactions(user_id, type, created_at)'); } catch (_) {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_tx_type_created ON transactions(type, created_at)'); } catch (_) {}
+
   // RNG 바카라 게임 row 초기 삽입
   db.prepare(`
     INSERT OR IGNORE INTO prag_games (game_id, name, table_key, game_type, min_bet, max_bet, commission)
@@ -444,6 +494,10 @@ function initGameSchema(db) {
     INSERT OR IGNORE INTO prag_games (game_id, name, table_key, game_type, min_bet, max_bet, commission)
     VALUES ('crazy-time-1', '🎡 Crazy Time', 'crazy-1', 'crazytime', 10, 5000000, 0.05)
   `).run();
+
+  // 경제 육성 시스템 테이블 (길드별) — 무기/마카롱/알바/땅파기/박스/쿨타임
+  try { require('./economy/db').ensureEcoSchema(db); } catch (e) { console.error('[eco] ensureEcoSchema 실패:', e.message); }
+  try { require('./ticket-db').ensureTicketSchema(db); } catch (e) { console.error('[ticket] ensureTicketSchema 실패:', e.message); }
 }
 
 // 운영 길드(globalDb) 전용 시드 — 기존 하드코딩 적립제외 채널
@@ -527,7 +581,17 @@ function buildGameQueries(db) {
     getBalance:        db.prepare('SELECT balance FROM users WHERE discord_id = ?'),
     getBalanceRank:    db.prepare('SELECT discord_id, username, balance FROM users ORDER BY balance DESC LIMIT 10'),
     // Transactions
-    logTransaction: db.prepare('INSERT INTO transactions (user_id, type, amount, balance, description, ref) VALUES (?, ?, ?, ?, ?, ?)'),
+    // logTransaction — 모든 적립/차감의 단일 insert 지점. 래퍼로 감싸 _txHook(레벨 XP 적산)을 전 모듈에 자동 적용.
+    logTransaction: (() => {
+      const _stmt = db.prepare('INSERT INTO transactions (user_id, type, amount, balance, description, ref) VALUES (?, ?, ?, ?, ?, ?)');
+      return {
+        run: (user_id, type, amount, balance, description, ref) => {
+          const res = _stmt.run(user_id, type, amount, balance, description, ref);
+          if (_txHook) { try { _txHook(db, { user_id, type, amount, balance, description, ref }); } catch (e) { console.error('[txHook] XP 적산 실패:', e.message); } }
+          return res;
+        },
+      };
+    })(),
     getUserHistory: db.prepare(`
       SELECT pb.*, pg.name as game_name, pr.winner as round_winner
       FROM prag_bets pb
@@ -552,6 +616,41 @@ function buildGameQueries(db) {
     // Settings (길드별)
     getSetting: db.prepare('SELECT value FROM bot_settings WHERE key = ?'),
     setSetting: db.prepare('INSERT OR REPLACE INTO bot_settings (key, value) VALUES (?, ?)'),
+    // ─── 범용 스티키(채널별 고정 메시지) ───
+    getStickyBoard:    db.prepare('SELECT * FROM sticky_boards WHERE channel_id = ?'),
+    listStickyBoards:  db.prepare('SELECT * FROM sticky_boards ORDER BY created_at ASC'),
+    upsertStickyBoard: db.prepare(`INSERT INTO sticky_boards (channel_id, content, as_embed, threshold, created_by, created_at)
+      VALUES (@channel_id, @content, @as_embed, @threshold, @created_by, unixepoch())
+      ON CONFLICT(channel_id) DO UPDATE SET content=@content, as_embed=@as_embed, threshold=@threshold, created_by=@created_by`),
+    setStickyBoardMsg: db.prepare('UPDATE sticky_boards SET last_msg_id = ? WHERE channel_id = ?'),
+    deleteStickyBoard: db.prepare('DELETE FROM sticky_boards WHERE channel_id = ?'),
+    // ─── 레벨 시스템 (fold-in) ───
+    getLevelUser:     db.prepare('SELECT id, discord_id, username, balance, lifetime_xp, weekly_xp, monthly_xp, weekly_key, monthly_key, voice_minutes, last_level FROM users WHERE discord_id = ?'),
+    getLevelUserById: db.prepare('SELECT id, discord_id, username, balance, lifetime_xp, weekly_xp, monthly_xp, weekly_key, monthly_key, voice_minutes, last_level FROM users WHERE id = ?'),
+    bumpXp:          db.prepare('UPDATE users SET lifetime_xp = lifetime_xp + ?, weekly_xp = ?, monthly_xp = ?, weekly_key = ?, monthly_key = ? WHERE id = ?'),
+    setLastLevel:    db.prepare('UPDATE users SET last_level = ? WHERE discord_id = ?'),
+    addVoiceMinutes: db.prepare('UPDATE users SET voice_minutes = voice_minutes + ? WHERE discord_id = ?'),
+    setLifetimeXp:   db.prepare('UPDATE users SET lifetime_xp = ? WHERE discord_id = ?'),
+    addLifetimeXp:   db.prepare('UPDATE users SET lifetime_xp = MAX(0, lifetime_xp + ?) WHERE discord_id = ?'),
+    countLeveled:    db.prepare('SELECT COUNT(*) AS c FROM users WHERE lifetime_xp > 0'),
+    allLeveledUsers: db.prepare('SELECT id, discord_id, username, lifetime_xp, last_level FROM users WHERE lifetime_xp > 0'),
+    myLifetimeRank:  db.prepare('SELECT COUNT(*)+1 AS rank FROM users WHERE lifetime_xp > (SELECT COALESCE((SELECT lifetime_xp FROM users WHERE discord_id = ?), 0))'),
+    rankLifetime:    db.prepare('SELECT discord_id, username, lifetime_xp, last_level FROM users WHERE lifetime_xp > 0 ORDER BY lifetime_xp DESC LIMIT ? OFFSET ?'),
+    rankWeekly:      db.prepare('SELECT discord_id, username, weekly_xp  FROM users WHERE weekly_key = ?  AND weekly_xp  > 0 ORDER BY weekly_xp  DESC LIMIT ? OFFSET ?'),
+    rankMonthly:     db.prepare('SELECT discord_id, username, monthly_xp FROM users WHERE monthly_key = ? AND monthly_xp > 0 ORDER BY monthly_xp DESC LIMIT ? OFFSET ?'),
+    rankVoice:       db.prepare('SELECT discord_id, username, voice_minutes FROM users WHERE voice_minutes > 0 ORDER BY voice_minutes DESC LIMIT ? OFFSET ?'),
+    resetUserLevel:  db.prepare('UPDATE users SET lifetime_xp = 0, weekly_xp = 0, monthly_xp = 0, voice_minutes = 0, last_level = 0 WHERE discord_id = ?'),
+    resetAllLevels:  db.prepare('UPDATE users SET lifetime_xp = 0, weekly_xp = 0, monthly_xp = 0, voice_minutes = 0, last_level = 0'),
+    // 레벨 보상역할
+    addLevelReward:    db.prepare('INSERT OR IGNORE INTO level_rewards (level, role_id) VALUES (?, ?)'),
+    removeLevelReward: db.prepare('DELETE FROM level_rewards WHERE level = ? AND role_id = ?'),
+    listLevelRewards:  db.prepare('SELECT level, role_id FROM level_rewards ORDER BY level, id'),
+    rewardsUpToLevel:  db.prepare('SELECT level, role_id FROM level_rewards WHERE level <= ? ORDER BY level, id'),
+    // 레벨 잠금 채널
+    addLevelChannel:    db.prepare('INSERT OR REPLACE INTO level_channels (target_id, is_category, required_level, auto_role_id) VALUES (?, ?, ?, ?)'),
+    removeLevelChannel: db.prepare('DELETE FROM level_channels WHERE target_id = ?'),
+    listLevelChannels:  db.prepare('SELECT target_id, is_category, required_level, auto_role_id FROM level_channels ORDER BY required_level'),
+    getLevelChannel:    db.prepare('SELECT target_id, is_category, required_level, auto_role_id FROM level_channels WHERE target_id = ?'),
     // Timeout log (타임아웃권 사용 로그)
     logTimeout: db.prepare('INSERT INTO timeout_log (channel_id, executor_id, executor_name, target_id, target_name, type, result, duration, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     getTimeoutLogsByChannel:  db.prepare('SELECT * FROM timeout_log WHERE channel_id = ? ORDER BY created_at DESC LIMIT ?'),
@@ -795,6 +894,7 @@ initGameSchema(globalDb);
 seedLegacyChannels(globalDb);
 initLicenseSchema(globalDb);
 const globalGameQueries = buildGameQueries(globalDb);
+_dbGuild.set(globalDb, LEGACY_GUILD); // 운영(레거시) 길드 db 매핑
 const licenseQueries = buildLicenseQueries(globalDb);
 const licenseNames = new Set(Object.keys(licenseQueries));
 
@@ -808,6 +908,7 @@ function getGuildBundle(guildId) {
     initGameSchema(gdb);
     b = { db: gdb, queries: buildGameQueries(gdb) };
     guildBundles.set(guildId, b);
+    _dbGuild.set(gdb, guildId);
   }
   return b;
 }
@@ -851,4 +952,4 @@ const queries = new Proxy({}, {
   },
 });
 
-module.exports = { db, queries, runWithGuild, enterGuild, currentGuild, LEGACY_GUILD, globalDb, getGuildBundle, listGuildDbIds };
+module.exports = { db, queries, runWithGuild, enterGuild, currentGuild, LEGACY_GUILD, globalDb, getGuildBundle, listGuildDbIds, setTransactionHook, guildIdOfDb };

@@ -1,0 +1,24 @@
+{
+  "cooldown_sec": 60,
+  "idle_destroy_sec": 60,
+  "max_stage": 10,
+  "boxes": [
+    { "key": "b1", "price": 100,     "label": "1만" },
+    { "key": "b2", "price": 1000,    "label": "10만" },
+    { "key": "b3", "price": 10000,   "label": "100만" },
+    { "key": "b4", "price": 100000,  "label": "1000만" },
+    { "key": "b5", "price": 1000000, "label": "1억" }
+  ],
+  "stages": [
+    { "stage": 1,  "mult": 1.1,   "advance": 0.85 },
+    { "stage": 2,  "mult": 1.4,   "advance": 0.78 },
+    { "stage": 3,  "mult": 2.0,   "advance": 0.70 },
+    { "stage": 4,  "mult": 3.2,   "advance": 0.62 },
+    { "stage": 5,  "mult": 5.8,   "advance": 0.54 },
+    { "stage": 6,  "mult": 12.0,  "advance": 0.46 },
+    { "stage": 7,  "mult": 32.0,  "advance": 0.38 },
+    { "stage": 8,  "mult": 100.0, "advance": 0.30 },
+    { "stage": 9,  "mult": 450.0, "advance": 0.22 },
+    { "stage": 10, "mult": 3000.0,"advance": 0.14 }
+  ]
+}

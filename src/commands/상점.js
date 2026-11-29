@@ -337,6 +337,8 @@ module.exports = {
       if (res.refundTotal > 0)         wonLines.push(`💰 환급 **${res.refundTotal.toLocaleString()}P**`);
       if (res.customTitleWin)          wonLines.push('🏷️ **커스텀 칭호권 당첨!** `/칭호설정` 으로 나만의 칭호를 만들어보세요!');
       if (res.userbgWin)               wonLines.push('🖼️ **커스텀 배경권 당첨!** `/배경설정` 으로 배경 이미지를 신청하면 관리자 승인 후 내 캔버스에 적용돼요!');
+      for (const iw of (res.itemWins || []))         wonLines.push(`🎁 **${iw.name}** ${iw.count}개`);
+      for (const pr of (res.personalRoleWins || [])) wonLines.push(pr.variant === 'gradient' ? '🌈 **그라데이션 역할권 당첨!** `/개인역할설정` 으로 나만의 그라데이션 역할을 만들어보세요!' : '🎨 **개인역할권 당첨!** `/개인역할설정` 으로 나만의 역할을 만들어보세요!');
       const won = wonLines.length > 0;
 
       const selfEmbed = new EmbedBuilder()

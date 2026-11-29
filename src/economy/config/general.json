@@ -1,0 +1,34 @@
+{
+  "currency": "P",
+  "unlock": {
+    "enabled": true,
+    "comment": "마카롱 일일소진 → 알바 → 땅파기 해금. P3에서 enabled=true로 켠다.",
+    "require_macaron_daily_done": true,
+    "require_alba_daily_done": true
+  },
+  "bankruptcy": {
+    "score_floor": 100,
+    "timeout_hours": 24,
+    "cooldown_days": 7,
+    "announce_setting_key": "bankrupt_channel"
+  },
+  "items": {
+    "stick":         { "name": "막대기",            "emoji": "🥢" },
+    "paper":         { "name": "깨끗한 종이",        "emoji": "📄" },
+    "smith_hammer":  { "name": "대장장이의 망치",    "emoji": "🔨" },
+    "master_hammer": { "name": "명장의 망치",        "emoji": "⚒️" },
+    "macaron_pass":  { "name": "마카롱 베이킹 패스권","emoji": "🎫" },
+    "alba_pass":     { "name": "알바 패스권",        "emoji": "🎟️" },
+    "reset_ticket":  { "name": "횟수초기화권",       "emoji": "🔄" },
+    "bankrupt_form": { "name": "파산신청서",         "emoji": "📑" },
+    "debt_clear":    { "name": "빚 청산쿠폰",        "emoji": "🧾" },
+    "wallet":        { "name": "지갑",               "emoji": "👛" },
+    "thick_wallet":  { "name": "두툼한 지갑",        "emoji": "💼" },
+    "box_small":     { "name": "랜덤박스 소형",      "emoji": "📦" },
+    "box_large":     { "name": "랜덤박스 대형",      "emoji": "🎁" },
+    "box_special":   { "name": "특별상자",           "emoji": "🧰" },
+    "box_sugo":      { "name": "오늘도 수고박스",    "emoji": "🏅" }
+  },
+  "master_hammer_max_durability": 200,
+  "exp_command": { "cooldown_hours": 12, "exp": [10, 20] }
+}

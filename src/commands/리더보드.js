@@ -6,7 +6,7 @@ const { BANK_BOT_ID } = require('../bank');
 const { drawLeaderboard } = require('../ui-canvas');
 
 module.exports = {
-  data: new SlashCommandBuilder()
+  _data: new SlashCommandBuilder() // 통합 /순위 로 이전 — 로더가 등록 건너뜀(execute만 위임용 보존)
     .setName('리더보드')
     .setDescription('포인트 TOP 10 리더보드'),
 

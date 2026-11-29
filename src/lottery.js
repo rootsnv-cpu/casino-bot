@@ -3,7 +3,8 @@
 const { db, queries } = require('./database');
 const { ownerTimeoutImmune } = require('./owner-immune');
 
-const getItemAny = db.prepare('SELECT * FROM shop_items WHERE id = ?');
+// 길드 컨텍스트별로 올바른 DB에서 조회 (모듈 로드 시점 바인딩 방지 → 멀티테넌트 안전)
+const getItemAny = { get: (id) => db.prepare('SELECT * FROM shop_items WHERE id = ?').get(id) };
 
 // KST(UTC+9) 기준 오늘 날짜 키 (YYYY-MM-DD) — 하루 한정 자정 리셋 기준
 function getTodayKey() {
@@ -177,6 +178,18 @@ function ensureCustomTitleTable() {
 //   refund = 티켓 1장 가격의 back% 포인트 환급
 //   실제 디스코드 역할 부여는 호출측(상점.js)에서 res.roleWins 로 처리
 // opts.free = true → 관리자 지급용(차감/잔액검사 없음, 하루한정은 동일 소모)
+function ensurePersonalRoleTable() {
+  db.exec(`CREATE TABLE IF NOT EXISTS personal_role_grants (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    discord_id TEXT NOT NULL,
+    guild_id   TEXT,
+    variant    TEXT NOT NULL DEFAULT 'solid',
+    role_id    TEXT,
+    won_at     INTEGER DEFAULT (unixepoch()),
+    set_at     INTEGER
+  );`);
+}
+
 function drawUnified(user, item, qty, guildId, opts = {}) {
   const free  = !!opts.free;
   const total = free ? 0 : item.price * qty;
@@ -197,6 +210,13 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
   // 밴드 사전 준비: 상품 유효성 + 역할 수령가능 여부
   for (const b of bands) {
     if (b.t === 'timeout' || b.t === 'defense') b._shop = b.item ? getItemAny.get(b.item) : null;
+    if (b.t === 'item') b._shop = b.item ? getItemAny.get(b.item) : null;
+    if (b.t === 'personal_role') {
+      ensurePersonalRoleTable();
+      b._variant = (b.variant === 'gradient') ? 'gradient' : 'solid';
+      b._eligible = db.prepare("SELECT COUNT(*) c FROM personal_role_grants WHERE discord_id = ? AND variant = ? AND role_id IS NULL").get(user.discord_id, b._variant).c === 0;
+      b._won = false;
+    }
     if (b.t === 'role') {
       b._eligible = !!b.role;
       b._full = null;
@@ -235,7 +255,7 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
   // 정원 마감된 역할 밴드 (구매 결과에 안내)
   const fullRoles = bands.filter(b => b.t === 'role' && b._full).map(b => ({ role: b.role, holders: b._full.holders, max: b._full.max }));
 
-  const timeoutW = {}, defenseW = {}; // itemId -> count
+  const timeoutW = {}, defenseW = {}, itemW = {}; // itemId -> count
   let refundTotal = 0, blanks = 0;
   const price = item.price || 0;
 
@@ -250,10 +270,13 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
     else if (hit.t === 'refund')                refundTotal += Math.floor(price * (parseFloat(hit.back) || 0) / 100);
     else if (hit.t === 'custom_title' && hit._eligible && !hit._won) hit._won = true;
     else if (hit.t === 'userbg' && hit._eligible && !hit._won) hit._won = true;
+    else if (hit.t === 'item' && hit._shop) itemW[hit.item] = (itemW[hit.item] || 0) + 1;
+    else if (hit.t === 'personal_role' && hit._eligible && !hit._won) hit._won = true;
     else blanks++;
   }
 
   const roleWins = [];
+  const personalRoleWins = [];
   let customTitleWin = false;
   let customTitleRoll = null; // 당첨 시 배지·효과 롤 결과(등급 안내용)
   let userbgWin = false;      // 커스텀 배경권 당첨
@@ -268,6 +291,7 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
     queries.addLotterySold.run(item.id, getTodayKey(), qty);
     for (const [id, cnt] of Object.entries(timeoutW)) _giveItem(user.discord_id, parseInt(id), cnt);
     for (const [id, cnt] of Object.entries(defenseW)) _giveItem(user.discord_id, parseInt(id), cnt);
+    for (const [id, cnt] of Object.entries(itemW)) _giveItem(user.discord_id, parseInt(id), cnt);
     for (const b of bands) {
       if (b.t === 'role' && b._won) {
         const days = parseInt(b.days) || 7;
@@ -289,6 +313,10 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
         db.prepare("INSERT INTO user_bg(discord_id, status, note, updated_at) VALUES(?, 'granted', '통합복권 당첨', unixepoch()) ON CONFLICT(discord_id) DO NOTHING").run(user.discord_id);
         userbgWin = true;
       }
+      if (b.t === 'personal_role' && b._won) {
+        db.prepare("INSERT INTO personal_role_grants (discord_id, guild_id, variant) VALUES (?, ?, ?)").run(user.discord_id, guildId, b._variant);
+        personalRoleWins.push({ variant: b._variant });
+      }
     }
     if (refundTotal > 0) {
       db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(refundTotal, user.discord_id);
@@ -301,8 +329,9 @@ function drawUnified(user, item, qty, guildId, opts = {}) {
   const nameOf = id => { const s = getItemAny.get(parseInt(id)); return s ? s.name : `#${id}`; };
   const timeoutWins = Object.entries(timeoutW).map(([id, c]) => ({ name: nameOf(id), count: c }));
   const defenseWins = Object.entries(defenseW).map(([id, c]) => ({ name: nameOf(id), count: c }));
+  const itemWins = Object.entries(itemW).map(([id, c]) => ({ name: nameOf(id), count: c }));
   const balance = queries.getUser.get(user.discord_id).balance;
-  return { ok: true, timeoutWins, defenseWins, roleWins, refundTotal, blanks, spent: total, balance, fullRoles, customTitleWin, customTitleRoll, userbgWin };
+  return { ok: true, timeoutWins, defenseWins, roleWins, refundTotal, blanks, spent: total, balance, fullRoles, customTitleWin, customTitleRoll, userbgWin, itemWins, personalRoleWins };
 }
 
 // 리필(충전): 오늘 판매량을 차감해서 더 팔 수 있게. qty=null이면 전량 리셋(sold=0)

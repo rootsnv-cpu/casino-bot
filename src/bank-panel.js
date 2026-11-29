@@ -111,8 +111,19 @@ function panelChannelId() { const r = queries.getSetting.get(CHANNEL_KEY); retur
 async function _sendOrFetch(gid) {
   const channelId = runWithGuild(gid, panelChannelId);
   if (!channelId) return;
-  const ch = await _client.channels.fetch(channelId).catch(() => null);
-  if (!ch) { console.error(`[BankPanel] ${gid} 채널 못찾음: ${channelId}`); return; }
+  let fetchErr = null;
+  const ch = await _client.channels.fetch(channelId).catch((e) => { fetchErr = e; return null; });
+  if (!ch) {
+    // 영구 실패(채널 삭제·접근불가)면 패널 설정을 비워 _activeGuilds에서 제외 → 30초 재시도 스팸 종료.
+    if (fetchErr && [10003 /*Unknown Channel*/, 50001 /*Missing Access*/].includes(fetchErr.code)) {
+      console.error(`[BankPanel] ${gid} 죽은 채널 자동 해제: ${channelId} (${fetchErr.message})`);
+      runWithGuild(gid, () => { try { queries.setSetting.run(CHANNEL_KEY, ''); queries.setSetting.run(MSG_KEY, ''); } catch (_) {} });
+      _messages.delete(gid);
+    } else {
+      console.error(`[BankPanel] ${gid} 채널 못찾음: ${channelId}${fetchErr ? ': ' + fetchErr.message : ''}`);
+    }
+    return;
+  }
 
   const savedId = runWithGuild(gid, () => { const r = queries.getSetting.get(MSG_KEY); return r && r.value ? r.value : null; });
   if (savedId) {

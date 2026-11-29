@@ -139,6 +139,7 @@ module.exports = {
 
       const info   = queries.createLoan.run(targetUser.id, discordId, amount, amount, rate, 1, dueDate, 'pending', note, 0);
       const loanId = info.lastInsertRowid;
+      db.prepare('UPDATE loans SET is_offer = 1 WHERE id = ?').run(loanId); // 제의 표식 → 제의자 철회/만료 자동환불 대상
 
       let repayField;
       if (days) {
@@ -188,8 +189,9 @@ module.exports = {
         };
         const nick = (interaction.member && interaction.member.displayName) || interaction.user.username;
         const borrowed = loans.map(l => {
-          const interest = calcInterest(l.principal, l.interest_rate, l.created_at, l.due_date);
-          return { id: l.id, statusText: LOAN_ST[l.status] || l.status, principal: l.principal, interest, owed: l.remaining + interest };
+          const owed = totalOwed(l);               // 셀프대출 일일이자 포함(상환 엔진 repayLoan과 동일 기준)
+          const interest = owed - l.remaining;
+          return { id: l.id, statusText: LOAN_ST[l.status] || l.status, principal: l.principal, interest, owed };
         });
         const lent = [];
         for (const l of asLender) lent.push({ id: l.id, borrowerName: await nameOf(l.borrower_id), statusText: LOAN_ST[l.status] || l.status, owed: totalOwed(l) });
@@ -211,8 +213,10 @@ module.exports = {
       if (!loan) return interaction.editReply('❌ 해당 대출을 찾을 수 없습니다.');
       if (loan.borrower_id !== discordId) return interaction.editReply('❌ 본인 대출만 상환할 수 있습니다.');
 
-      const interest  = calcInterest(loan.principal, loan.interest_rate, loan.created_at, loan.due_date);
-      const owed      = loan.remaining + interest;
+      // 상환 엔진(repayLoan)과 동일한 이자 기준(셀프대출=일일이자)을 써야 "전액"이 정확히 완납됨.
+      // 이전엔 daily 플래그 누락으로 1일치 정액만 청구 → 2일+ 보유 셀프대출이 완납 안 되던 버그.
+      const owed      = totalOwed(loan);
+      const interest  = owed - loan.remaining;
       const inputAmt  = interaction.options.getInteger('금액');
       const amount    = inputAmt || owed;
 

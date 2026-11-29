@@ -5,7 +5,7 @@ require('dns').setDefaultResultOrder('ipv4first');
 
 require('dotenv').config();
 const {
-  Client, GatewayIntentBits, Collection, Options,
+  Client, GatewayIntentBits, Collection, Options, Partials,
   ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder,
   EmbedBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder,
 } = require('discord.js');
@@ -50,10 +50,14 @@ const { startAdminApi } = require('./src/admin-api');
 const { chargeGameTax, ensureBankAccount, bankDeposit, bankSettle } = require('./src/bank');
 const fairness = require('./src/fairness');
 const bankPanel = require('./src/bank-panel');
+const shopPanel = require('./src/shop-panel');
 const bankLoan = require('./src/bank-loan');
 const creditSys = require('./src/credit');
 const { initSticky, handleStickyMessage } = require('./src/sticky');
 const music                   = require('./src/music');
+const russianRoulette         = require('./src/russian-roulette');
+const quizGame                = require('./src/quiz');
+const level                   = require('./src/level'); // 레벨 시스템(fold-in) — require 시 logTransaction 훅 자동 등록
 
 // ─── 봇 소유자 ID (서버 관리자 권한 없어도 항상 접근 가능) ───
 const OWNER_ID = '1476855845454217399';
@@ -71,7 +75,11 @@ const client = new Client({
     GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.GuildPresences,
     GatewayIntentBits.GuildInvites,
+    GatewayIntentBits.GuildModeration,
   ],
+
+  // ── 로그: 캐시 밖(오래된) 메시지의 삭제/수정도 받기 위해 파셜 활성 ──
+  partials: [Partials.Message, Partials.Channel],
 
   // ── 메모리 누수 차단: 캐시 상한 (무제한 캐시가 OOM 원인이었음, 2026-09-08) ──
   makeCache: Options.cacheWithLimits({
@@ -93,6 +101,15 @@ const client = new Client({
   },
 });
 
+// ─── 네이티브 메모리 회수: 캔버스 버퍼 누수 완화 (--expose-gc 필요, 2026-10-25) ──
+// JS 힙이 작아 V8이 GC를 거의 안 돌려 @napi-rs/canvas 네이티브 버퍼가 쌓임 → 주기적 강제 수거
+if (typeof global.gc === 'function') {
+  setInterval(() => { try { global.gc(); } catch (_) {} }, 10 * 60 * 1000).unref();
+  console.log('[mem] periodic gc enabled (10m)');
+} else {
+  console.warn('[mem] global.gc 없음 — node를 --expose-gc로 실행해야 함');
+}
+
 // ─── 커맨드 로드 ───
 client.commands = new Collection();
 for (const file of fs.readdirSync('./src/commands').filter(f => f.endsWith('.js'))) {
@@ -103,10 +120,13 @@ for (const file of fs.readdirSync('./src/commands').filter(f => f.endsWith('.js'
 // ─── 서비스 초기화 ───
 const poller        = new RngPoller();
 const panel         = new Panel(client);
-const rewardManager = new RewardManager();
+const rewardManager = new RewardManager(client);
 const adminPanel    = new AdminPanel(client);
 const horse         = new HorseManager(client);
 const crazyPoller   = new CrazyTimePoller();
+// ── 핸들러 공용 컨텍스트: 추출된 src/handlers/* 모듈에 런타임 싱글톤 주입 ──
+const handlerCtx = { client, poller, panel, rewardManager, adminPanel, horse, crazyPoller, crazyPanel };
+require('./src/handlers/admin').bind(handlerCtx);
 music.setup(client); // 🎵 Lavalink 매니저 생성 + raw voice 이벤트 릴레이 등록
 const notifier      = process.env.NOTIFY_CHANNEL_ID
   ? new Notifier(client, process.env.NOTIFY_CHANNEL_ID)
@@ -196,6 +216,7 @@ client.once('ready', async () => {
   console.log(`[Bot] ${client.user.tag} 온라인!`);
   ensureBankAccount(db, queries);
   bankPanel.init(client).catch(e => console.error('[BankPanel] init 실패:', e.message));
+  shopPanel.init(client).catch(e => console.error('[ShopPanel] init 실패:', e.message));
 
   // 기존 서버 멤버 전체 자동 가입 — 각 서버 멤버는 각 서버 DB에만 (길드별 격리)
   for (const [, guild] of client.guilds.cache) {
@@ -239,6 +260,22 @@ client.once('ready', async () => {
   startAdminApi(client); // 관리 API(데스크톱 exe) 기동 - 127.0.0.1 SSH터널 전용
   require('./src/commands/하이로우').startSweeper(client); // 하이로우 방치 게임 자동 정산 (60초 무응답)
   require('./src/commands/슬롯').startSweeper(client); // 슬롯 방치 세션 정리 + 중단 프리스핀 복구
+  level.startSweeper(client); // 레벨: 비채팅(음성/출석 등) 레벨업 보상역할·알림 처리
+  level.startTopRoleScheduler(client); // 레벨: 전체 1위 역할 자동 갱신(1시간)
+  require('./src/inactivity-decay').startScheduler(client); // 비활성 포인트 감쇠(길드별 설정, 기본 OFF)
+  require('./src/retention').startScheduler(); // faucet 로그 90일 retention(길드별, 기본 ON)
+  require('./src/tickets').startScheduler(client); // 티켓: 닫기요청 타임아웃 + 자동닫기(무응답/유휴)
+  require('./src/voice-camp').restoreAll(client); // 음성 알박기: 저장된 상주 채널 복귀
+
+  // ─── 경제 육성 시스템: config 검증 + 마카롱 시세 랜덤워크 스케줄러 ───
+  try { require('./src/economy/config').validateAll(); console.log('[eco] config 확률표 검증 통과'); }
+  catch (e) { console.error('[eco] config 검증 실패:', e.message); }
+  {
+    const ecoMarket = require('./src/economy/market');
+    const tickMin = (() => { try { return require('./src/economy/config').load('macaron').market.tick_min || 20; } catch { return 20; } })();
+    setInterval(() => { try { ecoMarket.tickAll(); } catch (e) { console.error('[eco market] tick 오류:', e.message); } }, tickMin * 60 * 1000);
+    console.log(`[eco] 마카롱 시세 스케줄러 시작 (${tickMin}분 주기)`);
+  }
 
   // ─── 역할복권 만료 역할 자동 회수 (1분 주기, 봇 재시작 안전) ───
   setInterval(async () => {
@@ -410,6 +447,7 @@ client.on('guildMemberAdd', member => {
   try { if (member.user && !member.user.bot) require('./src/newbie').setNewbie(member.id, require('./src/newbie').NEWBIE_DAYS, 'auto'); } catch (_) {}
   enterGuild(member.guild?.id);
   if (member.user.bot) return;
+  if (require('./src/kkang').shouldCut(member)) return; // 깡계 컷: 환영/가입 스킵 (kkang 리스너가 DM+강퇴 처리)
   const existing = queries.getUser.get(member.user.id);
   if (!existing) {
     queries.createUser.run(member.user.id, member.user.username);
@@ -417,12 +455,14 @@ client.on('guildMemberAdd', member => {
   }
   require('./src/commands/환영메세지').onMemberAdd(member);
   require('./src/invites').onMemberAdd(member); // 초대 보상: 초대자 판별 + 기록
+  level.onMemberAdd(member); // 재입장: 보유 XP 기준 보상역할 재지급
 });
 
 // ─── 서버 이탈 → 조기 이탈 초대 무효화 ───
 client.on('guildMemberRemove', member => {
   enterGuild(member.guild?.id);
   require('./src/invites').onMemberRemove(member);
+  require('./src/tickets').onMemberRemove(member).catch(() => {}); // 티켓: 작성자 이탈 시 autoclose_leave 패널 자동 닫기
   // 이탈 유저 역할 정원(role_grants) + 인벤(user_inventory) 자동 정리
   try {
     if (member.user && !member.user.bot) {
@@ -495,12 +535,16 @@ client.on('messageCreate', msg => {
   // ── 렉코드(채팅 크래시) 자동방어: 위험 메시지면 삭제+28일 타임아웃 후 중단 ──
   if (require('./src/anticrash').guard(msg)) return;
   if (require('./src/maintenance').gateMessage(msg)) return; // 점검 위장 모드
+  require('./src/security').onMessage(msg).catch(() => {}); // 보안: 자연어 명령 + 자동검열 (셋업 길드만)
   rewardManager.onMessage(msg);
+  if (msg.guild && msg.member && !msg.author.bot) level.onActivity(msg.guild, msg.member, msg.channel); // 레벨업 즉시 처리(변동 시만)
   handleBumpMessage(client, msg);
   airdrop.addActivity(msg);
   handleStickyMessage(msg);
   music.handleMessage(msg).catch(() => {}); // 🎵 음악 전용 채널 곡 입력 → 재생/큐추가
   require('./src/invites').onMessage(msg); // 초대 보상: 초대된 사람 채팅 카운트 → 조건 달성 시 지급
+  quizGame.onMessage(msg); // 🧠 퀴즈 진행 중이면 채팅으로 정답 수집
+  require('./src/tickets').onMessage(msg); // 🎫 티켓 채널 메시지 추적(첫 응답/마지막 활동)
 
   // ─── prefix 커맨드 (!해 !통묶 !소명) ───
   if (!msg.author.bot && msg.content.startsWith('!')) {
@@ -648,6 +692,9 @@ client.on('messageCreate', msg => {
 });
 
 // ─── 보이스 보상 ───
+require('./src/serverlog').register(client); // 서버로그: 채팅/유저/역할 이벤트 라우팅
+require('./src/antinuke').register(client); // 보안: 테러방지 감사로그 감시 (셋업 길드만)
+require('./src/kkang').register(client); // 보안: 깡계 자동강퇴 감시 (/깡계 컷 길드만)
 client.on('voiceStateUpdate', (oldState, newState) => {
   enterGuild(newState.guild?.id || oldState.guild?.id);
   const userId    = newState.member?.user?.id;
@@ -685,6 +732,34 @@ client.on('interactionCreate', async interaction => {
     }
   }
 
+  // ── 도박 쿨타임 게이트: '새 게임 시작' 남발 방지 (유저별 N초 1회). 진행 중 액션·라운드형 패널(바카라/크레이지타임)은 미적용 ──
+  //   대상: 개인게임 슬래시(홀짝/하이로우/블랙잭/가위바위보/러시안룰렛/카지노홀덤) + 슬롯 실제 베팅(slot_spin 버튼)
+  //   길드별 설정: game_cooldown_enabled(기본 OFF, '1'이면 ON) / game_cooldown_sec(기본 60). 오너 면제.
+  {
+    const isGameSlash = interaction.isChatInputCommand() &&
+      ['홀짝', '하이로우', '블랙잭', '가위바위보', '카지노홀덤'].includes(interaction.commandName);
+    const isSlotSpin  = interaction.isButton() && interaction.customId.startsWith('slot_spin');
+    if (interaction.guildId && (isGameSlash || isSlotSpin)) {
+      const r = require('./src/game-cooldown').check(interaction.guildId, interaction.user.id);
+      if (!r.ok) {
+        const sec = Math.ceil(r.remainMs / 1000);
+        return interaction.reply({ content: `⏳ 도박 쿨타임이에요 — **${sec}초** 후에 다시 할 수 있어요. (게임 남발 방지)`, flags: 64 }).catch(() => {});
+      }
+    }
+  }
+
+  // ── 🎫 티켓 시스템 (버튼/모달/셀렉트 통합 라우팅, 영속 customId — 재시작해도 동작) ──
+  if ((interaction.isButton() || interaction.isModalSubmit() || interaction.isAnySelectMenu()) && /^(ticket_|tk_|mp_|tkfb_)/.test(interaction.customId || '')) {
+    return require('./src/tickets').handleInteraction(interaction).catch(e => { console.error('[Ticket] 인터랙션:', e.message); });
+  }
+
+  // ── 컨텍스트 메뉴(메시지/유저 우클릭 → 앱) ──
+  if (interaction.isMessageContextMenuCommand() || interaction.isUserContextMenuCommand()) {
+    const cmd = client.commands.get(interaction.commandName);
+    if (cmd?.execute) { try { await cmd.execute(interaction); } catch (e) { console.error('[Bot] 컨텍스트메뉴 오류:', e.message); } }
+    return;
+  }
+
   // ── 슬래시 커맨드 ──
   if (interaction.isChatInputCommand()) {
     const cmd = client.commands.get(interaction.commandName);
@@ -715,6 +790,25 @@ client.on('interactionCreate', async interaction => {
         return music.handleButton(interaction);
       }
 
+      // ── 🔫 러시안룰렛 버튼 ──
+      if (customId.startsWith('quiz_')) {
+        return quizGame.handleButton(interaction);
+      }
+      if (customId.startsWith('rr_')) {
+        return russianRoulette.handleButton(interaction);
+      }
+
+      // ── 경제 육성 시스템 버튼 ──
+      if (customId.startsWith('dig_'))       return client.commands.get('땅파기').handleButton(interaction);
+      if (customId.startsWith('exp_pick_'))  return client.commands.get('경험치').handleButton(interaction);
+      if (customId === 'wpn_enhance')        return client.commands.get('강화').handleButton(interaction);
+      if (customId.startsWith('wpnsell_'))   return client.commands.get('강화판매').handleButton(interaction);
+      if (customId.startsWith('atk_'))       return client.commands.get('공격').handleButton(interaction);
+      if (customId.startsWith('bag_'))       return client.commands.get('가방').handleButton(interaction);
+      if (customId.startsWith('shopbox_'))   return client.commands.get('상자').handleButton(interaction);
+      if (customId.startsWith('qbox_'))      return client.commands.get('물음표박스').handleButton(interaction);
+      if (customId === 'shop_open')          return client.commands.get('상점').execute(interaction);
+
       // ── 칭호 강화/리롤 확인 버튼 (상점 collector 폐기 → 일반 버튼 핸들러) ──
       if (customId.startsWith('titlereroll_') || customId.startsWith('titleenhance_')) {
         return require('./src/title-ops').handleButton(interaction);
@@ -744,874 +838,45 @@ client.on('interactionCreate', async interaction => {
 
       // ── 운영기금 셀프 대출 버튼 (대출/상환/신용도) ──
       if (customId.startsWith('bankloan_')) {
-        await handleBankLoanButton(interaction, customId);
+        await require('./src/handlers/admin').handleBankLoanButton(interaction, customId);
         return;
       }
 
       // ──────────────────────────────────────────────
       // 유틸 버튼 (패널 내 가입/잔액/내역)
       // ──────────────────────────────────────────────
-      if (customId === 'util_info') {
-        const user = queries.getUser.get(interaction.user.id);
-        if (!user) {
-          // 계정 없으면 자동 생성
-          queries.createUser.run(interaction.user.id, interaction.user.username);
-          await interaction.reply({
-            content: `✅ **${interaction.user.username}** 계정이 자동 생성되었습니다!\n초기 잔액: **0 P**\n관리자에게 포인트 충전을 요청하세요.`,
-            flags: 64,
-          }).catch(() => {});
-          return;
-        }
-
-        // 잔액 + 최근 배팅 5건
-        const BET_KO    = { player: '플레이어', banker: '뱅커', tie: '타이', player_pair: 'P페어', banker_pair: 'B페어' };
-        const RES_EMOJI = { win: '🏆', lose: '💸', push: '↩️', pending: '⏳' };
-        const bets = queries.getUserHistory.all(interaction.user.id, 5);
-
-        let content = `🧑 **${user.username}**\n💰 잔액: **${user.balance.toLocaleString()} P**`;
-
-        if (bets.length > 0) {
-          const WINNER_KO = { player: '🔵P WIN', banker: '🔴B WIN', tie: '🟢TIE' };
-          const lines = bets.map(b => {
-            const emoji = RES_EMOJI[b.result] || '❓';
-            const roundResult = b.round_winner ? ` [${WINNER_KO[b.round_winner] || b.round_winner}]` : '';
-            let suffix = '';
-            if (b.result === 'win')  suffix = ` → 수익 +${(b.payout - b.amount).toLocaleString()}P`;
-            if (b.result === 'push') suffix = ` → 원금 반환`;
-            if (b.result === 'lose') suffix = ` → 손실 -${b.amount.toLocaleString()}P`;
-            return `${emoji} ${BET_KO[b.bet_type] || b.bet_type} ${b.amount.toLocaleString()}P${roundResult}${suffix}`;
-          });
-          content += `\n\n📋 **최근 배팅 내역**\n${lines.join('\n')}`;
-        } else {
-          content += '\n\n📭 배팅 내역이 없습니다.';
-        }
-
-        await interaction.reply({ content, flags: 64 }).catch(() => {});
-        return;
-      }
+      if (customId === 'util_info') return require('./src/handlers/util-buttons').handle(interaction, handlerCtx);
 
       // ──────────────────────────────────────────────
       // 바카라 배팅 버튼 → 모달
       // ──────────────────────────────────────────────
-      if (customId.startsWith('ctpre_')) {
-        const [ctpact, ctpgame] = customId.split('|');
-        const ctppreset = ctpact.replace('ctpre_', '');
-        const ctpst = crazyPoller.getGameState(ctpgame);
-        if (!ctpst || !ctpst.bettingOpen) { await interaction.reply({ content: '❌ 베팅이 마감되었습니다.', flags: 64 }).catch(() => {}); return; }
-        const ctpuser = queries.getUser.get(interaction.user.id);
-        if (!ctpuser) { await interaction.reply({ content: '❌ 계정이 없습니다.', flags: 64 }).catch(() => {}); return; }
-        const ctplabel = ctppreset === 'bonus' ? '🎁 보너스 4칸' : ctppreset === 'num' ? '🔢 숫자 4칸' : '💎 5·10·보너스 6칸';
-        const ctpmodal = new ModalBuilder().setCustomId('ctpremodal|' + ctppreset + '|' + ctpgame).setTitle('올인 베팅 · ' + ctplabel).addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('amount').setLabel('칸당 베팅 금액 · 잔액 ' + ctpuser.balance.toLocaleString()).setStyle(TextInputStyle.Short).setPlaceholder('각 칸에 이 금액씩 베팅됩니다').setRequired(true)));
-        await interaction.showModal(ctpmodal).catch(() => {});
-        return;
-      }
-      if (customId.startsWith('ctbet_')) {
-        const [ctact, ctgame] = customId.split('|');
-        const ctspot = ctact.replace('ctbet_', '');
-        const ctstate = crazyPoller.getGameState(ctgame);
-        if (!ctstate || !ctstate.bettingOpen) { await interaction.reply({ content: '❌ 베팅이 마감되었습니다.', flags: 64 }).catch(() => {}); return; }
-        const ctuser = queries.getUser.get(interaction.user.id);
-        if (!ctuser) { await interaction.reply({ content: '❌ 계정이 없습니다.', flags: 64 }).catch(() => {}); return; }
-        const ctg = queries.getPragGame.get(ctgame);
-        const ctmodal = new ModalBuilder().setCustomId(`ctmodal|${ctspot}|${ctgame}`).setTitle('🎡 크레이지타임 베팅').addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('amount').setLabel('베팅 금액 · 잔액 ' + ctuser.balance.toLocaleString()).setStyle(TextInputStyle.Short).setPlaceholder((ctg ? ctg.min_bet : 10) + ' ~ ' + (ctg ? ctg.max_bet : 5000000)).setRequired(true)));
-        await interaction.showModal(ctmodal).catch(() => {});
-        return;
-      }
-      if (customId.startsWith('ctbonus_')) {
-        const [ctbact, ctbrid] = customId.split('|');
-        const ctbpp = ctbact.split('_');
-        const ctbseg = ctbpp[1], ctbchoice = ctbpp.slice(2).join('_');
-        const ctbok = crazyPoller.setBonusChoice(interaction.guildId, interaction.user.id, ctbrid, ctbseg, ctbchoice);
-        await interaction.reply({ content: ctbok ? '✅ 선택 완료!' : '❌ 선택 실패 (베팅 없음/마감)', flags: 64 }).catch(() => {});
-        return;
-      }
-      if (customId === 'ctinfo') {
-        const ctig = 'crazy-time-1';
-        const ctist = crazyPoller.getGameState(ctig);
-        const ctirid = ctist ? ctist.currentRound : null;
-        const ctidid = interaction.user.id;
-        const cticur = ctirid ? db.prepare(`SELECT bet_type, amount, bonus_choice FROM prag_bets WHERE game_id = ? AND round_id = ? AND discord_id = ? AND result = 'pending'`).all(ctig, ctirid, ctidid) : [];
-        const ctirec = db.prepare(`SELECT bet_type, amount, result, payout FROM prag_bets WHERE game_id = ? AND discord_id = ? AND result != 'pending' ORDER BY id DESC LIMIT 6`).all(ctig, ctidid);
-        let ctimsg = '🎡 **내 크레이지타임 베팅**';
-        if (cticur.length) ctimsg += '\n\n**⏳ 이번 라운드 (진행 중)**\n' + cticur.map(b => '· ' + b.bet_type + ' ' + b.amount.toLocaleString() + 'P' + (b.bonus_choice ? ' (보너스: ' + b.bonus_choice + ')' : '')).join('\n');
-        else ctimsg += '\n\n이번 라운드 베팅 없음 — 휠 아래 버튼으로 베팅하세요!';
-        if (ctirec.length) ctimsg += '\n\n**📊 최근 결과**\n' + ctirec.map(b => '· ' + b.bet_type + ' ' + b.amount.toLocaleString() + 'P → ' + (b.result === 'win' ? '✅ +' + (b.payout || 0).toLocaleString() + 'P' : '❌ 꽝')).join('\n');
-        await interaction.reply({ content: ctimsg, flags: 64 }).catch(() => {});
-        return;
-      }
-      if (customId === 'ctfair') {
-        await interaction.reply({ content: '🔒 크레이지타임은 라운드마다 서버시드 해시를 공개합니다 (Provably Fair). 라운드 종료 시 시드 공개로 검증돼요.', flags: 64 }).catch(() => {});
-        return;
-      }
+      if (customId.startsWith('ct')) return require('./src/handlers/crazytime-buttons').handle(interaction, handlerCtx);
 
-      if (customId.startsWith('bet_')) {
-        const [action, gameId] = customId.split('|');
-        if (!gameId || gameId === 'idle') return;
-        const betType = action.replace('bet_', '');
-        const state   = poller.getGameState(gameId);
-        if (!state || !state.bettingOpen) { await interaction.reply({ content: '❌ 배팅이 마감되었습니다.', flags: 64 }).catch(() => {}); return; }
-        const user = queries.getUser.get(interaction.user.id);
-        if (!user) { await interaction.reply({ content: '❌ 계정이 없습니다. `/register`로 먼저 가입하세요.', flags: 64 }).catch(() => {}); return; }
-        const game   = queries.getPragGame.get(gameId);
-        const minBet = game ? game.min_bet : 500;
-        const maxBet = game ? game.max_bet : 5000000;
-        const isMain = (betType === 'player' || betType === 'banker' || betType === 'tie');
-        const modal = new ModalBuilder()
-          .setCustomId(`modal|${betType}|${gameId}`)
-          .setTitle(`${BET_TYPE_KO[betType] || betType} 배팅`)
-          .addComponents(new ActionRowBuilder().addComponents(
-            new TextInputBuilder()
-              .setCustomId('amount')
-              .setLabel(isMain ? `쏠 금액(⚡수수료 포함) · 잔액 ${user.balance.toLocaleString()}` : `배팅 금액 (P) · 잔액 ${user.balance.toLocaleString()}`)
-              .setStyle(TextInputStyle.Short)
-              .setPlaceholder(isMain ? `입력액의 2/3가 배팅 (예:750→배팅500) · 잔액껏 쏴도 OK` : `${minBet.toLocaleString()} ~ ${maxBet.toLocaleString()}`)
-              .setRequired(true),
-          ));
-        await interaction.showModal(modal).catch(() => {});
-        return;
-      }
+      if (customId.startsWith('bet_')) return require('./src/handlers/baccarat-bet').handle(interaction, handlerCtx);
 
       // ──────────────────────────────────────────────
       // 블랙잭 버튼
       // ──────────────────────────────────────────────
-      if (customId.startsWith('bj_')) {
-        const [action, gameIdStr] = customId.split('|');
-        const gameId = parseInt(gameIdStr);
-        const game   = queries.getBJGameById.get(gameId);
-        if (!game || game.discord_id !== interaction.user.id) {
-          await interaction.reply({ content: '❌ 본인 게임만 조작할 수 있습니다.', flags: 64 }).catch(() => {});
-          return;
-        }
-        if (game.status !== 'playing') {
-          await interaction.reply({ content: '❌ 이미 종료된 게임입니다.', flags: 64 }).catch(() => {});
-          return;
-        }
-
-        try { await interaction.deferUpdate(); } catch { return; }
-
-        let playerHand = JSON.parse(game.player_hand);
-        let dealerHand = JSON.parse(game.dealer_hand);
-        let deck       = JSON.parse(game.deck);
-        const user     = queries.getUser.get(game.discord_id);
-        let bet        = game.bet;
-
-        const inSplit   = game.split_hand !== null && game.split_hand !== undefined;
-        const activeHnd = inSplit ? (game.active_hand || 0) : -1;
-
-        const splitBtns = () => [new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId(`bj_hit|${gameId}`).setLabel('Hit +1').setStyle(ButtonStyle.Primary),
-          new ButtonBuilder().setCustomId(`bj_stand|${gameId}`).setLabel('Stand 멈춤').setStyle(ButtonStyle.Secondary),
-        )];
-
-        const resolveSplit = async (ph, sh, dh, dk) => {
-          const { hand: dFinal } = dealerPlay(dh, dk);
-          const r1 = resolveGame(ph, dFinal, bet);
-          const r2 = resolveGame(sh, dFinal, bet);
-          // 칭호 게임 배당 보너스 (스플릿 H1/H2 순익 증액)
-          try { const p1 = require('./src/bank').applyPayoutBonus(db, game.discord_id, r1.payout, bet); if (p1 !== r1.payout) r1.payout = p1; } catch (_) {}
-          try { const p2 = require('./src/bank').applyPayoutBonus(db, game.discord_id, r2.payout, bet); if (p2 !== r2.payout) r2.payout = p2; } catch (_) {}
-          if (r1.payout > 0) {
-            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(r1.payout, game.discord_id);
-            if (r1.payout - bet > 0) chargeGameTax(db, queries, game.discord_id, r1.payout - bet);
-            bankSettle(db, queries, r1.payout - bet, '블랙잭 스플릿 정산 (H1)');
-          } else {
-            bankSettle(db, queries, -bet, '블랙잭 스플릿 패배 정산 (H1)');
-          }
-          if (r2.payout > 0) {
-            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(r2.payout, game.discord_id);
-            if (r2.payout - bet > 0) chargeGameTax(db, queries, game.discord_id, r2.payout - bet);
-            bankSettle(db, queries, r2.payout - bet, '블랙잭 스플릿 정산 (H2)');
-          } else {
-            bankSettle(db, queries, -bet, '블랙잭 스플릿 패배 정산 (H2)');
-          }
-          const fu1 = queries.getUser.get(game.discord_id);
-          if (fu1) queries.logTransaction.run(fu1.id, 'blackjack_' + r1.result, r1.payout - bet, fu1.balance, r1.text + ' (H1)', null);
-          const fu2 = queries.getUser.get(game.discord_id);
-          if (fu2) queries.logTransaction.run(fu2.id, 'blackjack_' + r2.result, r2.payout - bet, fu2.balance, r2.text + ' (H2)', null);
-          queries.logGameStat.run(game.discord_id, 'blackjack', r1.result, bet, r1.payout);
-          queries.logGameStat.run(game.discord_id, 'blackjack', r2.result, bet, r2.payout);
-          queries.updateBJGameSplit.run(
-            JSON.stringify(ph), JSON.stringify(dFinal), JSON.stringify(dk),
-            'done', game.message_id, JSON.stringify(sh), 0, gameId
-          );
-          const fu3 = queries.getUser.get(game.discord_id);
-          const resBuf = drawBlackjackCanvas({ bgId: game.discord_id,
-            phase: 'result', playerHand: ph, dealerHand: dFinal,
-            playerScore: handValue(ph), dealerScore: handValue(dFinal),
-            bet, balance: fu3 ? fu3.balance : 0,
-            result: r1.result, resultText: r1.text,
-            splitHand: sh, splitScore: handValue(sh),
-            splitResult: r2.result, splitResultText: r2.text,
-            activeHand: -1,
-          });
-          await interaction.editReply({ files: [new AttachmentBuilder(resBuf, { name: 'blackjack.png' })], embeds: [], components: [] }).catch(() => {});
-        };
-
-        // ════ SPLIT ════
-        if (action === 'bj_split') {
-          if (!user || user.balance < bet) {
-            await interaction.followUp({ content: '❌ 스플릿 추가 베팅 잔액 부족', flags: 64 }).catch(() => {});
-            return;
-          }
-          db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(bet, game.discord_id);
-          const hand1     = [playerHand[0], deck.pop()];
-          const splitHand = [playerHand[1], deck.pop()];
-          queries.updateBJGameSplit.run(
-            JSON.stringify(hand1), JSON.stringify(dealerHand), JSON.stringify(deck),
-            'playing', game.message_id, JSON.stringify(splitHand), 0, gameId
-          );
-          const cu = queries.getUser.get(game.discord_id);
-          const sBuf = drawBlackjackCanvas({ bgId: game.discord_id,
-            phase: 'playing', playerHand: hand1, dealerHand,
-            playerScore: handValue(hand1), dealerScore: handValue(dealerHand),
-            bet, balance: cu ? cu.balance : 0,
-            splitHand, splitScore: handValue(splitHand), activeHand: 0,
-          });
-          await interaction.editReply({ files: [new AttachmentBuilder(sBuf, { name: 'blackjack.png' })], embeds: [], components: splitBtns() }).catch(() => {});
-          return;
-        }
-
-        // ════ HIT ════
-        if (action === 'bj_hit') {
-          if (inSplit) {
-            if (activeHnd === 0) {
-              playerHand.push(deck.pop());
-              const sh = JSON.parse(game.split_hand);
-              const done1 = isBust(playerHand) || handValue(playerHand) === 21;
-              if (done1) {
-                queries.updateBJGameSplit.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'playing', game.message_id, JSON.stringify(sh), 1, gameId);
-                const cu = queries.getUser.get(game.discord_id);
-                const b = drawBlackjackCanvas({ bgId: game.discord_id,
-                  phase: 'playing', playerHand, dealerHand,
-                  playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
-                  bet, balance: cu ? cu.balance : 0,
-                  splitHand: sh, splitScore: handValue(sh), activeHand: 1,
-                });
-                await interaction.editReply({ files: [new AttachmentBuilder(b, { name: 'blackjack.png' })], embeds: [], components: splitBtns() }).catch(() => {});
-              } else {
-                queries.updateBJGameSplit.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'playing', game.message_id, JSON.stringify(sh), 0, gameId);
-                const cu = queries.getUser.get(game.discord_id);
-                const b = drawBlackjackCanvas({ bgId: game.discord_id,
-                  phase: 'playing', playerHand, dealerHand,
-                  playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
-                  bet, balance: cu ? cu.balance : 0,
-                  splitHand: sh, splitScore: handValue(sh), activeHand: 0,
-                });
-                await interaction.editReply({ files: [new AttachmentBuilder(b, { name: 'blackjack.png' })], embeds: [], components: splitBtns() }).catch(() => {});
-              }
-              return;
-            }
-            let sh = JSON.parse(game.split_hand);
-            sh.push(deck.pop());
-            if (isBust(sh) || handValue(sh) === 21) {
-              await resolveSplit(playerHand, sh, dealerHand, deck);
-            } else {
-              queries.updateBJGameSplit.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'playing', game.message_id, JSON.stringify(sh), 1, gameId);
-              const cu = queries.getUser.get(game.discord_id);
-              const b = drawBlackjackCanvas({ bgId: game.discord_id,
-                phase: 'playing', playerHand, dealerHand,
-                playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
-                bet, balance: cu ? cu.balance : 0,
-                splitHand: sh, splitScore: handValue(sh), activeHand: 1,
-              });
-              await interaction.editReply({ files: [new AttachmentBuilder(b, { name: 'blackjack.png' })], embeds: [], components: splitBtns() }).catch(() => {});
-            }
-            return;
-          }
-          playerHand.push(deck.pop());
-          if (isBust(playerHand)) {
-            queries.updateBJGame.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'bust', game.message_id, gameId);
-            bankSettle(db, queries, -bet, '블랙잭 버스트 패배 정산');
-            if (user) queries.logTransaction.run(user.id, 'blackjack_bust', -bet, user.balance, '블랙잭 버스트', null);
-            queries.logGameStat.run(game.discord_id, 'blackjack', 'bust', bet, 0);
-            {
-              const bustBuf = drawBlackjackCanvas({ bgId: game.discord_id,
-                phase: 'bust', playerHand, dealerHand,
-                playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
-                bet: game.bet, balance: user ? user.balance : 0,
-                result: 'bust', resultText: '💥 BUST!',
-              });
-              await interaction.editReply({ files: [new AttachmentBuilder(bustBuf, { name: 'blackjack.png' })], embeds: [], components: [] }).catch(() => {});
-            }
-            return;
-          }
-          const currentUser = queries.getUser.get(game.discord_id);
-          const canDouble   = currentUser && currentUser.balance >= bet;
-          const rows = [new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId(`bj_hit|${gameId}`).setLabel('Hit +1').setStyle(ButtonStyle.Primary),
-            new ButtonBuilder().setCustomId(`bj_stand|${gameId}`).setLabel('Stand 멈춤').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId(`bj_double|${gameId}`).setLabel('Double 2배').setStyle(ButtonStyle.Danger).setDisabled(!canDouble),
-          )];
-          queries.updateBJGame.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'playing', game.message_id, gameId);
-          {
-            const playBuf = drawBlackjackCanvas({ bgId: game.discord_id,
-              phase: 'playing', playerHand, dealerHand,
-              playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
-              bet: game.bet, balance: currentUser ? currentUser.balance : 0,
-            });
-            await interaction.editReply({ files: [new AttachmentBuilder(playBuf, { name: 'blackjack.png' })], embeds: [], components: rows }).catch(() => {});
-          }
-          return;
-        }
-
-        // ════ DOUBLE ════
-        if (action === 'bj_double') {
-          if (inSplit) {
-            await interaction.followUp({ content: '❌ 스플릿 진행 중에는 더블다운 불가', flags: 64 }).catch(() => {});
-            return;
-          }
-          if (!user || user.balance < bet) {
-            await interaction.followUp({ content: '❌ 잔액 부족으로 더블 불가', flags: 64 }).catch(() => {});
-            return;
-          }
-          db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(bet, game.discord_id);
-          bet = bet * 2;
-          playerHand.push(deck.pop());
-          const dealerResult = dealerPlay(dealerHand, deck);
-          dealerHand = dealerResult.hand; deck = dealerResult.deck;
-        }
-
-        // ════ STAND / DOUBLE 결과 ════
-        if (action === 'bj_stand' || action === 'bj_double') {
-          if (inSplit && action === 'bj_stand') {
-            if (activeHnd === 0) {
-              const sh = JSON.parse(game.split_hand);
-              queries.updateBJGameSplit.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), 'playing', game.message_id, JSON.stringify(sh), 1, gameId);
-              const cu = queries.getUser.get(game.discord_id);
-              const b = drawBlackjackCanvas({ bgId: game.discord_id,
-                phase: 'playing', playerHand, dealerHand,
-                playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
-                bet, balance: cu ? cu.balance : 0,
-                splitHand: sh, splitScore: handValue(sh), activeHand: 1,
-              });
-              await interaction.editReply({ files: [new AttachmentBuilder(b, { name: 'blackjack.png' })], embeds: [], components: splitBtns() }).catch(() => {});
-              return;
-            }
-            const sh = JSON.parse(game.split_hand);
-            await resolveSplit(playerHand, sh, dealerHand, deck);
-            return;
-          }
-          if (action === 'bj_stand') {
-            const dr = dealerPlay(dealerHand, deck);
-            dealerHand = dr.hand; deck = dr.deck;
-          }
-          const { result, payout, text } = resolveGame(playerHand, dealerHand, action === 'bj_double' ? bet : game.bet);
-          const bjBet = action === 'bj_double' ? bet : game.bet;
-          const payBj = require('./src/bank').applyPayoutBonus(db, game.discord_id, payout, bjBet); // 칭호 게임 배당 보너스
-          if (payBj > 0) {
-            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(payBj, game.discord_id);
-            if (payBj - bjBet > 0) chargeGameTax(db, queries, game.discord_id, payBj - bjBet);
-            bankSettle(db, queries, payBj - bjBet, '블랙잭 정산'); // push는 net=0 no-op
-          } else {
-            bankSettle(db, queries, -bjBet, '블랙잭 패배 정산');
-          }
-          const finalUser = queries.getUser.get(game.discord_id);
-          if (finalUser) {
-            const netChange = payBj - bjBet;
-            queries.logTransaction.run(finalUser.id, 'blackjack_' + result, netChange, finalUser.balance, text, null);
-          }
-          queries.logGameStat.run(game.discord_id, 'blackjack', result, game.bet, payBj);
-          queries.updateBJGame.run(JSON.stringify(playerHand), JSON.stringify(dealerHand), JSON.stringify(deck), result, game.message_id, gameId);
-          {
-            const gLabel = payBj > bjBet ? require('./src/bank').titleGameLabel(db, game.discord_id) : '';
-            const resBuf = drawBlackjackCanvas({ bgId: game.discord_id,
-              phase: result === 'bust' ? 'bust' : 'result',
-              playerHand, dealerHand,
-              playerScore: handValue(playerHand), dealerScore: handValue(dealerHand),
-              bet: action === 'bj_double' ? bet : game.bet,
-              balance: finalUser ? finalUser.balance : 0,
-              result, resultText: text,
-            });
-            await interaction.editReply({ content: gLabel || undefined, files: [new AttachmentBuilder(resBuf, { name: 'blackjack.png' })], embeds: [], components: [] }).catch(() => {});
-          }
-          return;
-        }
-      }
+      if (customId.startsWith('bj_')) return require('./src/handlers/blackjack-buttons').handle(interaction, handlerCtx);
 
       // ──────────────────────────────────────────────
       // 카지노 홀덤 버튼 (Call / Fold)
       // ──────────────────────────────────────────────
-      if (customId.startsWith('holdem_')) {
-        const BANK_BOT_ID = '1504131193157849118';
-        const [action, gameIdStr] = customId.split('|');
-        const gameId = parseInt(gameIdStr);
-        const game   = queries.getHoldemGameById.get(gameId);
-        if (!game || game.discord_id !== interaction.user.id) {
-          await interaction.reply({ content: '❌ 본인 게임만 조작할 수 있습니다.', flags: 64 }).catch(() => {});
-          return;
-        }
-        if (game.status !== 'await_call') {
-          await interaction.reply({ content: '❌ 이미 종료된 게임입니다.', flags: 64 }).catch(() => {});
-          return;
-        }
-        try { await interaction.deferUpdate(); } catch { return; }
-
-        const playerHole = JSON.parse(game.player_hand);
-        const dealerHole = JSON.parse(game.dealer_hand);
-        const community  = JSON.parse(game.community);
-        const called     = (action === 'holdem_call');
-
-        // Call 시 추가 베팅(Ante×2) 차감
-        if (called) {
-          const callBet = game.ante * 2;
-          const u2 = queries.getUser.get(game.discord_id);
-          if (!u2 || u2.balance < callBet) {
-            await interaction.followUp({ content: '❌ Call 추가 베팅(' + callBet.toLocaleString() + 'P) 잔액이 부족합니다. Fold 해주세요.', flags: 64 }).catch(() => {});
-            return;
-          }
-          db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(callBet, game.discord_id, callBet);
-        }
-
-        const r = holdem.resolve({ ante: game.ante, aa: game.aa, called, playerHole, dealerHole, community });
-        // 칭호 게임 배당 보너스 — 순익 증액 (payout/net 동시 갱신)
-        try { const bp = require('./src/bank').applyPayoutBonus(db, game.discord_id, r.payout, r.staked); if (bp !== r.payout) { r.payout = bp; r.net = bp - r.staked; } } catch (_) {}
-
-        // 정산: payout 지급 + 운영기금(BANK) net 역방향 (총량중립)
-        if (r.payout > 0) {
-          db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(r.payout, game.discord_id);
-        }
-        db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(r.net, BANK_BOT_ID);
-
-        const gameResult = (r.outcome === 'win' || r.outcome === 'no_qualify') ? 'win' : (r.outcome === 'push' ? 'push' : 'lose');
-        const line = holdem.resultLine(r);
-        const finalUser = queries.getUser.get(game.discord_id);
-        if (finalUser) queries.logTransaction.run(finalUser.id, 'holdem_' + r.outcome, r.net, finalUser.balance, line, null);
-        queries.logGameStat.run(game.discord_id, 'casino_holdem', gameResult, game.ante, r.payout);
-        queries.updateHoldemGame.run('done', game.message_id, gameId);
-
-        const buf = drawHoldemCanvas({ bgId: game.discord_id,
-          phase: 'result', playerHole, dealerHole, community,
-          ante: game.ante, call: called ? game.ante * 2 : 0, aa: game.aa,
-          balance: finalUser ? finalUser.balance : 0,
-          outcome: r.outcome, resultText: line,
-          playerName: r.playerName, dealerName: r.dealerName, dealerQual: r.dealerQual,
-          aaName: r.aaName, aaWin: r.aaWin, aaMult: r.aaMult, net: r.net, tieNote: r.tieNote,
-        });
-        const gLabelH = r.net > 0 ? require('./src/bank').titleGameLabel(db, game.discord_id) : '';
-        await interaction.editReply({ content: gLabelH || undefined, files: [new AttachmentBuilder(buf, { name: 'holdem.png' })], embeds: [], components: [] }).catch(() => {});
-        return;
-      }
+      if (customId.startsWith('holdem_')) return require('./src/handlers/holdem-buttons').handle(interaction, handlerCtx);
 
       // ──────────────────────────────────────────────
       // 가위바위보 버튼
       // ──────────────────────────────────────────────
-      if (customId.startsWith('rps_')) {
-        const [action, gameIdStr] = customId.split('|');
-        const gameId = parseInt(gameIdStr);
-        const rpsGame = queries.getRPSGame.get(gameId);
-        if (!rpsGame) { await interaction.reply({ content: '❌ 게임을 찾을 수 없습니다.', flags: 64 }).catch(() => {}); return; }
-
-        // 취소 (도전자 본인만)
-        if (action === 'rps_cancel') {
-          if (interaction.user.id !== rpsGame.challenger_id) {
-            await interaction.reply({ content: '❌ 도전자 본인만 취소할 수 있습니다.', flags: 64 }).catch(() => {}); return;
-          }
-          if (rpsGame.status !== 'pending') {
-            await interaction.reply({ content: '❌ 이미 수락된 게임은 취소할 수 없습니다.', flags: 64 }).catch(() => {}); return;
-          }
-          queries.updateRPSGame.run(null, null, 'cancelled', null, rpsGame.message_id, gameId);
-          db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.challenger_id);
-          {
-            const oCancelUser = await interaction.client.users.fetch(rpsGame.opponent_id).catch(() => null);
-            const cancelBuf = drawRpsCanvas({ bgId: OG.pickBg(rpsGame.challenger_id, rpsGame.opponent_id),
-              phase: 'result', winner: 'draw',
-              challengerName: interaction.user.username,
-              opponentName: oCancelUser?.username || rpsGame.opponent_id,
-              bet: rpsGame.bet,
-            });
-            await interaction.update({ content: '🚫 도전자가 취소했습니다. 베팅금 반환.', files: [new AttachmentBuilder(cancelBuf, { name: 'rps.png' })], embeds: [], components: [] }).catch(() => {});
-          }
-          return;
-        }
-
-        // 수락/거절
-        if (action === 'rps_accept' || action === 'rps_reject') {
-          if (rpsGame.opponent_id === client.user.id) {
-            await interaction.reply({ content: '❌ 봇 대전에는 수락/거절이 없습니다.', flags: 64 }).catch(() => {}); return;
-          }
-          if (interaction.user.id !== rpsGame.opponent_id) {
-            await interaction.reply({ content: '❌ 도전 대상이 아닙니다.', flags: 64 }).catch(() => {}); return;
-          }
-          if (rpsGame.status !== 'pending') { await interaction.reply({ content: '❌ 이미 처리된 게임입니다.', flags: 64 }).catch(() => {}); return; }
-
-          if (action === 'rps_reject') {
-            queries.updateRPSGame.run(null, null, 'cancelled', null, rpsGame.message_id, gameId);
-            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.challenger_id);
-            {
-              const cUserR = await interaction.client.users.fetch(rpsGame.challenger_id).catch(() => null);
-              const rejectBuf = drawRpsCanvas({ bgId: OG.pickBg(rpsGame.challenger_id, rpsGame.opponent_id),
-                phase: 'result', winner: 'draw',
-                challengerName: cUserR?.username || rpsGame.challenger_id,
-                opponentName: interaction.user.username,
-                bet: rpsGame.bet,
-              });
-              await interaction.update({ files: [new AttachmentBuilder(rejectBuf, { name: 'rps.png' })], embeds: [], components: [] }).catch(() => {});
-            }
-            return;
-          }
-
-          // 수락: 상대방 잔액 차감 + 선택 버튼 표시
-          const oUser = queries.getUser.get(rpsGame.opponent_id);
-          if (!oUser || oUser.balance < rpsGame.bet) {
-            await interaction.reply({ content: '❌ 잔액이 부족합니다.', flags: 64 }).catch(() => {}); return;
-          }
-          db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(rpsGame.bet, rpsGame.opponent_id, rpsGame.bet);
-          queries.updateRPSGame.run(null, null, 'playing', null, rpsGame.message_id, gameId);
-
-          const choiceRow = new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId(`rps_choose|${gameId}|scissors`).setLabel('✂️ 가위').setStyle(ButtonStyle.Primary),
-            new ButtonBuilder().setCustomId(`rps_choose|${gameId}|rock`).setLabel('🪨 바위').setStyle(ButtonStyle.Primary),
-            new ButtonBuilder().setCustomId(`rps_choose|${gameId}|paper`).setLabel('📄 보').setStyle(ButtonStyle.Primary),
-          );
-          {
-            const cUserA = await interaction.client.users.fetch(rpsGame.challenger_id).catch(() => null);
-            const playBuf = drawRpsCanvas({ bgId: OG.pickBg(rpsGame.challenger_id, rpsGame.opponent_id),
-              phase: 'playing',
-              challengerName: cUserA?.username || rpsGame.challenger_id,
-              opponentName: interaction.user.username,
-              bet: rpsGame.bet,
-            });
-            await interaction.update({ files: [new AttachmentBuilder(playBuf, { name: 'rps.png' })], embeds: [], components: [choiceRow] }).catch(() => {});
-          }
-          return;
-        }
-
-        // 선택
-        if (action === 'rps_choose') {
-          const [, , choice] = customId.split('|');
-          const isChallenger = interaction.user.id === rpsGame.challenger_id;
-          const isOpponent   = interaction.user.id === rpsGame.opponent_id;
-          if (!isChallenger && !isOpponent) {
-            await interaction.reply({ content: '❌ 이 게임의 참가자가 아닙니다.', flags: 64 }).catch(() => {}); return;
-          }
-          if (rpsGame.status !== 'playing') { await interaction.reply({ content: '❌ 이미 종료된 게임입니다.', flags: 64 }).catch(() => {}); return; }
-
-          // ── 봇 대전 즉시 처리 ─────────────────────────────
-          if (rpsGame.opponent_id === client.user.id) {
-            if (!isChallenger) {
-              await interaction.reply({ content: '❌ 봇 대전 게임입니다.', flags: 64 }).catch(() => {}); return;
-            }
-            const rec = db.prepare("UPDATE rps_games SET challenger_choice = ? WHERE id = ? AND status = 'playing' AND challenger_choice IS NULL").run(choice, gameId);
-            if (rec.changes === 0) {
-              await interaction.reply({ content: '✅ 이미 선택했습니다.', flags: 64 }).catch(() => {}); return;
-            }
-
-            // 봇 손 = 1 nonce (유저가 손 낸 뒤 봇 손 확정 → commit-reveal)
-            const rpsFair = fairness.draw(rpsGame.challenger_id);
-            const BOT_CHOICES = ['rock', 'scissors', 'paper'];
-            const botChoice = BOT_CHOICES[Math.floor(rpsFair.rng() * BOT_CHOICES.length)];
-            const BANK_BOT_ID = '1504131193157849118';
-
-            const claim = db.prepare("UPDATE rps_games SET status = 'revealing' WHERE id = ? AND status = 'playing'").run(gameId);
-            if (claim.changes === 0) { await interaction.deferUpdate().catch(() => {}); return; }
-
-            const outcome = rpsWinner(choice, botChoice); // a=유저승, b=봇승, draw
-            if (outcome === 'a') {
-              // 유저 승리: 2배 지급, 추가분은 운영기금에서
-              db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet * 2, rpsGame.challenger_id);
-              db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ?').run(rpsGame.bet, BANK_BOT_ID);
-              chargeGameTax(db, queries, rpsGame.challenger_id, rpsGame.bet);
-              const wUser = queries.getUser.get(rpsGame.challenger_id);
-              if (wUser) queries.logTransaction.run(wUser.id, 'rps_win', rpsGame.bet, wUser.balance, '가위바위보 봇 승리', null);
-              queries.logGameStat.run(rpsGame.challenger_id, 'rps', 'win', rpsGame.bet, rpsGame.bet * 2);
-            } else if (outcome === 'b') {
-              // 봇 승리: 유저 베팅금 운영기금으로
-              db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, BANK_BOT_ID);
-              const lUser = queries.getUser.get(rpsGame.challenger_id);
-              if (lUser) queries.logTransaction.run(lUser.id, 'rps_lose', -rpsGame.bet, lUser.balance, '가위바위보 봇 패배', null);
-              queries.logGameStat.run(rpsGame.challenger_id, 'rps', 'lose', rpsGame.bet, 0);
-            } else {
-              // 무승부: 환불
-              db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.challenger_id);
-              queries.logGameStat.run(rpsGame.challenger_id, 'rps', 'draw', rpsGame.bet, rpsGame.bet);
-            }
-            db.prepare("UPDATE rps_games SET challenger_choice = ?, opponent_choice = ?, status = 'done', winner_id = ? WHERE id = ?")
-              .run(choice, botChoice, outcome === 'a' ? rpsGame.challenger_id : null, gameId);
-
-            await interaction.update({ content: '🥁 가위… 바위… 보! **3초 후 결과 공개** ⏳', embeds: [], components: [] }).catch(() => {});
-            setTimeout(async () => {
-              try {
-                const cUserBot = await interaction.client.users.fetch(rpsGame.challenger_id).catch(() => null);
-                const resultBuf = drawRpsCanvas({ bgId: OG.pickBg(rpsGame.challenger_id, rpsGame.opponent_id),
-                  phase: 'result',
-                  challengerName: cUserBot?.username || rpsGame.challenger_id,
-                  opponentName:   interaction.client.user.username,
-                  bet: rpsGame.bet,
-                  challengerChoice: choice,
-                  opponentChoice:   botChoice,
-                  winner: outcome === 'draw' ? 'draw' : outcome === 'a' ? 'challenger' : 'opponent',
-                });
-                await interaction.editReply({ content: fairness.footer(rpsFair), files: [new AttachmentBuilder(resultBuf, { name: 'rps.png' })], attachments: [], embeds: [], components: [] }).catch(() => {});
-              } catch (e) {
-                console.error('[RPS] 봇 결과 공개 실패:', e.message);
-              }
-            }, 3000);
-            return;
-          }
-          // ─────────────────────────────────────────────────
-
-          // 내 선택만 원자적으로 기록 (동시 클릭 시 상대 선택 덮어쓰기/중복 방지)
-          const rec = isChallenger
-            ? db.prepare("UPDATE rps_games SET challenger_choice = ? WHERE id = ? AND status = 'playing' AND challenger_choice IS NULL").run(choice, gameId)
-            : db.prepare("UPDATE rps_games SET opponent_choice = ? WHERE id = ? AND status = 'playing' AND opponent_choice IS NULL").run(choice, gameId);
-          if (rec.changes === 0) {
-            await interaction.reply({ content: '✅ 이미 선택했습니다. 상대를 기다리는 중...', flags: 64 }).catch(() => {}); return;
-          }
-
-          const fresh   = queries.getRPSGame.get(gameId);
-          const cChoice = fresh.challenger_choice;
-          const oChoice = fresh.opponent_choice;
-
-          // 아직 한 명만 선택 → 메인 메시지는 그대로, 본인에게만 안내 (경쟁 편집 방지)
-          if (!cChoice || !oChoice) {
-            await interaction.deferUpdate().catch(() => {});
-            await interaction.followUp({ content: '✅ 선택 완료! 상대방을 기다리는 중...', flags: 64 }).catch(() => {});
-            return;
-          }
-
-          // 둘 다 선택 → 공개 권한을 원자적으로 클레임 (단 하나의 핸들러만 정산/공개)
-          const claim = db.prepare("UPDATE rps_games SET status = 'revealing' WHERE id = ? AND status = 'playing'").run(gameId);
-          if (claim.changes === 0) { await interaction.deferUpdate().catch(() => {}); return; }
-
-          // 즉시 정산 + done 기록 (재시작 안전) — 시각적 공개만 3초 뒤
-          const outcome  = rpsWinner(cChoice, oChoice);
-          const winnerId = outcome === 'a' ? rpsGame.challenger_id : outcome === 'b' ? rpsGame.opponent_id : null;
-          const prize    = rpsGame.bet * 2;
-          if (winnerId) {
-            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(prize, winnerId);
-            chargeGameTax(db, queries, winnerId, rpsGame.bet);
-            const wUser = queries.getUser.get(winnerId);
-            const loserId = winnerId === rpsGame.challenger_id ? rpsGame.opponent_id : rpsGame.challenger_id;
-            const lUser  = queries.getUser.get(loserId);
-            if (wUser) queries.logTransaction.run(wUser.id, 'rps_win', rpsGame.bet, wUser.balance, '가위바위보 승리', null);
-            if (lUser) queries.logTransaction.run(lUser.id, 'rps_lose', -rpsGame.bet, lUser.balance, '가위바위보 패배', null);
-            queries.logGameStat.run(rpsGame.challenger_id, 'rps', winnerId === rpsGame.challenger_id ? 'win' : 'lose', rpsGame.bet, winnerId === rpsGame.challenger_id ? prize : 0);
-            queries.logGameStat.run(rpsGame.opponent_id,   'rps', winnerId === rpsGame.opponent_id   ? 'win' : 'lose', rpsGame.bet, winnerId === rpsGame.opponent_id   ? prize : 0);
-          } else {
-            // 무승부 — 반환
-            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.challenger_id);
-            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(rpsGame.bet, rpsGame.opponent_id);
-            queries.logGameStat.run(rpsGame.challenger_id, 'rps', 'draw', rpsGame.bet, rpsGame.bet);
-            queries.logGameStat.run(rpsGame.opponent_id,   'rps', 'draw', rpsGame.bet, rpsGame.bet);
-          }
-          db.prepare("UPDATE rps_games SET challenger_choice = ?, opponent_choice = ?, status = 'done', winner_id = ? WHERE id = ?").run(cChoice, oChoice, winnerId, gameId);
-
-          // 3초 서스펜스 후 결과 공개
-          await interaction.update({ content: '🥁 가위… 바위… 보! **3초 후 결과 공개** ⏳', embeds: [], components: [] }).catch(() => {});
-          setTimeout(async () => {
-            try {
-              const cUserR2 = await interaction.client.users.fetch(rpsGame.challenger_id).catch(() => null);
-              const oUserR2 = await interaction.client.users.fetch(rpsGame.opponent_id).catch(() => null);
-              const resultBuf = drawRpsCanvas({ bgId: OG.pickBg(rpsGame.challenger_id, rpsGame.opponent_id),
-                phase: 'result',
-                challengerName: cUserR2?.username || rpsGame.challenger_id,
-                opponentName:   oUserR2?.username || rpsGame.opponent_id,
-                bet: rpsGame.bet,
-                challengerChoice: cChoice,
-                opponentChoice:   oChoice,
-                winner: outcome === 'draw' ? 'draw' : outcome === 'a' ? 'challenger' : 'opponent',
-              });
-              await interaction.editReply({ content: '', files: [new AttachmentBuilder(resultBuf, { name: 'rps.png' })], attachments: [], embeds: [], components: [] }).catch(() => {});
-            } catch (e) {
-              console.error('[RPS] 결과 공개 실패:', e.message);
-            }
-          }, 3000);
-          return;
-        }
-      }
+      if (customId.startsWith('rps_')) return require('./src/handlers/rps-buttons').handle(interaction, handlerCtx);
 
       // ──────────────────────────────────────────────
       // 대출 승인 / 거절 버튼
       // ──────────────────────────────────────────────
-      if (customId.startsWith('loan_')) {
-        const [action, loanIdStr] = customId.split('|');
-        const loanId = parseInt(loanIdStr);
-        const loan   = queries.getLoan.get(loanId);
-
-        if (!loan) {
-          await interaction.reply({ content: '❌ 대출을 찾을 수 없습니다.', flags: 64 }).catch(() => {}); return;
-        }
-        if (loan.status !== 'pending') {
-          await interaction.reply({ content: '❌ 이미 처리된 대출입니다.', flags: 64 }).catch(() => {}); return;
-        }
-
-        const userId   = interaction.user.id;
-        const isOwner  = (userId === OWNER_ID || userId === '1513191828629884981');
-        const isAdmin  = interaction.member?.permissions.has('Administrator');
-        const isLender   = loan.lender_id && loan.lender_id === userId;
-        const isBorrower = loan.borrower_id === userId;
-
-        if (!isOwner && !isAdmin && !isLender && !isBorrower) {
-          const who = loan.lender_id ? `<@${loan.lender_id}>님(대출자) 또는 ` : '';
-          await interaction.reply({ content: `❌ ${who}관리자만 승인/거절할 수 있습니다.`, flags: 64 }).catch(() => {}); return;
-        }
-
-        try { await interaction.deferUpdate(); } catch { return; }
-
-        if (action === 'loan_approve') {
-          // 대출 승인은 대출자(lender)/관리자/오너만 — 신청 본인(borrower)의 자가승인 차단
-          if (isBorrower && !isLender && !isAdmin && !isOwner) {
-            await interaction.followUp({ content: '❌ 본인이 신청한 대출은 스스로 승인할 수 없습니다. 대출자(빌려주는 쪽) 또는 관리자가 승인해야 합니다.', flags: 64 }).catch(() => {}); return;
-          }
-          const { ok, msg } = approveLoan(loanId);
-          if (!ok) {
-            await interaction.followUp({ content: `❌ ${msg}`, flags: 64 }).catch(() => {}); return;
-          }
-          const embed = new EmbedBuilder()
-            .setColor(0x22c55e)
-            .setTitle('💳 대출 승인됨')
-            .setDescription(`<@${userId}>님이 승인했습니다. <@${loan.borrower_id}>님에게 **${loan.principal.toLocaleString()}P** 지급 완료!`)
-            .addFields(
-              { name: '대출 ID', value: `#${loanId}`, inline: true },
-              { name: '금액',    value: `${loan.principal.toLocaleString()}P`, inline: true },
-              { name: '상태',    value: '✅ 승인됨', inline: true },
-            ).setTimestamp();
-          await interaction.editReply({ embeds: [embed], components: [] }).catch(() => {});
-        }
-
-        if (action === 'loan_reject') {
-          queries.updateLoanStatus.run('cancelled', loanId);
-          const embed = new EmbedBuilder()
-            .setColor(0xef4444)
-            .setTitle('💳 대출 거절됨')
-            .setDescription(`<@${userId}>님이 거절했습니다.`)
-            .addFields(
-              { name: '대출 ID', value: `#${loanId}`, inline: true },
-              { name: '금액',    value: `${loan.principal.toLocaleString()}P`, inline: true },
-              { name: '상태',    value: '⛔ 거절됨', inline: true },
-            ).setTimestamp();
-          await interaction.editReply({ embeds: [embed], components: [] }).catch(() => {});
-        }
-
-        // ── 대출 제의 수락 (차용인이 수락) ──
-        if (action === 'loan_accept') {
-          if (loan.borrower_id !== userId) {
-            await interaction.followUp({ content: '❌ 대출 제의를 받은 본인만 수락할 수 있습니다.', flags: 64 }).catch(() => {}); return;
-          }
-          const { ok, msg, payout, frontFee } = approveLoan(loanId);
-          if (!ok) {
-            await interaction.followUp({ content: `❌ ${msg}`, flags: 64 }).catch(() => {}); return;
-          }
-          const actualPayout = payout  ?? loan.principal;
-          const actualFee    = frontFee ?? 0;
-          const embedFields  = [
-            { name: '대출 ID',   value: `#${loanId}`,                              inline: true },
-            { name: '대출 원금', value: `${loan.principal.toLocaleString()}P`,      inline: true },
-            { name: '상태',      value: '✅ 수락됨',                                inline: true },
-          ];
-          if (actualFee > 0) {
-            embedFields.push({ name: '선이자 (운영기금)', value: `${actualFee.toLocaleString()}P`, inline: true });
-            embedFields.push({ name: '실수령액',          value: `**${actualPayout.toLocaleString()}P**`, inline: true });
-          }
-          const embed = new EmbedBuilder()
-            .setColor(0x22c55e)
-            .setTitle('💳 대출 제의 수락됨')
-            .setDescription(`<@${userId}>님이 수락했습니다. **${actualPayout.toLocaleString()}P** 지급 완료!`)
-            .addFields(...embedFields)
-            .setTimestamp();
-          await interaction.editReply({ embeds: [embed], components: [] }).catch(() => {});
-        }
-
-        // ── 대출 제의 거절 (차용인이 거절 → 대출자에게 반환) ──
-        if (action === 'loan_decline') {
-          const isBorrower = loan.borrower_id === userId;
-          if (!isBorrower && !isOwner && !isAdmin) {
-            await interaction.followUp({ content: '❌ 제의를 받은 본인 또는 관리자만 거절할 수 있습니다.', flags: 64 }).catch(() => {}); return;
-          }
-          queries.updateLoanStatus.run('cancelled', loanId);
-          // 대출자에게 예치금 반환
-          if (loan.lender_id) {
-            db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(loan.principal, loan.lender_id);
-            const lender = queries.getUser.get(loan.lender_id);
-            if (lender) queries.logTransaction.run(lender.id, 'loan_offer_refund', loan.principal, lender.balance, `대출 제의 거절 — 반환 (ID:${loanId})`, `loan_${loanId}`);
-          }
-          const embed = new EmbedBuilder()
-            .setColor(0xef4444)
-            .setTitle('💳 대출 제의 거절됨')
-            .setDescription(`<@${userId}>님이 거절했습니다. 예치금이 반환되었습니다.`)
-            .addFields(
-              { name: '대출 ID', value: `#${loanId}`, inline: true },
-              { name: '금액',    value: `${loan.principal.toLocaleString()}P`, inline: true },
-              { name: '상태',    value: '⛔ 거절됨', inline: true },
-            ).setTimestamp();
-          await interaction.editReply({ embeds: [embed], components: [] }).catch(() => {});
-        }
-        return;
-      }
+      if (customId.startsWith('loan_')) return require('./src/handlers/loan-buttons').handle(interaction, handlerCtx);
       // ──────────────────────────────────────────────
       // 로또 버튼
       // ──────────────────────────────────────────────
-      if (customId.startsWith('scratch_reveal|')) {
-        const ticketOwnerId = customId.split('|')[1];
-        if (interaction.user.id !== ticketOwnerId) {
-          await interaction.reply({ content: '❌ 본인 복권만 긁을 수 있습니다.', flags: 64 }).catch(() => {});
-          return;
-        }
-        try { await interaction.deferUpdate(); } catch { return; }
-
-        const scratchCmd = client.commands.get('로또');
-        const ticketRow = queries.getScratchTicket.get(ticketOwnerId);
-
-        if (!ticketRow) {
-          await interaction.editReply({ content: '⏰ 복권이 만료됐거나 이미 긁었습니다.', components: [], embeds: [] }).catch(() => {});
-          return;
-        }
-
-        queries.deleteScratchTicket.run(ticketOwnerId);
-        const bet = ticketRow.bet;
-        const parsed = JSON.parse(ticketRow.symbols);
-        // 신규 포맷: 티켓 배열 [[s,s,s],...] / 레거시: 단일 티켓 [s,s,s]
-        const tickets = Array.isArray(parsed[0]) ? parsed : [parsed];
-        const { calcPrize } = scratchCmd;
-
-        const totalBet = bet * tickets.length;
-        let totalPrize = 0;
-        let tripleCount = 0;
-        const lines = tickets.map(syms => {
-          const prize = calcPrize(bet, syms);
-          totalPrize += prize;
-          const symRow = syms.map(s => s.emoji).join(' ');
-          const [a, b, c] = syms;
-          if (a.emoji === b.emoji && b.emoji === c.emoji) {
-            tripleCount++;
-            return `${symRow} → 🎉 **×${a.tripleX}  +${prize.toLocaleString()}P**`;
-          }
-          if (prize > 0) return `${symRow} → ✨ +${prize.toLocaleString()}P`;
-          return `${symRow} → 😢 꽝`;
-        });
-
-        if (totalPrize > 0) {
-          db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(totalPrize, ticketOwnerId);
-          const scratchNet = totalPrize - totalBet;
-          if (scratchNet > 0) chargeGameTax(db, queries, ticketOwnerId, scratchNet);
-        }
-
-        const user = queries.getUser.get(ticketOwnerId);
-        if (totalPrize > 0 && user) {
-          queries.logTransaction.run(user.id, 'scratch_win', totalPrize, user.balance, `로또 당첨 x${tickets.length}`, null);
-        }
-        const net = totalPrize - totalBet;
-
-        const summary = tickets.length > 1
-          ? `\n**총 상금 ${totalPrize.toLocaleString()}P**${tripleCount > 0 ? ` (3개 일치 ${tripleCount}장! 🎉)` : ''}`
-          : '';
-        const color = totalPrize > totalBet ? 0x22c55e : totalPrize > 0 ? 0xf59e0b : 0xef4444;
-
-        const embed = new EmbedBuilder()
-          .setColor(color)
-          .setTitle(`🎟️ 로또 결과${tickets.length > 1 ? ` (${tickets.length}장)` : ''}`)
-          .setDescription(lines.join('\n') + summary)
-          .addFields(
-            { name: '베팅', value: tickets.length > 1 ? `${bet.toLocaleString()}P × ${tickets.length}장 = ${totalBet.toLocaleString()}P` : `${totalBet.toLocaleString()}P`, inline: true },
-            { name: '상금', value: `${totalPrize.toLocaleString()}P`,                       inline: true },
-            { name: '손익', value: `${net >= 0 ? '+' : ''}${net.toLocaleString()}P`,        inline: true },
-            { name: '잔액', value: `${user?.balance?.toLocaleString() ?? '?'}P`,            inline: true },
-          )
-          .setTimestamp();
-
-        await interaction.editReply({ embeds: [embed], components: [] }).catch(() => {});
-        return;
-      }
+      if (customId.startsWith('scratch_reveal|')) return require('./src/handlers/scratch-buttons').handle(interaction, handlerCtx);
 
       // ──────────────────────────────────────────────
       // 홀짝 버튼 (홀/짝 선택 → 즉시 정산)
@@ -1649,7 +914,7 @@ client.on('interactionCreate', async interaction => {
       // 프로그레시브 잭팟 관리 버튼
       // ──────────────────────────────────────────────
       if (customId.startsWith('prog_')) {
-        await handleProgButton(interaction, customId);
+        await require('./src/handlers/admin').handleProgButton(interaction, customId);
         return;
       }
 
@@ -1682,6 +947,29 @@ client.on('interactionCreate', async interaction => {
       }
 
       // ──────────────────────────────────────────────
+      // 관리자 패널 — 카테고리 허브 (apc_*) → 하위 패널 ephemeral
+      // ──────────────────────────────────────────────
+      if (customId.startsWith('apc_')) {
+        const isOwner = (interaction.user.id === OWNER_ID || interaction.user.id === '1513191828629884981');
+        const isAdmin = interaction.member?.permissions.has('Administrator');
+        if (!isOwner && !isAdmin) {
+          await interaction.reply({ content: '❌ 관리자 전용입니다.', flags: 64 }).catch(() => {});
+          return;
+        }
+        const catKey = customId.slice('apc_'.length);
+        if (!AdminPanel.hasCategory(catKey)) {
+          await interaction.reply({ content: '❌ 알 수 없는 카테고리입니다.', flags: 64 }).catch(() => {});
+          return;
+        }
+        await interaction.reply({
+          embeds: [AdminPanel.subEmbed(catKey)],
+          components: AdminPanel.subRows(catKey),
+          flags: 64,
+        }).catch(() => {});
+        return;
+      }
+
+      // ──────────────────────────────────────────────
       // 관리자 패널 버튼
       // ──────────────────────────────────────────────
       if (customId.startsWith('ap_') || customId.startsWith('lotto_')) {
@@ -1691,7 +979,7 @@ client.on('interactionCreate', async interaction => {
           await interaction.reply({ content: '❌ 관리자 전용입니다.', flags: 64 }).catch(() => {});
           return;
         }
-        await handleAdminPanelButton(interaction, customId);
+        await require('./src/handlers/admin').handleAdminPanelButton(interaction, customId);
         return;
       }
 
@@ -1709,1403 +997,18 @@ client.on('interactionCreate', async interaction => {
       catch (e) { console.error('[Bot] 슬롯 셀렉트 오류:', e); }
       return;
     }
+    if (interaction.customId === 'bag_sel') {
+      try { await interaction.client.commands.get('가방').handleSelect(interaction); }
+      catch (e) { console.error('[Bot] 가방 셀렉트 오류:', e); }
+      return;
+    }
     return;
   }
 
   // ── 모달 제출 ──
-  if (interaction.isModalSubmit()) {
-    if (interaction.customId.startsWith('ctpremodal|')) {
-      await interaction.deferReply({ flags: 64 }).catch(() => {});
-      const [, cppreset, cpgame] = interaction.customId.split('|');
-      const cpdid = interaction.user.id;
-      const cpamt = parseInt((interaction.fields.getTextInputValue('amount') || '').replace(/[^0-9]/g, ''), 10);
-      if (!cpamt || cpamt < 1) return interaction.editReply('❌ 올바른 금액을 입력하세요.');
-      const cpuser = queries.getUser.get(cpdid); if (!cpuser) return interaction.editReply('❌ 계정이 없습니다.');
-      const cpg = queries.getPragGame.get(cpgame); if (!cpg) return interaction.editReply('❌ 게임을 찾을 수 없습니다.');
-      const cpst = crazyPoller.getGameState(cpgame);
-      if (!cpst || !cpst.bettingOpen) return interaction.editReply('❌ 베팅이 마감되었습니다.');
-      const cprid = cpst.currentRound; if (!cprid) return interaction.editReply('❌ 진행 중인 라운드가 없습니다.');
-      if (cpamt < cpg.min_bet) return interaction.editReply('❌ 칸당 최소 베팅 ' + cpg.min_bet.toLocaleString() + 'P');
-      if (cpamt > cpg.max_bet) return interaction.editReply('❌ 칸당 최대 베팅 ' + cpg.max_bet.toLocaleString() + 'P');
-      const cpspots = cppreset === 'bonus' ? ['coinflip','pachinko','cashhunt','crazytime'] : cppreset === 'num' ? ['1','2','5','10'] : ['5','10','coinflip','pachinko','cashhunt','crazytime'];
-      try {
-        const cpres = db.transaction(() => {
-          let placed = 0, skipped = 0;
-          for (const sp of cpspots) {
-            if (queries.getBetByType.get(cpgame, cprid, cpdid, sp)) { skipped++; continue; }
-            const rr3 = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(cpamt, cpdid, cpamt);
-            if (rr3.changes === 0) break;
-            const u3 = queries.getUser.get(cpdid);
-            queries.logTransaction.run(cpuser.id, 'prag_bet', -cpamt, u3.balance, '크레이지타임 올인베팅 (' + sp + ')', 'prag_' + cprid);
-            queries.createBet.run(cpgame, cprid, cpuser.id, cpdid, sp, cpamt);
-            placed++;
-          }
-          return { placed, skipped, bal: queries.getUser.get(cpdid).balance };
-        })();
-        crazyPoller.emit('bet_placed', { gameId: cpgame, roundId: cprid });
-        if (cpres.placed === 0) return interaction.editReply('❌ 베팅 실패 (이미 전부 베팅했거나 잔액 부족)');
-        return interaction.editReply('✅ **' + cpres.placed + '칸** 각 ' + cpamt.toLocaleString() + 'P 베팅! (총 ' + (cpres.placed * cpamt).toLocaleString() + 'P' + (cpres.skipped ? ', ' + cpres.skipped + '칸은 이미 베팅함' : '') + ') 잔액 **' + cpres.bal.toLocaleString() + 'P**');
-      } catch (e) { return interaction.editReply('❌ ' + e.message); }
-    }
-    if (interaction.customId.startsWith('ctmodal|')) {
-      await interaction.deferReply({ flags: 64 }).catch(() => {});
-      const [, cspot, cgame] = interaction.customId.split('|');
-      const cdid = interaction.user.id;
-      const camt = parseInt((interaction.fields.getTextInputValue('amount') || '').replace(/[^0-9]/g, ''), 10);
-      if (!camt || camt < 1) return interaction.editReply('❌ 올바른 금액을 입력하세요.');
-      const cu = queries.getUser.get(cdid);
-      if (!cu) return interaction.editReply('❌ 계정이 없습니다.');
-      const cg = queries.getPragGame.get(cgame);
-      if (!cg) return interaction.editReply('❌ 게임을 찾을 수 없습니다.');
-      const cst = crazyPoller.getGameState(cgame);
-      if (!cst || !cst.bettingOpen) return interaction.editReply('❌ 베팅이 마감되었습니다.');
-      const crid = cst.currentRound;
-      if (!crid) return interaction.editReply('❌ 진행 중인 라운드가 없습니다.');
-      if (camt < cg.min_bet) return interaction.editReply('❌ 최소 베팅 ' + cg.min_bet.toLocaleString() + 'P');
-      if (camt > cg.max_bet) return interaction.editReply('❌ 최대 베팅 ' + cg.max_bet.toLocaleString() + 'P');
-      if (queries.getBetByType.get(cgame, crid, cdid, cspot)) return interaction.editReply('❌ 이미 해당 칸에 베팅하셨습니다.');
-      try {
-        const cbal = db.transaction(() => {
-          const rr2 = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(camt, cdid, camt);
-          if (rr2.changes === 0) throw new Error('포인트가 부족합니다.');
-          const u2 = queries.getUser.get(cdid);
-          queries.logTransaction.run(cu.id, 'prag_bet', -camt, u2.balance, '크레이지타임 베팅 (' + cspot + ')', 'prag_' + crid);
-          queries.createBet.run(cgame, crid, cu.id, cdid, cspot, camt);
-          return u2.balance;
-        })();
-        crazyPoller.emit('bet_placed', { gameId: cgame, roundId: crid });
-        return interaction.editReply('✅ **' + cspot + '** 베팅 **' + camt.toLocaleString() + 'P**! 잔액 **' + cbal.toLocaleString() + 'P**');
-      } catch (e) { return interaction.editReply('❌ ' + e.message); }
-    }
-    const id = interaction.customId;
-
-    // 슬롯 베팅 변경 모달
-    if (id.startsWith('slot_betmodal')) {
-      try { await interaction.client.commands.get('슬롯').handleModal(interaction); }
-      catch (e) { console.error('[Bot] 슬롯 모달 오류:', e); }
-      return;
-    }
-
-    // 공정성 클라이언트 시드 변경 모달
-    if (id.startsWith('fair_clientmodal')) {
-      try { await interaction.client.commands.get('공정성').handleModal(interaction); }
-      catch (e) { console.error('[Bot] 공정성 모달 오류:', e); }
-      return;
-    }
-
-    // 경마 모달 (베팅 금액 / 설정 / 시작·정지 채널)
-    if (id.startsWith('hbet|') || id.startsWith('hcfg|') || id.startsWith('hstart|') || id.startsWith('hstop|')) {
-      await horse.handleModal(interaction);
-      return;
-    }
-
-    // 바카라 배팅 모달
-    if (id.startsWith('modal|')) {
-      if (!interaction.customId.startsWith('modal|')) return;
-      try { await interaction.deferReply({ flags: 64 }); } catch { return; }
-
-      const [, betType, gameId] = id.split('|');
-      const discordId = interaction.user.id;
-      if (require('./src/freeze').isFrozen(discordId)) return interaction.editReply({ content: '🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.', flags: 64 });
-      const amountRaw = interaction.fields.getTextInputValue('amount').replace(/,/g, '').trim();
-      const amount    = parseInt(amountRaw);
-      if (!Number.isFinite(amount) || amount <= 0) return interaction.editReply('❌ 올바른 금액을 입력하세요.');
-
-      const user = queries.getUser.get(discordId);
-      if (!user) return interaction.editReply('❌ 계정이 없습니다. `/register`로 가입하세요.');
-      const game  = queries.getPragGame.get(gameId);
-      if (!game)  return interaction.editReply('❌ 게임을 찾을 수 없습니다.');
-      const state = poller.getGameState(gameId);
-      if (!state || !state.bettingOpen) return interaction.editReply('❌ 배팅이 마감되었습니다.');
-      const roundId = state.currentRound;
-      if (!roundId) return interaction.editReply('❌ 진행 중인 라운드가 없습니다.');
-      if (queries.getBetByType.get(gameId, roundId, discordId, betType)) return interaction.editReply('❌ 이미 해당 타입에 배팅하셨습니다.');
-      if (betType === 'player' && queries.getBetByType.get(gameId, roundId, discordId, 'banker')) return interaction.editReply('❌ 뱅커에 이미 배팅하여 플레이어 배팅 불가.');
-      if (betType === 'banker' && queries.getBetByType.get(gameId, roundId, discordId, 'player')) return interaction.editReply('❌ 플레이어에 이미 배팅하여 뱅커 배팅 불가.');
-      if (betType === 'player_pair' || betType === 'banker_pair') {
-        const mainBet = queries.getBetByType.get(gameId, roundId, discordId, 'player')
-                     || queries.getBetByType.get(gameId, roundId, discordId, 'banker')
-                     || queries.getBetByType.get(gameId, roundId, discordId, 'tie');
-        if (!mainBet) return interaction.editReply('❌ 페어 배팅은 본배팅 후에만 가능합니다.');
-        const maxPair = Math.floor(mainBet.amount * 0.3);
-        if (amount > maxPair) return interaction.editReply(`❌ 페어 배팅 한도: 본배팅의 30% (${maxPair.toLocaleString()}P) 이하`);
-      }
-
-      // ⚡ 라이트닝 수수료 — 입력=쏘는 총액. 메인베팅(P/B/T)은 배팅=총액÷1.5, 수수료=총액−배팅(=배팅의 50%). 페어는 수수료 없음(입력=배팅)
-      const isMainBet = (betType === 'player' || betType === 'banker' || betType === 'tie');
-      const total = amount;                                        // 유저 입력 = 총 차감액
-      const bet   = isMainBet ? Math.floor(amount / 1.5) : amount; // 실제 배팅(원금, 정산 기준)
-      const fee   = total - bet;                                   // 라이트닝 수수료(운영기금)
-      if (isMainBet && bet < game.min_bet) return interaction.editReply(`❌ 최소 배팅 ${game.min_bet.toLocaleString()}P — 수수료 포함 **${Math.ceil(game.min_bet * 1.5).toLocaleString()}P** 이상 쏴주세요.`);
-      if (bet > game.max_bet) return interaction.editReply(`❌ 최대 배팅: ${game.max_bet.toLocaleString()}P (수수료 포함 ${Math.ceil(game.max_bet * 1.5).toLocaleString()}P)`);
-      if (bet < 1) return interaction.editReply('❌ 배팅 금액이 너무 적어요.');
-      try {
-        const newBalance = db.transaction(() => {
-          const r = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(total, discordId, total);
-          if (r.changes === 0) throw new Error(`포인트가 부족합니다. (필요: ${total.toLocaleString()}P)`);
-          const u = queries.getUser.get(discordId);
-          queries.logTransaction.run(user.id, 'prag_bet', -total, u.balance, `라이트닝 바카라 배팅 (${betType} 배팅${bet}${fee ? ` +⚡수수료${fee}` : ''})`, `prag_${roundId}`);
-          queries.createBet.run(gameId, roundId, user.id, discordId, betType, bet);
-          if (fee > 0) require('./src/bank').bankDeposit(db, queries, fee, '라이트닝 수수료');
-          return u.balance;
-        })();
-        poller.emit('bet_placed', { gameId, roundId });
-        await interaction.editReply(
-          `✅ **${BET_TYPE_KO[betType] || betType}** 배팅 **${bet.toLocaleString()}P**!` +
-          (fee > 0 ? ` (⚡수수료 ${fee.toLocaleString()}P · 총 ${total.toLocaleString()}P 차감)` : ` (${total.toLocaleString()}P 차감)`) + '\n' +
-          `라운드: \`${roundId}\` | 잔액: **${newBalance.toLocaleString()}P**`
-        );
-      } catch (e) {
-        await interaction.editReply(`❌ ${e.message}`);
-      }
-      return;
-    }
-
-
-    // 셀프 대출 상환 모달
-    if (id === 'bankloan_repay_modal') {
-      await handleBankLoanRepayModal(interaction);
-      return;
-    }
-
-    // 프로그레시브 잭팟 모달
-    if (id.startsWith('progm_')) {
-      await handleProgModal(interaction, id);
-      return;
-    }
-
-    // 관리자 패널 모달
-    if (id.startsWith('apm_')) {
-      await handleAdminPanelModal(interaction, id);
-      return;
-    }
-
-    // 📢 /공지 슬래시 커맨드 모달 (소유자 전용)
-    if (id === 'announce_modal') {
-      if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) {
-        return interaction.reply({ content: '🔒 봇 소유자 전용입니다.', flags: 64 });
-      }
-      try { await interaction.deferReply({ flags: 64 }); } catch { return; }
-
-      const title   = interaction.fields.getTextInputValue('announce_title');
-      const content = interaction.fields.getTextInputValue('announce_content');
-      const chRaw   = (interaction.fields.getTextInputValue('announce_channel') || '').trim();
-
-      // 채널 ID 비우면 현재 채널, 입력하면 해당 채널로 발송
-      let target = interaction.channel;
-      if (chRaw) {
-        target = await interaction.client.channels.fetch(chRaw).catch(() => null);
-        if (!target || typeof target.send !== 'function') {
-          return interaction.editReply(`❌ 채널 ID \`${chRaw}\` 를 찾을 수 없거나 메시지를 보낼 수 없는 채널입니다.`);
-        }
-      }
-
-      const annEmbed = new EmbedBuilder()
-        .setColor(0xf59e0b)
-        .setTitle(`📢 ${title}`)
-        .setDescription(content)
-        .setFooter({ text: `공지 by ${interaction.user.username}` })
-        .setTimestamp();
-
-      try {
-        await target.send({ embeds: [annEmbed], allowedMentions: { parse: [] } });
-      } catch (e) {
-        return interaction.editReply(`❌ 발송 실패: ${e.message}`);
-      }
-      return interaction.editReply(`✅ 공지 발송 완료 → <#${target.id}>`);
-    }
-  }
+  if (interaction.isModalSubmit()) return require('./src/handlers/modals').handle(interaction, handlerCtx);
 });
 
-// ──────────────────────────────────────────────────────────────────────────────
-// 프로그레시브 잭팟 버튼/모달 핸들러
-// ──────────────────────────────────────────────────────────────────────────────
-async function handleProgButton(interaction, customId) {
-  const isOwner = (interaction.user.id === OWNER_ID || interaction.user.id === '1513191828629884981');
-  const isAdmin = interaction.member?.permissions.has('Administrator');
-  if (!isOwner && !isAdmin) {
-    await interaction.reply({ content: '❌ 관리자 전용입니다.', flags: 64 }).catch(() => {});
-    return;
-  }
-
-  const gv = (k, d) => { const r = queries.getSetting.get(k); return r && r.value != null ? r.value : d; };
-  const mk = (id, title, fields) => {
-    const modal = new ModalBuilder().setCustomId(`progm_${id}`).setTitle(title);
-    for (const f of fields) {
-      modal.addComponents(new ActionRowBuilder().addComponents(
-        new TextInputBuilder().setCustomId(f.id).setLabel(f.label).setStyle(f.style || TextInputStyle.Short)
-          .setPlaceholder(f.placeholder || '').setRequired(false)
-      ));
-    }
-    return modal;
-  };
-
-  if (customId === 'prog_cfg_basic') {
-    return interaction.showModal(mk('basic', '⚙️ 프로그레시브 기본 설정', [
-      { id: 'days',   label: '기간 (일)',        placeholder: gv('prog_period_days', '7') },
-      { id: 'seed',   label: '시작 상금/시드 (P)', placeholder: gv('prog_seed', '100000') },
-      { id: 'minBet', label: '최소 베팅 (랭크 자격, P)', placeholder: gv('prog_min_bet', '0') },
-    ])).catch(() => {});
-  }
-
-  if (customId === 'prog_cfg_rates') {
-    return interaction.showModal(mk('rates', '📊 적립률 — 테이블 게임 (%)', [
-      { id: 'blackjack', label: '블랙잭 적립률 %',   placeholder: gv('prog_rate_blackjack', '1') },
-      { id: 'rps',       label: '가위바위보 적립률 %', placeholder: gv('prog_rate_rps', '1') },
-      { id: 'baccarat',  label: '바카라 적립률 %',    placeholder: gv('prog_rate_baccarat', '1') },
-    ])).catch(() => {});
-  }
-
-  if (customId === 'prog_cfg_rates2') {
-    return interaction.showModal(mk('rates2', '🎲 적립률 — 미니게임 (%)', [
-      { id: 'lotto',   label: '로또 적립률 %',    placeholder: gv('prog_rate_lotto', '1') },
-      { id: 'oddeven', label: '홀짝 적립률 %',    placeholder: gv('prog_rate_oddeven', '1') },
-      { id: 'highlow', label: '하이로우 적립률 %', placeholder: gv('prog_rate_highlow', '1') },
-      { id: 'slot',    label: '슬롯 적립률 %',    placeholder: gv('prog_rate_slot', '1') },
-    ])).catch(() => {});
-  }
-
-  if (customId === 'prog_cfg_dist') {
-    return interaction.showModal(mk('dist', '🏆 등수 분배 비율', [
-      { id: 'dist', label: '분배식 (합 100)', style: TextInputStyle.Paragraph, placeholder: gv('prog_dist', '1-3:50,4-5:25,6-10:25') },
-    ])).catch(() => {});
-  }
-
-  if (customId === 'prog_adjust') {
-    return interaction.showModal(mk('adjust', '⚖️ 상금 풀 수동 조정', [
-      { id: 'amount', label: '가감액 (+추가 / -차감)', placeholder: '예: -500000' },
-      { id: 'reason', label: '사유 (선택)', placeholder: '인플레 조절' },
-    ])).catch(() => {});
-  }
-
-  if (customId === 'prog_start') {
-    if (progressive.isRunning()) {
-      await interaction.reply({ content: '⚠️ 이미 라운드가 진행 중이야. 종료/정산 후 다시 시작해줘.', flags: 64 }).catch(() => {});
-      return;
-    }
-    const no = progressive.startRound();
-    await progressive.announceStart(interaction.client, interaction.guildId);
-    await interaction.reply({
-      content: `▶️ **프로그레시브 라운드 #${no} 시작!**\n기간 **${gv('prog_period_days', '7')}일** · 시드 **${parseInt(gv('prog_seed', '100000')).toLocaleString()}P**\n기간 종료 시 자동 정산돼.\n📢 시작 공지를 채널에 전송했어.`,
-      flags: 64,
-    }).catch(() => {});
-    return;
-  }
-
-  if (customId === 'prog_end') {
-    if (!isOwner) {
-      await interaction.reply({ content: '🔒 즉시 종료/정산은 봇 소유자 전용입니다.', flags: 64 }).catch(() => {});
-      return;
-    }
-    if (!progressive.isRunning()) {
-      await interaction.reply({ content: '⚠️ 진행 중인 라운드가 없어.', flags: 64 }).catch(() => {});
-      return;
-    }
-    try { await interaction.deferReply({ flags: 64 }); } catch { return; }
-    const s = progressive.settleRound();
-    await progressive.announce(interaction.client, s, interaction.guildId);
-    await interaction.editReply(
-      `✅ 라운드 #${s.roundNo} 정산 완료 — **${s.count}명**에게 **${s.totalPaid.toLocaleString()}P** 지급 (풀 ${s.pool.toLocaleString()}P). 공지 전송됨.`
-    );
-    return;
-  }
-
-  if (customId === 'prog_refresh') {
-    return interaction.update({ embeds: [progressive.statusEmbed()] }).catch(() => {});
-  }
-}
-
-async function handleProgModal(interaction, rawId) {
-  try { await interaction.deferReply({ flags: 64 }); } catch { return; }
-  const type = rawId.replace('progm_', '');
-  const get  = key => { try { return interaction.fields.getTextInputValue(key).trim(); } catch { return ''; } };
-  const gv   = (k, d) => { const r = queries.getSetting.get(k); return r && r.value != null ? r.value : d; };
-  const sv   = (k, v) => queries.setSetting.run(k, String(v));
-  const num  = s => parseInt(String(s).replace(/,/g, ''));
-
-  if (type === 'basic') {
-    const days = num(get('days')), seed = num(get('seed')), minBet = num(get('minBet'));
-    if (get('days')   !== '' && Number.isFinite(days)   && days   > 0)  sv('prog_period_days', days);
-    if (get('seed')   !== '' && Number.isFinite(seed)   && seed   >= 0) sv('prog_seed', seed);
-    if (get('minBet') !== '' && Number.isFinite(minBet) && minBet >= 0) sv('prog_min_bet', minBet);
-    return interaction.editReply(
-      `✅ 기본 설정 저장됨.\n기간 **${gv('prog_period_days', '7')}일** · 시드 **${parseInt(gv('prog_seed', '100000')).toLocaleString()}P** · 최소베팅 **${parseInt(gv('prog_min_bet', '0')).toLocaleString()}P**`
-    );
-  }
-
-  if (type === 'rates') {
-    for (const g of ['blackjack', 'rps', 'baccarat']) {
-      const v = parseFloat(get(g));
-      if (get(g) !== '' && Number.isFinite(v) && v >= 0) sv('prog_rate_' + g, v);
-    }
-    return interaction.editReply(
-      `✅ 테이블 게임 적립률 저장됨.\n블랙잭 **${gv('prog_rate_blackjack', '1')}%** · 가위바위보 **${gv('prog_rate_rps', '1')}%** · 바카라 **${gv('prog_rate_baccarat', '1')}%**`
-    );
-  }
-
-  if (type === 'rates2') {
-    for (const g of ['lotto', 'oddeven', 'highlow', 'slot']) {
-      const v = parseFloat(get(g));
-      if (get(g) !== '' && Number.isFinite(v) && v >= 0) sv('prog_rate_' + g, v);
-    }
-    return interaction.editReply(
-      `✅ 미니게임 적립률 저장됨.\n로또 **${gv('prog_rate_lotto', '1')}%** · 홀짝 **${gv('prog_rate_oddeven', '1')}%** · 하이로우 **${gv('prog_rate_highlow', '1')}%** · 슬롯 **${gv('prog_rate_slot', '1')}%**`
-    );
-  }
-
-  if (type === 'dist') {
-    const d = get('dist');
-    if (d === '') return interaction.editReply('❌ 분배식을 입력해줘. 예: `1-3:50,4-5:25,6-10:25`');
-    const parsed = progressive.parseDist(d);
-    if (!parsed) return interaction.editReply('❌ 형식 오류. 예: `1-3:50,4-5:25,6-10:25` (등수범위:비율, 쉼표로 구분)');
-    const sum = progressive.distSum(parsed);
-    if (Math.round(sum) !== 100) return interaction.editReply(`❌ 비율 합이 100이 아니야 (현재 ${sum}%). 다시 입력해줘.`);
-    sv('prog_dist', d);
-    return interaction.editReply(`✅ 등수 분배 저장: \`${d}\` (합계 ${sum}%)`);
-  }
-
-  if (type === 'adjust') {
-    const amt = num(get('amount'));
-    if (get('amount') === '' || !Number.isFinite(amt)) return interaction.editReply('❌ 가감액 숫자를 입력해줘 (예: -500000).');
-    const cur = parseInt(gv('prog_adjust', '0')) || 0;
-    sv('prog_adjust', cur + amt);
-    return interaction.editReply(
-      `✅ 상금 **${amt >= 0 ? '+' : ''}${amt.toLocaleString()}P** 조정.\n현재 상금 풀: **${progressive.getPool().toLocaleString()}P** (누적 조정 ${(cur + amt).toLocaleString()}P)`
-    );
-  }
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
-// 관리자 패널 버튼 핸들러
-// ──────────────────────────────────────────────────────────────────────────────
-// ──────────────────────────────────────────────────────────────────────────────
-// 운영기금 셀프 대출 버튼 처리 (대출받기 / 상환하기 / 신용도)
-// ──────────────────────────────────────────────────────────────────────────────
-async function handleBankLoanButton(interaction, customId) {
-  const discordId = interaction.user.id;
-
-  // 📊 신용도 조회
-  if (customId === 'bankloan_credit') {
-    try { await interaction.deferReply({ flags: 64 }); } catch { return; }
-    const { score, tier, amount, ratePerDay, cfg } = bankLoan.getTerms(discordId);
-    const loan = bankLoan.getActiveBankLoan(discordId);
-
-    const fields = [
-      { name: '📊 내 신용점수', value: `**${score}점** — ${tier.emoji} **${tier.name}**`, inline: true },
-      {
-        name: '🏦 내 대출 조건',
-        value: tier.limitMult === 0
-          ? '🔴 대출 불가 (300점 이상 필요)'
-          : `한도 **${amount.toLocaleString()}P** · 일 이자 **${(ratePerDay * 100).toFixed(2)}%**`,
-        inline: true,
-      },
-    ];
-
-    if (loan) {
-      const owed = bankLoan.owedOf(loan);
-      const daysHeld = Math.floor((Date.now() / 1000 - loan.created_at) / 86400);
-      const overdue = bankLoan.isOverdue(discordId);
-      fields.push({
-        name: overdue ? '🔴 진행 중 대출 (연체!)' : '🟢 진행 중 대출',
-        value:
-          `원금 **${loan.principal.toLocaleString()}P** · 총 상환액 **${owed.toLocaleString()}P**\n` +
-          `경과 **${daysHeld}일** / 권장기한 **${cfg.dueDays}일**` +
-          (overdue ? `\n⚠️ 연체 중 — 신용점수 매일 **-${creditSys.OVERDUE_DAILY_PENALTY}** 차감!` : ''),
-        inline: false,
-      });
-    }
-
-    const logs = creditSys.getRecentLog(discordId, 5);
-    if (logs.length > 0) {
-      fields.push({
-        name: '📜 최근 신용 변동',
-        value: logs.map(l => `${l.delta >= 0 ? '🟢 +' : '🔴 '}${l.delta} — ${l.reason} <t:${l.created_at}:R>`).join('\n'),
-        inline: false,
-      });
-    }
-
-    fields.push({ name: '📋 신용등급표', value: creditSys.tierTableText(), inline: false });
-
-    const embed = new EmbedBuilder()
-      .setColor(tier.grade <= 2 ? 0x22c55e : tier.grade === 3 ? 0x3b82f6 : tier.grade === 4 ? 0xf59e0b : 0xef4444)
-      .setTitle(`📊 ${interaction.user.username}님의 신용도`)
-      .addFields(fields)
-      .setFooter({ text: '출석 +2/일 · 자동상환 +2/회 · 완납 +10~50 (1일↑ 보유·주1회) · 대출실행 -10 · 연체 -10/일' })
-      .setTimestamp();
-    return interaction.editReply({ embeds: [embed] });
-  }
-
-  // 💳 상환하기 → 금액 입력 모달 (모달은 defer 없이 바로)
-  if (customId === 'bankloan_repay') {
-    if (require('./src/freeze').isFrozen(discordId)) {
-      return interaction.reply({ content: '🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.', flags: 64 }).catch(() => {});
-    }
-    const loan = bankLoan.getActiveBankLoan(discordId);
-    if (!loan) {
-      return interaction.reply({ content: '📭 진행 중인 셀프 대출이 없습니다. **🏦 대출받기** 버튼으로 이용해보세요!', flags: 64 }).catch(() => {});
-    }
-    const owed = bankLoan.owedOf(loan);
-    const modal = new ModalBuilder().setCustomId('bankloan_repay_modal').setTitle('💳 셀프 대출 상환');
-    modal.addComponents(new ActionRowBuilder().addComponents(
-      new TextInputBuilder().setCustomId('amount')
-        .setLabel(`상환 금액 — 총 상환액 ${owed.toLocaleString()}P`)
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder('비우면 전액 상환')
-        .setRequired(false)
-    ));
-    return interaction.showModal(modal).catch(() => {});
-  }
-
-  // 🏦 대출받기 → 조건/유의사항 확인 화면 (동의 후 실행)
-  if (customId === 'bankloan_take') {
-    try { await interaction.deferReply({ flags: 64 }); } catch { return; }
-    if (require('./src/freeze').isFrozen(discordId)) {
-      return interaction.editReply('🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.');
-    }
-    const pre = bankLoan.precheckLoan(discordId);
-    if (!pre.ok) return interaction.editReply(pre.msg);
-
-    const { cfg, score, tier, amount, ratePerDay } = pre.terms;
-    const confirmEmbed = new EmbedBuilder()
-      .setColor(0xf59e0b)
-      .setTitle('🏦 셀프 대출 신청 확인')
-      .setDescription('아래 조건과 유의사항을 확인하고 **동의하고 대출받기**를 눌러주세요.')
-      .addFields(
-        {
-          name: '📋 내 대출 조건',
-          value:
-            `📊 신용등급 **${tier.emoji} ${tier.name}** (${score}점)\n` +
-            `💰 대출금 **${amount.toLocaleString()}P** · 일 이자 **${(ratePerDay * 100).toFixed(2)}%** (단리 누적)\n` +
-            `⏰ 상환 권장기한 **${cfg.dueDays}일**`,
-          inline: false,
-        },
-        {
-          name: '⚠️ 유의사항',
-          value:
-            `• 대출 실행 즉시 신용점수 **-10**\n` +
-            `• 상환 완료 전까지 잭팟·범프·출석 등 **모든 이벤트 적립의 ${Math.round(cfg.autoRepayRatio * 100)}%**가 자동 상환됩니다\n` +
-            `• 권장기한 초과 시 🔴 **연체** — 신용점수 매일 **-${creditSys.OVERDUE_DAILY_PENALTY}** + 뽀찌 하루 3회 제한\n` +
-            `• 이자는 매일 계속 쌓입니다 — 오래 끌수록 손해!\n` +
-            `• 🚫 **어뷰징 방지**: 완납 신용 보너스는 **1일 이상 보유 + 주 1회**만 지급 — 즉시상환 반복 시 신용점수만 깎입니다\n` +
-            `• **1인 1대출** — 완납 전 추가 대출 불가`,
-          inline: false,
-        },
-      )
-      .setFooter({ text: '이 화면은 본인에게만 보여요 · 취소해도 불이익 없음' })
-      .setTimestamp();
-
-    const confirmRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('bankloan_confirm').setLabel('✅ 동의하고 대출받기').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId('bankloan_cancel').setLabel('❌ 취소').setStyle(ButtonStyle.Secondary),
-    );
-    return interaction.editReply({ embeds: [confirmEmbed], components: [confirmRow] });
-  }
-
-  // ❌ 대출 신청 취소 (확인 화면)
-  if (customId === 'bankloan_cancel') {
-    return interaction.update({ content: '❌ 대출 신청을 취소했어요. 필요할 때 언제든 다시 눌러주세요!', embeds: [], components: [] }).catch(() => {});
-  }
-
-  // ✅ 동의 → 대출 실행 (확인 화면)
-  if (customId === 'bankloan_confirm') {
-    try { await interaction.deferUpdate(); } catch { return; }
-    if (require('./src/freeze').isFrozen(discordId)) {
-      return interaction.editReply({ content: '🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.', embeds: [], components: [] });
-    }
-    const res = bankLoan.takeLoan(discordId, interaction.user.username);
-    if (!res.ok) return interaction.editReply({ content: res.msg, embeds: [], components: [] });
-
-    const dueTs = Math.floor(Date.now() / 1000) + res.dueDays * 86400;
-    const user = queries.getUser.get(discordId);
-    const embed = new EmbedBuilder()
-      .setColor(0x22c55e)
-      .setTitle('🏦 셀프 대출 실행 완료!')
-      .setDescription(`운영기금에서 **${res.amount.toLocaleString()}P**가 즉시 지급되었습니다.`)
-      .addFields(
-        { name: '💰 대출금',   value: `${res.amount.toLocaleString()}P`, inline: true },
-        { name: '📈 일 이자',  value: `${(res.ratePerDay * 100).toFixed(2)}%/일 (단리)`, inline: true },
-        { name: '📊 신용등급', value: `${res.tier.emoji} ${res.tier.name} (${res.score}점, 대출 -10)`, inline: true },
-        { name: '⏰ 상환 권장기한', value: `**${res.dueDays}일** — <t:${dueTs}:D>까지\n초과 시 🔴 연체: 신용점수 매일 -${creditSys.OVERDUE_DAILY_PENALTY}`, inline: false },
-        {
-          name: '⚡ 자동 상환',
-          value: `대출 상환 완료 전까지 **채팅 잭팟 · 범프 · 출석체크** 적립의 **${Math.round(res.autoRepayRatio * 100)}%**가 자동으로 상환됩니다.`,
-          inline: false,
-        },
-        { name: '💼 현재 잔액', value: `${user.balance.toLocaleString()}P`, inline: false },
-      )
-      .setFooter({ text: '💳 상환하기 버튼으로 언제든 조기 상환 가능 — 빨리 갚을수록 신용 보너스 UP! (1일 이상 보유·주 1회)' })
-      .setTimestamp();
-    return interaction.editReply({ content: '', embeds: [embed], components: [] });
-  }
-}
-
-// 셀프 대출 상환 모달 제출 처리
-async function handleBankLoanRepayModal(interaction) {
-  try { await interaction.deferReply({ flags: 64 }); } catch { return; }
-  const discordId = interaction.user.id;
-  if (require('./src/freeze').isFrozen(discordId)) {
-    return interaction.editReply('🔒 **통묶** 상태입니다. 잠시 후 자동 해제됩니다.');
-  }
-
-  const loan = bankLoan.getActiveBankLoan(discordId);
-  if (!loan) return interaction.editReply('📭 진행 중인 셀프 대출이 없습니다.');
-
-  const owed = bankLoan.owedOf(loan);
-  const raw = (interaction.fields.getTextInputValue('amount') || '').replace(/,/g, '').trim();
-  const amount = raw === '' ? owed : parseInt(raw);
-  if (!Number.isFinite(amount) || amount <= 0) return interaction.editReply('❌ 올바른 금액을 입력하세요.');
-
-  const r = bankLoan.repay(discordId, Math.min(amount, owed), '수동 상환');
-  if (!r.ok) return interaction.editReply(`❌ ${r.msg}`);
-
-  const user = queries.getUser.get(discordId);
-  const embed = new EmbedBuilder()
-    .setColor(r.done ? 0x22c55e : 0x3b82f6)
-    .setTitle(r.done ? '🎉 대출 전액 상환 완료!' : '💳 대출 일부 상환 완료')
-    .addFields(
-      { name: '상환액', value: `${r.paid.toLocaleString()}P`, inline: true },
-      { name: r.done ? '상태' : '잔여 상환액', value: r.done ? '✅ 상환 완료' : `${r.owedAfter.toLocaleString()}P`, inline: true },
-      { name: '💼 현재 잔액', value: `${user.balance.toLocaleString()}P`, inline: true },
-    )
-    .setTimestamp();
-  if (r.done && r.credit) {
-    embed.addFields({
-      name: '📊 신용점수 상승!',
-      value: `+${r.credit.delta} → **${r.credit.after}점** (${creditSys.tierLabel(r.credit.after)})`,
-      inline: false,
-    });
-  } else if (r.done && r.noBonusReason) {
-    const reasonText = r.noBonusReason === 'min_hold'
-      ? `당일 상환은 완납 보너스가 없어요 (${creditSys.REPAY_BONUS_MIN_DAYS}일 이상 보유 시 지급)`
-      : `최근 ${creditSys.REPAY_BONUS_COOLDOWN_DAYS}일 내 완납 보너스를 이미 받았어요 (주 1회)`;
-    embed.addFields({ name: '📊 완납 보너스 미지급', value: reasonText, inline: false });
-  }
-  return interaction.editReply({ embeds: [embed] });
-}
-
-async function handleAdminPanelButton(interaction, customId) {
-  const makeModal = (id, title, fields) => {
-    const modal = new ModalBuilder().setCustomId(`apm_${id}`).setTitle(title);
-    for (const f of fields) {
-      modal.addComponents(new ActionRowBuilder().addComponents(
-        new TextInputBuilder().setCustomId(f.id).setLabel(f.label).setStyle(f.style || TextInputStyle.Short)
-          .setPlaceholder(f.placeholder || '').setRequired(f.required !== false)
-      ));
-    }
-    return modal;
-  };
-
-  // 통합복권이 1개면 그 번호를 placeholder로 힌트
-  const _uni = require('./src/lottery-panel').getUnifiedItems();
-  const _defLotto = _uni.length ? String(_uni[0].id) : '현황 #번호';
-
-  const modals = {
-    ap_give:         () => makeModal('give',         '💰 포인트 지급',    [{ id: 'userId', label: '유저 ID (Discord ID)', placeholder: '123456789...' }, { id: 'amount', label: '금액 (P)' }]),
-    ap_take:         () => makeModal('take',         '💸 포인트 차감',    [{ id: 'userId', label: '유저 ID' }, { id: 'amount', label: '금액 (P)' }]),
-    ap_adjust:       () => makeModal('adjust',       '⚖️ 잔액 직접 설정', [{ id: 'userId', label: '유저 ID' }, { id: 'amount', label: '설정 잔액 (P)' }]),
-    ap_userinfo:     () => makeModal('userinfo',     '🔍 유저 조회',      [{ id: 'userId', label: '유저 ID' }]),
-    ap_addgame:      () => makeModal('addgame',      '🎰 게임 추가',      [{ id: 'gameId', label: '게임 ID' }, { id: 'name', label: '게임 이름' }, { id: 'tableKey', label: 'PP 테이블 키' }]),
-    ap_removegame:   () => makeModal('removegame',   '🗑️ 게임 제거',      [{ id: 'gameId', label: '게임 ID' }]),
-    ap_commission:   () => makeModal('commission',   '📊 수수료 설정',    [{ id: 'gameId', label: '게임 ID' }, { id: 'rate', label: '수수료 % (예: 5)' }]),
-    ap_panel:        () => makeModal('panel',        '📋 배팅패널 생성',  [{ id: 'gameId', label: '게임 ID' }, { id: 'channelId', label: '채널 ID' }]),
-    ap_addch:        () => makeModal('addch',        '📣 채널 추가/제외',  [{ id: 'channelId', label: '채널 ID' }, { id: 'type', label: '타입 (chat/voice/both/제외)', placeholder: 'both' }]),
-    ap_removech:     () => makeModal('removech',     '🚫 채널 제거',      [{ id: 'channelId', label: '채널 ID' }]),
-    ap_setreward:    () => makeModal('setreward',    '⚙️ 보상 설정',      [{ id: 'type', label: '타입 (chat/voice)' }, { id: 'points', label: '포인트 (0=비활성화)' }]),
-    ap_loanapprove:  () => makeModal('loanapprove',  '✅ 대출 승인',      [{ id: 'loanId', label: '대출 ID' }]),
-    ap_loanreject:   () => makeModal('loanreject',   '❌ 대출 거절',      [{ id: 'loanId', label: '대출 ID' }]),
-    ap_forcecollect: () => makeModal('forcecollect', '💪 강제 징수',      [{ id: 'userId', label: '유저 ID' }]),
-    ap_adminloan:  () => makeModal('adminloan',  '💳 관리자 대출 제의', [{ id: 'userId', label: '유저 ID 또는 닉네임' }, { id: 'amount', label: '대출 금액 (P)' }, { id: 'rate', label: '이자율 % (기본 5)', placeholder: '5', required: false }, { id: 'days', label: '기간 (일, 미입력=무기한)', placeholder: '무기한', required: false }]),
-    ap_itemgive:   () => makeModal('itemgive',   '🎁 아이템 지급', [{ id: 'userId', label: '유저 ID 또는 닉네임' }, { id: 'itemId', label: '아이템 ID (숫자)' }, { id: 'qty', label: '수량 (기본 1)', placeholder: '1', required: false }]),
-    ap_itemdelete: () => makeModal('itemdelete', '🧹 인벤토리 삭제', [{ id: 'userId', label: '유저 ID 또는 닉네임' }, { id: 'itemId', label: '아이템 ID (all=전체)', placeholder: 'all' }]),
-    ap_reset:        () => makeModal('reset',        '♻️ 경제 초기화',    [{ id: 'keep', label: '지급 시드 잔액 (기본 0)', placeholder: '0' }, { id: 'full', label: '전체초기화 Y (인벤/칭호/과제/역할)', placeholder: 'N — 비우면 잔액만' }, { id: 'confirm', label: '"경제초기화확인" 입력' }]),
-    // ── 신규 기능 ──
-    ap_air_draw:     () => makeModal('air_draw',     '🎉 에어드랍 추첨 실행', [{ id: 'count', label: '당첨 인원수' }, { id: 'total', label: '분배할 총 포인트 (P)' }]),
-    ap_redist:       () => makeModal('redist',       '♻️ 포인트 재분배',  [{ id: 'count', label: '분배받을 당첨 인원수' }]),
-    ap_attend_cfg:   () => makeModal('attend_cfg',   '📅 출석 설정',      [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'reward', label: '출석 보상 (P)', placeholder: '15', required: false }]),
-    ap_bump_cfg:     () => makeModal('bump_cfg',     '🚀 범프 설정',      [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'reward', label: '범프 보상 (P)', placeholder: '100', required: false }, { id: 'streak_every', label: '연속보너스 기준 횟수 (0=끄기)', placeholder: '5', required: false }, { id: 'streak_bonus', label: '연속보너스 금액 (P)', placeholder: '300', required: false }]),
-    ap_attend_rank_cfg:   () => makeModal('attend_rank_cfg',   '🏆 출석 등수보상 설정', [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'rank1', label: '1등 보상 (P)', placeholder: '100', required: false }, { id: 'rank2', label: '2등 보상 (P)', placeholder: '50', required: false }, { id: 'rank3', label: '3등 보상 (P)', placeholder: '30', required: false }]),
-    ap_attend_streak_cfg: () => makeModal('attend_streak_cfg', '🔥 연속출석 보너스 설정', [{ id: 'days', label: '기준 연속일수 (0=끄기)', placeholder: '7', required: false }, { id: 'bonus', label: '보너스 금액 (P)', placeholder: '500', required: false }, { id: 'floor', label: '연속 초기화 기준일 (YYYY-MM-DD, 0=해제)', placeholder: '예: 2026-07-07 → 이전 기록 연속 제외', required: false }]),
-    ap_payback_cfg:  () => makeModal('payback_cfg',  '💸 페이백 설정',    [{ id: 'enabled', label: '자동지급 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'hour', label: '지급 시각 (KST 0~23시)', placeholder: '10', required: false }, { id: 'cap', label: '페이백 최대 한도 (P)', placeholder: '50000', required: false }]),
-    ap_comp_cfg:     () => makeModal('comp_cfg',     '💎 롤링 콤프 설정',  [{ id: 'enabled', label: '자동지급 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'rate', label: '콤프율 % (예: 3)', placeholder: '3', required: false }, { id: 'hour', label: '지급 시각 시 (KST 0~23)', placeholder: '10', required: false }, { id: 'minute', label: '지급 시각 분 (0~59)', placeholder: '30', required: false }]),
-    ap_jackpot_cfg:  () => makeModal('jackpot_cfg',  '🎰 채팅 잭팟 설정', [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1' }, { id: 'chance', label: '당첨 확률 % (예: 2)', placeholder: '2', required: false }, { id: 'min', label: '최소 당첨금 (P)', placeholder: '1', required: false }, { id: 'max', label: '최대 당첨금 (P)', placeholder: '55', required: false }, { id: 'cooldown', label: '쿨다운 (초)', placeholder: '60', required: false }]),
-    ap_jackpot_drop: () => makeModal('jackpot_drop', '🎁 잭팟 아이템 드랍', [{ id: 'timeout', label: '탐아권 1분 드랍 확률 % (0=끄기)', placeholder: '예: 10', required: false }, { id: 'defense', label: '방어권 1분 드랍 확률 % (0=끄기)', placeholder: '예: 10', required: false }]),
-    ap_lotto_refill: () => makeModal('lotto_refill', '🔄 복권 리필',      [{ id: 'itemId', label: '복권 번호 (🎰 복권관리 참고)', placeholder: _defLotto }, { id: 'qty', label: '리필 수량 (비우면 오늘 판매량 전량 리셋)', placeholder: '예: 50', required: false }]),
-    // ── 🎰 통합복권 관리 GUI 모달 ──
-    lotto_new:         () => makeModal('lotto_new',         '➕ 통합복권 생성',    [{ id: 'name', label: '복권 이름' }, { id: 'price', label: '1장 가격 (P)', placeholder: '예: 300' }, { id: 'daily', label: '하루 판매 한도 (0=무제한)', placeholder: '0', required: false }]),
-    lotto_edit:        () => makeModal('lotto_edit',        '✏️ 복권 이름/가격 수정', [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'name', label: '새 이름 (비우면 유지)', required: false }, { id: 'price', label: '새 가격 P (비우면 유지)', required: false }, { id: 'daily', label: '하루한정 (비우면 유지)', required: false }]),
-    lotto_delprize:    () => makeModal('lotto_delprize',    '🗑️ 상품 삭제',       [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'idx', label: '삭제할 상품 번호 (현황의 1,2,3..)', placeholder: '예: 3' }]),
-    lotto_delete:      () => makeModal('lotto_delete',      '❌ 복권 삭제',        [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'confirm', label: '"삭제" 입력 시 완전 삭제', placeholder: '삭제' }]),
-    lotto_toggle:      () => makeModal('lotto_toggle',      '🔘 활성/비활성 토글',  [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }]),
-    lotto_refill_g:    () => makeModal('lotto_refill',      '🔄 복권 리필',        [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'qty', label: '리필 수량 (비우면 전량 리셋)', required: false }]),
-    lotto_add_timeout: () => makeModal('lotto_add_timeout', '⏱️ 탐아권 상품 추가',  [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'pct', label: '당첨 확률 % (예: 10)' }, { id: 'prize', label: '지급할 탐아권 아이템 번호', placeholder: '예: 7' }]),
-    lotto_add_defense: () => makeModal('lotto_add_defense', '🛡️ 방어권 상품 추가',  [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'pct', label: '당첨 확률 % (예: 10)' }, { id: 'prize', label: '지급할 방어권 아이템 번호', placeholder: '예: 8' }]),
-    lotto_add_role:    () => makeModal('lotto_add_role',    '🎭 역할 상품 추가',    [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'pct', label: '당첨 확률 % (예: 5)' }, { id: 'roleId', label: '역할 ID (역할 우클릭→ID 복사)' }, { id: 'days', label: '지속 일수 (기본 7)', required: false }, { id: 'max', label: '정원 (0=무제한)', required: false }]),
-    lotto_add_refund:  () => makeModal('lotto_add_refund',  '💰 환급 상품 추가',    [{ id: 'itemId', label: '복권 번호', placeholder: _defLotto }, { id: 'pct', label: '당첨 확률 % (예: 20)' }, { id: 'back', label: '환급 비율 % — 구매액의 (예: 50)' }]),
-    ap_boost_cfg:    () => makeModal('boost_cfg',    '⚡ 부스트 설정',     [{ id: 'cost', label: '사용 비용 (P)', placeholder: '100', required: false }, { id: 'mult', label: '적립 배율 (예: 3)', placeholder: '3', required: false }, { id: 'hours', label: '지속 시간 (시간)', placeholder: '24', required: false }]),
-    ap_bankloan_cfg: () => makeModal('bankloan_cfg', '🏦 셀프대출 설정',   [{ id: 'enabled', label: '활성화 (1=켜기 / 0=끄기)', placeholder: '1', required: false }, { id: 'amount', label: '기본 대출금액 (P, 3등급 기준)', placeholder: '10000', required: false }, { id: 'rate', label: '기본 일이자율 % (예: 1)', placeholder: '1', required: false }, { id: 'autorepay', label: '자동상환 비율 % (잭팟/범프/출석)', placeholder: '50', required: false }, { id: 'duedays', label: '상환 권장기한 (일, 초과 시 연체)', placeholder: '14', required: false }]),
-    ap_credit_adjust:() => makeModal('credit_adjust','📊 신용도 조정',     [{ id: 'userId', label: '유저 ID 또는 닉네임' }, { id: 'adjust', label: '조정값 (+50 / -30 / =700 / 삭제)', placeholder: '삭제 입력 시 변동기록 전체 삭제 (점수 유지)' }, { id: 'reason', label: '사유', placeholder: '예: 이벤트 보상', required: false }]),
-    ap_slot_rtp:     () => {
-      const cur = k => { const r = queries.getSetting.get('slot_rtp_' + k); return (r && r.value) || '92'; };
-      return makeModal('slot_rtp', '🎛️ 슬롯 RTP 설정 (80~99%)', [
-        { id: 'sugarpop', label: '🍭 슈가팝 보난자 RTP %', placeholder: cur('sugarpop'), required: false },
-        { id: 'thunder',  label: '⚡ 갓 오브 썬더 RTP %',  placeholder: cur('thunder'),  required: false },
-        { id: 'wolfmoon', label: '🐺 와일드 문 RTP %',     placeholder: cur('wolfmoon'), required: false },
-        { id: 'sevens',   label: '🔥 슈퍼 세븐 RTP %',     placeholder: cur('sevens'),   required: false },
-        { id: 'gemrush',  label: '💎 젬 러시 RTP %',       placeholder: cur('gemrush'),  required: false },
-      ]);
-    },
-  };
-
-  // ── 신규 이벤트 기능: 봇 소유자 전용 게이트 ──
-  if (customId === 'ap_air_start' || customId === 'ap_air_draw' || customId === 'ap_redist') {
-    if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) {
-      await interaction.reply({ content: '🔒 추첨/재분배는 봇 소유자 전용입니다.', flags: 64 }).catch(() => {});
-      return;
-    }
-  }
-
-  // 🎰 ap_prog: 프로그레시브 잭팟 관리 GUI 띄우기
-  if (customId === 'ap_prog') {
-    const progCmd = interaction.client.commands.get('프로그레시브');
-    await interaction.reply({
-      embeds: [progressive.statusEmbed()],
-      components: progCmd ? progCmd.buildRows() : [],
-      flags: 64,
-    }).catch(() => {});
-    return;
-  }
-
-  // 🪂 ap_air_start: 에어드랍 추첨 대상 수집 시작 (모달 없이 즉시)
-  if (customId === 'ap_air_start') {
-    const res = airdrop.startCollect(interaction.guild);
-    const sent = await interaction.channel.send({ embeds: [airdrop.getStatusEmbed()] }).catch(() => null);
-    if (sent) airdrop.attachStatusMessage(sent);   // 실시간 인원 갱신
-    await interaction.reply({ content: `✅ 추첨 수집 시작 (온라인 ${res.online}명 / 풀 ${res.total}명). 인원은 실시간 갱신돼요. 마감하려면 **🎉 추첨 실행**.`, flags: 64 }).catch(() => {});
-    return;
-  }
-
-  // 📊 ap_newstatus: 신규 기능 설정값 현황
-  if (customId === 'ap_newstatus') {
-    const gv = (k, d) => { const r = queries.getSetting.get(k); return r && r.value != null ? r.value : d; };
-    const onoff = v => (v === '0' ? '🔴 OFF' : '🟢 ON');
-    const air = airdrop.getStatus();
-    const embed = new EmbedBuilder()
-      .setColor(0x8b5cf6)
-      .setTitle('📊 신규 기능 현황')
-      .addFields(
-        { name: '📅 출석체크', value: `${onoff(gv('attendance_enabled', '1'))} | 보상 **${parseInt(gv('attendance_reward', '1000')).toLocaleString()}P**`, inline: false },
-        { name: '🏆 출석 등수보상', value: `${onoff(gv('attendance_rank_enabled', '0'))} | 1등 **${parseInt(gv('attend_rank1_reward', '5000')).toLocaleString()}P** · 2등 **${parseInt(gv('attend_rank2_reward', '3000')).toLocaleString()}P** · 3등 **${parseInt(gv('attend_rank3_reward', '2000')).toLocaleString()}P** | 그외 기본보상`, inline: false },
-        { name: '🔥 연속출석 보너스', value: `${parseInt(gv('attend_streak_days', '7')) > 0 ? '🟢 ON' : '🔴 OFF'} | **${parseInt(gv('attend_streak_days', '7'))}일** 연속마다 **+${parseInt(gv('attend_streak_bonus', '5000')).toLocaleString()}P**${gv('attend_streak_floor_date', '') ? ` | 기준일 **${gv('attend_streak_floor_date', '')}**` : ''}`, inline: false },
-        { name: '🚀 범프', value: `${onoff(gv('bump_enabled', '1'))} | 보상 **${parseInt(gv('bump_reward', '5000')).toLocaleString()}P** | 연속보너스 ${parseInt(gv('bump_streak_every', '5')) > 0 ? `🟢 누적 **${parseInt(gv('bump_streak_every', '5'))}회**마다 **+${parseInt(gv('bump_streak_bonus', '10000')).toLocaleString()}P**` : '🔴 OFF'}`, inline: false },
-        { name: '💸 페이백', value: `${onoff(gv('payback_enabled', '1'))} | 매일 KST **${String(parseInt(gv('payback_hour', '10'))).padStart(2, '0')}:${String(parseInt(gv('payback_minute', '0'))).padStart(2, '0')}** 자동지급 | 손실 10% (최대 ${parseInt(gv('payback_max_cap', '5000000')).toLocaleString()}P)`, inline: false },
-        { name: '💎 롤링 콤프', value: `${onoff(gv('comp_enabled', '1'))} | 매일 KST **${String(parseInt(gv('comp_hour', '10'))).padStart(2, '0')}:${String(parseInt(gv('comp_minute', '30'))).padStart(2, '0')}** 자동지급 | 베팅 턴오버의 **${+(parseFloat(gv('comp_rate', '0.5'))).toFixed(2)}%**`, inline: false },
-        { name: '🎰 채팅 잭팟', value: `${onoff(gv('chat_jackpot_enabled', '1'))} | 확률 **${(parseFloat(gv('chat_jackpot_chance', '0.02')) * 100).toFixed(2)}%** | ${parseInt(gv('chat_jackpot_min', '1')).toLocaleString()}~${parseInt(gv('chat_jackpot_max', '1000')).toLocaleString()}P | 쿨다운 ${Math.round(parseInt(gv('chat_jackpot_cooldown_ms', '60000')) / 1000)}초`, inline: false },
-        { name: '♻️ 포인트 재분배', value: `몰수 기준 **${gv('redist_seize_days', '7')}일** 무활동 | 분배 대상 최근 **${gv('redist_active_days', '2')}일** 활동자`, inline: false },
-        { name: '🏦 셀프대출', value: `${onoff(gv('bank_loan_enabled', '1'))} | 기본 **${parseInt(gv('bank_loan_amount', '100000')).toLocaleString()}P** · 일이자 **${parseFloat(gv('bank_loan_rate', '1'))}%** | 자동상환 **${parseFloat(gv('bank_loan_autorepay', '50'))}%** | 권장기한 **${parseInt(gv('bank_loan_due_days', '14'))}일**`, inline: false },
-        { name: '🪂 에어드랍 수집', value: air.active ? `🟢 수집중 (풀 ${air.size}명)` : '🔴 비활성', inline: false },
-        { name: '🎰 슬롯 RTP', value: (() => {
-          const se = require('./src/slot-engine');
-          return se.GAME_ORDER.map(g => `${se.GAMES[g].emoji} **${gv('slot_rtp_' + g, '92')}%**`).join(' · ') + ' | 🎛️ 슬롯 RTP 버튼으로 변경 (기본 92)';
-        })(), inline: false },
-      )
-      .setTimestamp();
-    await interaction.reply({ embeds: [embed], flags: 64 }).catch(() => {});
-    return;
-  }
-
-  // 버튼 → 정보 표시형 (모달 없이)
-  if (customId === 'ap_chlist') {
-    const channels = queries.getAllowedChannels.all();
-    const typeLabel = { chat: '💬 채팅', voice: '🔊 보이스', both: '🔀 채팅+보이스' };
-
-    const wl = channels.filter(c => c.channel_type !== 'blacklist');
-    const bl = channels.filter(c => c.channel_type === 'blacklist');
-    const chatChs  = wl.filter(c => c.channel_type === 'chat'  || c.channel_type === 'both');
-    const voiceChs = wl.filter(c => c.channel_type === 'voice' || c.channel_type === 'both');
-
-    const wlLines = wl.length
-      ? wl.map(c => `${typeLabel[c.channel_type] || '?'} <#${c.channel_id}>`).join('\n')
-      : '(없음 → 전체 채널 적립 허용)';
-    const blLines = bl.length
-      ? bl.map(c => `🚫 <#${c.channel_id}> \`${c.channel_name || c.channel_id}\``).join('\n')
-      : '(없음)';
-
-    const text =
-      `**[적립 허용 화이트리스트]**\n${wlLines}\n` +
-      `💬 채팅: ${chatChs.length === 0 ? '전체 허용' : `${chatChs.length}개만`} · 🔊 보이스: ${voiceChs.length === 0 ? '전체 허용' : `${voiceChs.length}개만`}\n\n` +
-      `**[적립 제외 블랙리스트]** (이 채널은 적립 안 됨)\n${blLines}`;
-
-    await interaction.reply({ content: `📋 **채널 목록**\n${text}`, flags: 64 }).catch(() => {});
-    return;
-  }
-
-  if (customId === 'ap_rewards') {
-    const chatRow  = queries.getSetting.get('chat_reward');
-    const voiceRow = queries.getSetting.get('voice_reward');
-    const text = [
-      `💬 채팅 보상: **${chatRow ? chatRow.value : '0'}P** / 분`,
-      `🔊 보이스 보상: **${voiceRow ? voiceRow.value : '0'}P** / 분`,
-    ].join('\n');
-    await interaction.reply({ content: text, flags: 64 }).catch(() => {});
-    return;
-  }
-
-  if (customId === 'ap_loanlist') {
-    const loans = queries.getAllActiveLoans.all();
-    const text = loans.length === 0 ? '📭 활성 대출 없음' :
-      loans.slice(0, 15).map(l => {
-        const owed = l.remaining + calcInterest(l.principal, l.interest_rate, l.created_at, l.due_date, l.lender_id === '1504131193157849118');
-        return `**#${l.id}** <@${l.borrower_id}> | ${loanStatusText(l)} | ${owed.toLocaleString()}P`;
-      }).join('\n');
-    await interaction.reply({ content: text, flags: 64 }).catch(() => {});
-    return;
-  }
-
-  // 📦 ap_shoplist: 상점 목록
-  if (customId === 'ap_shoplist') {
-    const items = queries.getAllShopItems.all();
-    if (!items.length) { await interaction.reply({ content: '📭 등록된 아이템이 없습니다.', flags: 64 }).catch(() => {}); return; }
-    const TYPE_LABEL = { general: '일반', timeout: '⏱️TO', defense: '🛡️방', admin: '🔒관' };
-    const itemLines = items.map(i => `\`#${i.id}\` ${i.name} — ${i.price.toLocaleString()}P [${TYPE_LABEL[i.item_type] || i.item_type}]${i.stock === -1 ? '' : ' 재고:' + i.stock}`).join('\n');
-    const chunks = []; let cur = '📦 **상점 아이템 목록**\n';
-    for (const ln of itemLines.split('\n')) { if (cur.length + ln.length + 1 > 1900) { chunks.push(cur); cur = ''; } cur += ln + '\n'; }
-    if (cur.trim()) chunks.push(cur);
-    await interaction.reply({ content: chunks[0], flags: 64 }).catch(() => {});
-    for (let i = 1; i < chunks.length; i++) await interaction.followUp({ content: chunks[i], flags: 64 }).catch(() => {});
-    return;
-  }
-
-  // 🎰 ap_lotto_status: 통합복권 관리 GUI (프로그레시브식 버튼 관리)
-  if (customId === 'ap_lotto_status') {
-    const lp = require('./src/lottery-panel');
-    await interaction.reply({ embeds: [lp.statusEmbed(interaction.guild)], components: lp.buildRows(), flags: 64, allowedMentions: { parse: [] } }).catch(() => {});
-    return;
-  }
-  // 🔃 복권관리 새로고침
-  if (customId === 'lotto_refresh') {
-    const lp = require('./src/lottery-panel');
-    await interaction.update({ embeds: [lp.statusEmbed(interaction.guild)], components: lp.buildRows() }).catch(() => {});
-    return;
-  }
-
-  // 📢 ap_announce: 공지 발송 (소유자 전용)
-  if (customId === 'ap_announce') {
-    if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) {
-      await interaction.reply({ content: '🔒 봇 소유자 전용입니다.', flags: 64 }).catch(() => {}); return;
-    }
-    const annModal = new ModalBuilder().setCustomId('apm_announce').setTitle('📢 공지 발송');
-    annModal.addComponents(
-      new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('title').setLabel('공지 제목').setStyle(TextInputStyle.Short).setRequired(true)),
-      new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('content').setLabel('공지 내용').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(2000)),
-    );
-    await interaction.showModal(annModal).catch(() => {}); return;
-  }
-
-  const modalFn = modals[customId];
-  if (modalFn) await interaction.showModal(modalFn()).catch(() => {});
-}
-
-// ID(숫자) 또는 닉네임으로 유저 조회
-function resolveUser(input) {
-  if (!input) return null;
-  if (/^\d+$/.test(input.trim())) return queries.getUser.get(input.trim());
-  return queries.getUserByName.get(input.trim());
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
-// 관리자 패널 모달 처리
-// ──────────────────────────────────────────────────────────────────────────────
-async function handleAdminPanelModal(interaction, rawId) {
-  try { await interaction.deferReply({ flags: 64 }); } catch { return; }
-  const type = rawId.replace('apm_', '');
-  const get  = key => { try { return interaction.fields.getTextInputValue(key).trim(); } catch { return ''; } };
-
-  if (type === 'give') {
-    const input = get('userId'), amount = parseInt(get('amount'));
-    const user = resolveUser(input);
-    if (!user) return interaction.editReply('❌ 유저를 찾을 수 없습니다. (ID 또는 닉네임 확인)');
-    db.prepare('UPDATE users SET balance = balance + ? WHERE discord_id = ?').run(amount, user.discord_id);
-    const u = queries.getUser.get(user.discord_id);
-    queries.logTransaction.run(user.id, 'admin_give', amount, u.balance, '관리자 지급(패널)', null);
-    return interaction.editReply(`✅ **${user.username}** 에게 **${amount.toLocaleString()}P** 지급. 잔액: **${u.balance.toLocaleString()}P**`);
-  }
-
-  if (type === 'take') {
-    const input = get('userId'), amount = parseInt(get('amount'));
-    const user = resolveUser(input);
-    if (!user) return interaction.editReply('❌ 유저를 찾을 수 없습니다. (ID 또는 닉네임 확인)');
-    const r = db.prepare('UPDATE users SET balance = balance - ? WHERE discord_id = ? AND balance >= ?').run(amount, user.discord_id, amount);
-    if (r.changes === 0) return interaction.editReply('❌ 잔액 부족');
-    const u = queries.getUser.get(user.discord_id);
-    queries.logTransaction.run(user.id, 'admin_take', -amount, u.balance, '관리자 차감(패널)', null);
-    return interaction.editReply(`✅ **${user.username}** 에서 **${amount.toLocaleString()}P** 차감. 잔액: **${u.balance.toLocaleString()}P**`);
-  }
-
-  if (type === 'adjust') {
-    const input = get('userId'), amount = parseInt(get('amount'));
-    const user = resolveUser(input);
-    if (!user) return interaction.editReply('❌ 유저를 찾을 수 없습니다. (ID 또는 닉네임 확인)');
-    db.prepare('UPDATE users SET balance = ? WHERE discord_id = ?').run(amount, user.discord_id);
-    return interaction.editReply(`✅ **${user.username}** 잔액 → **${amount.toLocaleString()}P**`);
-  }
-
-  if (type === 'lotto_refill') {
-    const itemId = parseInt(get('itemId'));
-    if (!Number.isFinite(itemId)) return interaction.editReply('❌ 올바른 복권 번호를 입력하세요.');
-    const item = db.prepare('SELECT * FROM shop_items WHERE id = ?').get(itemId);
-    if (!item || (item.item_type !== 'lottery' && item.item_type !== 'role_lottery' && item.item_type !== 'unified')) return interaction.editReply(`❌ **#${itemId}**는 복권이 아닙니다. 🎟️ 복권 현황에서 번호를 확인하세요.`);
-    const qtyRaw = get('qty');
-    const qty = qtyRaw === '' ? null : parseInt(qtyRaw);
-    if (qty !== null && (!Number.isFinite(qty) || qty < 1)) return interaction.editReply('❌ 리필 수량은 1 이상이거나 비워주세요(전량 리셋).');
-    const res   = lottery.refill(itemId, qty);
-    const limit = item.lotto_daily_limit || 0;
-    const remainText = limit === 0 ? '무제한' : `${Math.max(0, limit - res.after)}장`;
-    return interaction.editReply(
-      `🔄 **#${itemId} ${item.name}** 리필 완료!\n` +
-      `오늘 판매량 **${res.before} → ${res.after}장**` + (qty === null ? ' (전량 리셋)' : ` (${qty}장 충전)`) +
-      `\n현재 구매 가능: **${remainText}**`
-    );
-  }
-
-  if (type === 'userinfo') {
-    const input = get('userId');
-    const user = resolveUser(input);
-    if (!user) return interaction.editReply('❌ 유저를 찾을 수 없습니다. (ID 또는 닉네임 확인)');
-    return interaction.editReply(`👤 **${user.username}** (<@${user.discord_id}>) | 잔액: **${user.balance.toLocaleString()}P** | 가입: <t:${user.created_at}:D>`);
-  }
-
-  if (type === 'slot_rtp') {
-    // 슬롯 게임별 RTP 저장 (80~99%, 빈칸은 유지) — 다음 스핀부터 즉시 적용
-    const slotEng = require('./src/slot-engine');
-    const changed = [], invalid = [];
-    for (const gid of slotEng.GAME_ORDER) {
-      const raw = get(gid);
-      if (raw === '') continue;
-      const v = parseFloat(raw);
-      if (!Number.isFinite(v) || v < 80 || v > 99) { invalid.push(`${slotEng.GAMES[gid].name}: "${raw}"`); continue; }
-      queries.setSetting.run('slot_rtp_' + gid, String(v));
-      changed.push(`${slotEng.GAMES[gid].emoji} ${slotEng.GAMES[gid].name} → **${v}%**`);
-    }
-    const cur = k => { const r = queries.getSetting.get('slot_rtp_' + k); return (r && r.value) || '92'; };
-    const summary = slotEng.GAME_ORDER.map(gid => `${slotEng.GAMES[gid].emoji} ${cur(gid)}%`).join(' · ');
-    let msg = changed.length ? `✅ 슬롯 RTP 변경됨 (다음 스핀부터 적용):\n${changed.join('\n')}` : 'ℹ️ 변경된 항목이 없습니다.';
-    if (invalid.length) msg += `\n❌ 무시됨 (80~99 범위 밖): ${invalid.join(', ')}`;
-    msg += `\n\n현재 설정: ${summary}\n프리스핀 구매는 구매 시점 RTP로 고정 · 배당표에 자동 반영`;
-    return interaction.editReply(msg);
-  }
-
-  if (type === 'addgame') {
-    const gameId = get('gameId'), name = get('name'), tableKey = get('tableKey');
-    db.prepare('INSERT OR REPLACE INTO prag_games (game_id, name, table_key) VALUES (?, ?, ?)').run(gameId, name, tableKey);
-    poller.addTable(gameId);
-    return interaction.editReply(`✅ 게임 추가: **${name}** (\`${gameId}\`)`);
-  }
-
-  if (type === 'removegame') {
-    const gameId = get('gameId');
-    db.prepare('UPDATE prag_games SET is_enabled = 0 WHERE game_id = ?').run(gameId);
-    poller.removeTable(gameId);
-    return interaction.editReply(`✅ 게임 비활성화: \`${gameId}\``);
-  }
-
-  if (type === 'commission') {
-    const gameId = get('gameId'), rate = parseFloat(get('rate')) / 100;
-    db.prepare('UPDATE prag_games SET commission = ? WHERE game_id = ?').run(rate, gameId);
-    return interaction.editReply(`✅ **${gameId}** 수수료: **${(rate * 100).toFixed(1)}%**`);
-  }
-
-  if (type === 'panel') {
-    const gameId = get('gameId'), channelId = get('channelId');
-    const game = queries.getPragGame.get(gameId);
-    if (!game) return interaction.editReply('❌ 게임 없음');
-    const msg = await panel.create(channelId, gameId, game.name);
-    if (!msg) return interaction.editReply('❌ 패널 생성 실패');
-    return interaction.editReply(`✅ 패널 생성: <#${channelId}>`);
-  }
-
-  if (type === 'addch') {
-    const channelId = get('channelId').replace(/[<#>]/g, '').trim();
-    if (!channelId) return interaction.editReply('❌ 채널 ID를 입력하세요.');
-    let chType = (get('type') || 'both').toLowerCase();
-    if (['제외', 'blacklist', 'block', '차단', '잠수'].includes(chType)) chType = 'blacklist';
-    if (!['chat', 'voice', 'both', 'blacklist'].includes(chType)) chType = 'both';
-    queries.addChannel.run(channelId, channelId, chType);
-    const label = chType === 'blacklist' ? '🚫 적립 제외(블랙리스트) 등록' : `포인트 적립 허용 (${chType})`;
-    return interaction.editReply(`✅ <#${channelId}> ${label}`);
-  }
-
-  if (type === 'removech') {
-    const channelId = get('channelId');
-    queries.removeChannel.run(channelId);
-    return interaction.editReply(`✅ <#${channelId}> 적립 채널 제거`);
-  }
-
-  if (type === 'setreward') {
-    const rewardType = get('type'), points = parseInt(get('points')) || 0;
-    const key = rewardType === 'chat' ? 'chat_reward' : 'voice_reward';
-    queries.setSetting.run(key, String(points));
-    queries.setSetting.run(`${key}_enabled`, points > 0 ? '1' : '0');
-    return interaction.editReply(`✅ ${rewardType === 'chat' ? '💬 채팅' : '🔊 보이스'} 보상: **${points.toLocaleString()}P**/분 ${points > 0 ? '활성화' : '비활성화'}`);
-  }
-
-  if (type === 'bankloan_cfg') {
-    const enabled  = get('enabled');
-    const amount   = parseInt(get('amount').replace(/,/g, ''));
-    const rate     = parseFloat(get('rate'));
-    const autorep  = parseFloat(get('autorepay'));
-    const duedays  = parseInt(get('duedays'));
-    if (enabled === '0' || enabled === '1') queries.setSetting.run('bank_loan_enabled', enabled);
-    if (Number.isFinite(amount)  && amount  > 0)                  queries.setSetting.run('bank_loan_amount', String(amount));
-    if (Number.isFinite(rate)    && rate    >= 0)                 queries.setSetting.run('bank_loan_rate', String(rate));
-    if (Number.isFinite(autorep) && autorep >= 0 && autorep <= 100) queries.setSetting.run('bank_loan_autorepay', String(autorep));
-    if (Number.isFinite(duedays) && duedays > 0)                  queries.setSetting.run('bank_loan_due_days', String(duedays));
-    const cfg = bankLoan.getConfig();
-    bankPanel.refresh(); // 패널 안내문 갱신
-    return interaction.editReply(
-      `✅ 🏦 셀프대출 설정 저장!\n` +
-      `${cfg.enabled ? '🟢 활성화' : '🔴 비활성화'} | 기본 대출금 **${cfg.baseAmount.toLocaleString()}P** (3등급 기준)\n` +
-      `일 이자율 **${(cfg.baseRate * 100).toFixed(2)}%** | 자동상환 **${Math.round(cfg.autoRepayRatio * 100)}%** | 권장기한 **${cfg.dueDays}일**`
-    );
-  }
-
-  if (type === 'credit_adjust') {
-    const input  = get('userId');
-    const adjRaw = get('adjust').replace(/,/g, '').trim();
-    const reason = get('reason') || '관리자 조정';
-    const user = resolveUser(input);
-    if (!user) return interaction.editReply('❌ 유저를 찾을 수 없습니다. (ID 또는 닉네임 확인)');
-
-    // 변동기록 전체 삭제 (점수는 유지)
-    if (adjRaw === '삭제' || adjRaw.toLowerCase() === 'clear') {
-      const deleted = creditSys.clearLog(user.discord_id);
-      const score = creditSys.getScore(user.discord_id);
-      return interaction.editReply(
-        `🧹 **${user.username}** 신용 변동기록 **${deleted}건** 삭제 완료 (점수는 **${score}점** 유지)\n` +
-        `점수도 초기화하려면 조정값에 \`=500\` 입력`
-      );
-    }
-
-    let res;
-    if (adjRaw.startsWith('=')) {
-      const v = parseInt(adjRaw.slice(1));
-      if (!Number.isFinite(v)) return interaction.editReply('❌ 조정값 형식: `+50` / `-30` / `=700`');
-      res = creditSys.setScore(user.discord_id, v, `관리자 조정: ${reason}`);
-    } else {
-      const v = parseInt(adjRaw);
-      if (!Number.isFinite(v) || v === 0) return interaction.editReply('❌ 조정값 형식: `+50` / `-30` / `=700`');
-      res = creditSys.addScore(user.discord_id, v, `관리자 조정: ${reason}`);
-    }
-    if (!res) return interaction.editReply('❌ 신용점수 조정 실패 (계정 없음)');
-    return interaction.editReply(
-      `✅ **${user.username}** 신용점수 조정 완료\n` +
-      `📊 **${res.before}점 → ${res.after}점** (${res.delta >= 0 ? '+' : ''}${res.delta}) — ${creditSys.tierLabel(res.after)}\n` +
-      `사유: ${reason}`
-    );
-  }
-
-  if (type === 'boost_cfg') {
-    const cost = parseInt(get('cost')), mult = parseFloat(get('mult')), hours = parseInt(get('hours'));
-    if (Number.isFinite(cost)  && cost  > 0) queries.setSetting.run('boost_cost', String(cost));
-    if (Number.isFinite(mult)  && mult  >= 1) queries.setSetting.run('boost_multiplier', String(mult));
-    if (Number.isFinite(hours) && hours > 0) queries.setSetting.run('boost_hours', String(hours));
-    const gv = (k, d) => { const r = queries.getSetting.get(k); return r && r.value ? r.value : d; };
-    return interaction.editReply(`⚡ 부스트 설정 저장!\n비용 **${parseInt(gv('boost_cost', '10000')).toLocaleString()}P** · 배율 **${gv('boost_multiplier', '3')}배** · 지속 **${gv('boost_hours', '24')}시간**`);
-  }
-
-  if (type === 'loanapprove') {
-    const loanId = parseInt(get('loanId'));
-    const { ok, msg } = approveLoan(loanId);
-    if (!ok) return interaction.editReply(`❌ ${msg}`);
-    const loan = queries.getLoan.get(loanId);
-    return interaction.editReply(`✅ 대출 #${loanId} 승인 — <@${loan.borrower_id}>에게 **${loan.principal.toLocaleString()}P** 지급`);
-  }
-
-  if (type === 'loanreject') {
-    const loanId = parseInt(get('loanId'));
-    const loan = queries.getLoan.get(loanId);
-    if (!loan || loan.status !== 'pending') return interaction.editReply('❌ 거절 불가');
-    queries.updateLoanStatus.run('cancelled', loanId);
-    return interaction.editReply(`✅ 대출 #${loanId} 거절됨`);
-  }
-
-  if (type === 'forcecollect') {
-    const userId = get('userId');
-    const { ok, msg, collected } = forceCollect(userId, interaction.user.id);
-    if (!ok) return interaction.editReply(`❌ ${msg}`);
-    return interaction.editReply(`✅ <@${userId}> 강제 징수: **${collected.toLocaleString()}P**`);
-  }
-
-  if (type === 'reset') {
-    const keep    = parseInt(get('keep')) || 0;
-    const confirm = get('confirm');
-    const full    = /^\s*(y|yes|ㅇ|전체)/i.test(get('full') || '');
-    if (confirm !== '경제초기화확인') return interaction.editReply('❌ 확인 문자열 틀림. "경제초기화확인" 입력 필수');
-    const r = await require('./src/economy-reset').resetEconomy(db, queries, { keep, full, client, by: interaction.user.id });
-    bankPanel.refresh();
-    let msg = `♻️ 경제 초기화 완료 — **${r.count}명** → **${keep.toLocaleString()}P** (운영기금 유지)\n` +
-              `💳 대출 **${r.loanCount}건** 전체 취소 · 📊 신용점수 전원 **500점** 초기화 · 변동기록 삭제`;
-    if (r.full) msg += `\n🧹 **전체초기화**: 인벤 ${r.wiped.inventory} · 칭호 ${r.wiped.titles} · 도전과제 ${r.wiped.challenge} · 전적 ${r.wiped.stats} · 출석 ${r.wiped.attend} · 역할기록 ${r.wiped.roles}건 삭제 (디스코드 역할 ${r.rolesRemoved}개 회수)`;
-    return interaction.editReply(msg);
-  }
-
-  // ── 관리자 대출 ──
-  if (type === 'adminloan') {
-    const input = get('userId'), amount = parseInt(get('amount'));
-    const rate = !isNaN(parseFloat(get('rate'))) ? parseFloat(get('rate')) / 100 : 0.05;
-    const daysN = parseInt(get('days'));
-    const days = !isNaN(daysN) && daysN > 0 ? daysN : null;
-    const dueDate = days ? Math.floor(Date.now() / 1000) + days * 86400 : null;
-    const user = resolveUser(input);
-    if (!user) return interaction.editReply('❌ 유저를 찾을 수 없습니다.');
-    if (!Number.isFinite(amount) || amount < 100) return interaction.editReply('❌ 금액은 100P 이상이어야 합니다.');
-    const info = queries.createLoan.run(user.discord_id, null, amount, amount, rate, 1, dueDate, 'pending', '관리자패널 대출', 0);
-    const loanId = info.lastInsertRowid;
-    const loanEmbed = new EmbedBuilder()
-      .setColor(0xf59e0b).setTitle('💳 관리자 대출 제의')
-      .setDescription(`관리자가 <@${user.discord_id}>님에게 대출을 제의했습니다.`)
-      .addFields(
-        { name: '대출 ID', value: `#${loanId}`, inline: true },
-        { name: '금액', value: `${amount.toLocaleString()}P`, inline: true },
-        { name: '이자율', value: `${(rate*100).toFixed(1)}%${days ? '(총)' : '/일'}`, inline: true },
-        { name: '기간', value: days ? `${days}일` : '무기한', inline: true },
-      ).setTimestamp();
-    const loanRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`loan_accept|${loanId}`).setLabel('✅ 수락').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId(`loan_decline|${loanId}`).setLabel('❌ 거절').setStyle(ButtonStyle.Danger),
-    );
-    await interaction.channel.send({ embeds: [loanEmbed], components: [loanRow] }).catch(() => {});
-    return interaction.editReply(`✅ **${user.username}** 님에게 대출 제의 완료 (ID: **#${loanId}**)`);
-  }
-
-  // ── 아이템 지급 ──
-  if (type === 'itemgive') {
-    const input = get('userId'), itemId = parseInt(get('itemId')), qty = Math.max(1, parseInt(get('qty')) || 1);
-    const user = resolveUser(input);
-    if (!user) return interaction.editReply('❌ 유저를 찾을 수 없습니다.');
-    const item = queries.getShopItem.get(itemId);
-    if (!item) return interaction.editReply(`❌ 아이템 ID ${itemId} 를 찾을 수 없습니다. 📦 상점 목록을 확인하세요.`);
-    const existing = queries.getInventoryItem.get(user.discord_id, itemId);
-    if (existing) {
-      db.prepare('UPDATE user_inventory SET quantity = quantity + ? WHERE discord_id = ? AND item_id = ?').run(qty, user.discord_id, itemId);
-    } else {
-      db.prepare('INSERT INTO user_inventory (discord_id, item_id, quantity) VALUES (?, ?, ?)').run(user.discord_id, itemId, qty);
-    }
-    return interaction.editReply(`✅ **${user.username}** 에게 **${item.name}** × ${qty}개 지급`);
-  }
-
-  // ── 인벤토리 삭제 ──
-  if (type === 'itemdelete') {
-    const input = get('userId'), itemIdRaw = get('itemId').trim().toLowerCase();
-    const user = resolveUser(input);
-    if (!user) return interaction.editReply('❌ 유저를 찾을 수 없습니다.');
-    if (itemIdRaw === 'all') {
-      const r = db.prepare('DELETE FROM user_inventory WHERE discord_id = ?').run(user.discord_id);
-      return interaction.editReply(`✅ **${user.username}** 인벤토리 전체 삭제 (${r.changes}개 슬롯)`);
-    }
-    const itemId = parseInt(itemIdRaw);
-    if (isNaN(itemId)) return interaction.editReply('❌ 아이템 ID는 숫자 또는 all 입니다.');
-    const item = queries.getShopItem.get(itemId);
-    const r = db.prepare('DELETE FROM user_inventory WHERE discord_id = ? AND item_id = ?').run(user.discord_id, itemId);
-    if (r.changes === 0) return interaction.editReply('❌ 해당 아이템을 보유하지 않습니다.');
-    return interaction.editReply(`✅ **${user.username}** 의 **${item?.name || '아이템 #' + itemId}** 삭제 완료`);
-  }
-
-  // ── 공지 발송 ──
-  if (type === 'announce') {
-    if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) return interaction.editReply('🔒 봇 소유자 전용입니다.');
-    const annEmbed = new EmbedBuilder()
-      .setColor(0xf59e0b).setTitle(`📢 ${get('title')}`)
-      .setDescription(get('content'))
-      .setFooter({ text: `공지 by ${interaction.user.username}` }).setTimestamp();
-    await interaction.channel.send({ embeds: [annEmbed] }).catch(() => {});
-    return interaction.editReply('✅ 공지 발송 완료');
-  }
-
-  // ── 🎉 에어드랍 추첨 실행 ──
-  if (type === 'air_draw') {
-    if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) return interaction.editReply('🔒 봇 소유자 전용입니다.');
-    const n     = parseInt(get('count'));
-    const total = parseInt(get('total'));
-    if (!Number.isFinite(n) || n < 1)     return interaction.editReply('❌ 인원수는 1 이상이어야 합니다.');
-    if (!Number.isFinite(total) || total < 1) return interaction.editReply('❌ 포인트는 1 이상이어야 합니다.');
-
-    const res = airdrop.draw(interaction.client, n, total);
-    if (!res.ok) {
-      if (res.error === 'empty')     return interaction.editReply('❌ 수집된 대상이 없습니다. 먼저 🪂 추첨 수집시작을 누르세요.');
-      if (res.error === 'too_small') return interaction.editReply(`❌ 포인트가 너무 적어요. ${res.actualN}명에게 최소 1P씩 주려면 ${res.actualN}P 이상 필요합니다.`);
-      return interaction.editReply('❌ 추첨 중 오류가 발생했습니다.');
-    }
-    const sorted = res.winners.slice().sort((a, b) => b.amount - a.amount);
-    const lines  = sorted.map((w, i) => `${i + 1}. <@${w.id}> — **+${w.amount.toLocaleString()} P**`);
-    const embed = new EmbedBuilder()
-      .setColor(0xf59e0b)
-      .setTitle('🎉 에어드랍 추첨 결과!')
-      .setDescription(`총 **${res.total.toLocaleString()} P** 를 **${res.actualN}명**에게 랜덤 분배했어요! 🪂\n\n${lines.join('\n')}`)
-      .setTimestamp();
-    if (res.actualN < res.requested) embed.setFooter({ text: `요청 ${res.requested}명 > 풀 ${res.actualN}명 → 풀 인원만큼만 추첨됨` });
-    const airRepayField = bankLoan.autoRepaySummaryField(res.loanRepays);
-    if (airRepayField) embed.addFields(airRepayField);
-    await interaction.channel.send({ embeds: [embed], allowedMentions: { users: sorted.map(w => w.id) } }).catch(() => {});
-    return interaction.editReply(`✅ 추첨 완료 — ${res.actualN}명에게 ${res.total.toLocaleString()}P 분배. 결과를 채널에 공개했어요.`);
-  }
-
-  // ── ♻️ 포인트 재분배 (미리보기 → redist_confirm 버튼) ──
-  if (type === 'redist') {
-    if ((interaction.user.id !== OWNER_ID && interaction.user.id !== '1513191828629884981')) return interaction.editReply('🔒 봇 소유자 전용입니다.');
-    const n = parseInt(get('count'));
-    if (!Number.isFinite(n) || n < 1) return interaction.editReply('❌ 인원수는 1 이상이어야 합니다.');
-
-    // 현재 길드 멤버 목록 → 서버 탈퇴자 감지용 (실패 시 무활동 기준만)
-    let memberIdSet = null;
-    try { memberIdSet = await redistribute.fetchMemberIdSet(interaction.guild); }
-    catch (e) { console.error('[Redist] panel 멤버조회 실패:', e.message); }
-
-    const p = redistribute.preview(memberIdSet);
-    if (p.seizeCount === 0 || p.seizeTotal === 0) {
-      return interaction.editReply(`📭 몰수 대상이 없습니다.\n(최근 ${p.seizeDays}일 무활동 & 잔액 보유자 + 탈퇴자 없음)`);
-    }
-    if (p.candCount === 0) {
-      return interaction.editReply(`📭 분배 대상이 없습니다. (최근 ${p.activeDays}일 채팅 활동자 없음)`);
-    }
-    const actualN = Math.min(n, p.candCount);
-    const avg     = Math.floor(p.seizeTotal / actualN);
-    const embed = new EmbedBuilder()
-      .setColor(0xf59e0b)
-      .setTitle('⚠️ 포인트 재분배 미리보기')
-      .setDescription('아래 내용으로 실행할까요? **되돌릴 수 없습니다.**')
-      .addFields(
-        { name: `🔻 몰수 대상`, value: `**${p.seizeCount}명** / **${p.seizeTotal.toLocaleString()} P**\n_(무활동 ${p.inactiveCount}명 · 서버탈퇴 ${p.leftCount}명)_`, inline: false },
-        { name: `🎯 분배 대상 (최근 ${p.activeDays}일 활동)`, value: `${p.candCount}명 중 **${actualN}명** 추첨`, inline: true },
-        { name: '👤 1인당 평균', value: `약 ${avg.toLocaleString()} P`, inline: true },
-      )
-      .setTimestamp();
-    if (actualN < n) embed.setFooter({ text: `요청 ${n}명 > 활동자 ${p.candCount}명 → ${actualN}명만 추첨` });
-    redistribute.rememberMembers(interaction.user.id, memberIdSet); // 실행 시 동일 스냅샷 사용
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`redist_confirm|${actualN}`).setLabel('✅ 실행').setStyle(ButtonStyle.Danger),
-      new ButtonBuilder().setCustomId('redist_cancel').setLabel('❌ 취소').setStyle(ButtonStyle.Secondary),
-    );
-    return interaction.editReply({ embeds: [embed], components: [row] });
-  }
-
-  // ── 📅 출석 설정 ──
-  if (type === 'attend_cfg') {
-    const en = get('enabled'), rw = get('reward');
-    if (en !== '') queries.setSetting.run('attendance_enabled', en === '0' ? '0' : '1');
-    const rewardN = parseInt(rw);
-    if (rw !== '' && Number.isFinite(rewardN) && rewardN >= 0) queries.setSetting.run('attendance_reward', String(rewardN));
-    const cur = queries.getSetting.get('attendance_reward');
-    const enCur = queries.getSetting.get('attendance_enabled');
-    return interaction.editReply(`✅ 출석 설정 — ${(!enCur || enCur.value !== '0') ? '🟢 ON' : '🔴 OFF'} | 보상 **${parseInt(cur ? cur.value : '1000').toLocaleString()}P**`);
-  }
-
-  // ── 🚀 범프 설정 ──
-  if (type === 'bump_cfg') {
-    const en = get('enabled'), rw = get('reward');
-    if (en !== '') queries.setSetting.run('bump_enabled', en === '0' ? '0' : '1');
-    const rewardN = parseInt(rw);
-    if (rw !== '' && Number.isFinite(rewardN) && rewardN >= 0) queries.setSetting.run('bump_reward', String(rewardN));
-    const everyN = parseInt(get('streak_every'));
-    if (get('streak_every') !== '' && Number.isFinite(everyN) && everyN >= 0) queries.setSetting.run('bump_streak_every', String(everyN));
-    const bonusN = parseInt(get('streak_bonus'));
-    if (get('streak_bonus') !== '' && Number.isFinite(bonusN) && bonusN >= 0) queries.setSetting.run('bump_streak_bonus', String(bonusN));
-    const g = (k, d) => { const r = queries.getSetting.get(k); return r && r.value != null ? r.value : d; };
-    const enOn = (g('bump_enabled', '1') !== '0') ? '🟢 ON' : '🔴 OFF';
-    const evCur = parseInt(g('bump_streak_every', '5'));
-    const streakTxt = evCur > 0 ? `누적 **${evCur}회**마다 **+${parseInt(g('bump_streak_bonus', '10000')).toLocaleString()}P**` : '🔴 OFF';
-    return interaction.editReply(`✅ 범프 설정 — ${enOn} | 보상 **${parseInt(g('bump_reward', '5000')).toLocaleString()}P** | 연속보너스 ${streakTxt}`);
-  }
-
-  // ── 🏆 출석 등수보상 설정 ──
-  if (type === 'attend_rank_cfg') {
-    const en = get('enabled');
-    if (en !== '') queries.setSetting.run('attendance_rank_enabled', en === '0' ? '0' : '1');
-    for (const [field, key] of [['rank1', 'attend_rank1_reward'], ['rank2', 'attend_rank2_reward'], ['rank3', 'attend_rank3_reward']]) {
-      const v = parseInt(get(field));
-      if (get(field) !== '' && Number.isFinite(v) && v >= 0) queries.setSetting.run(key, String(v));
-    }
-    const g = (k, d) => { const r = queries.getSetting.get(k); return r && r.value != null ? r.value : d; };
-    const enOn = (g('attendance_rank_enabled', '0') === '1') ? '🟢 ON' : '🔴 OFF';
-    return interaction.editReply(
-      `✅ 출석 등수보상 — ${enOn} | 1등 **${parseInt(g('attend_rank1_reward', '5000')).toLocaleString()}P** · ` +
-      `2등 **${parseInt(g('attend_rank2_reward', '3000')).toLocaleString()}P** · 3등 **${parseInt(g('attend_rank3_reward', '2000')).toLocaleString()}P** | 그외 기본보상`
-    );
-  }
-
-  // ── 🔥 연속출석 보너스 설정 ──
-  if (type === 'attend_streak_cfg') {
-    const daysN = parseInt(get('days'));
-    if (get('days') !== '' && Number.isFinite(daysN) && daysN >= 0) queries.setSetting.run('attend_streak_days', String(daysN));
-    const bonusN = parseInt(get('bonus'));
-    if (get('bonus') !== '' && Number.isFinite(bonusN) && bonusN >= 0) queries.setSetting.run('attend_streak_bonus', String(bonusN));
-    const fl = get('floor');
-    if (fl === '0') queries.setSetting.run('attend_streak_floor_date', '');
-    else if (/^\d{4}-\d{2}-\d{2}$/.test(fl)) queries.setSetting.run('attend_streak_floor_date', fl);
-    else if (fl !== '') return interaction.editReply('❌ 기준일 형식 오류 — YYYY-MM-DD 또는 0(해제)으로 입력하세요.');
-    const g = (k, d) => { const r = queries.getSetting.get(k); return r && r.value != null ? r.value : d; };
-    const dCur = parseInt(g('attend_streak_days', '7'));
-    const flCur = g('attend_streak_floor_date', '');
-    const flTxt = flCur ? ` | 기준일 **${flCur}** (이전 기록 연속 제외)` : '';
-    return interaction.editReply(
-      dCur > 0
-        ? `✅ 연속출석 보너스 — 🟢 ON | **${dCur}일** 연속마다 **+${parseInt(g('attend_streak_bonus', '5000')).toLocaleString()}P**${flTxt}`
-        : `✅ 연속출석 보너스 — 🔴 OFF (기준일수 0)${flTxt}`
-    );
-  }
-
-  // ── 💸 페이백 설정 (자동 일괄 지급) ──
-  if (type === 'payback_cfg') {
-    const en = get('enabled');
-    if (en !== '') queries.setSetting.run('payback_enabled', en === '0' ? '0' : '1');
-    const hourN = parseInt(get('hour'));
-    if (get('hour') !== '' && Number.isFinite(hourN) && hourN >= 0 && hourN <= 23) queries.setSetting.run('payback_hour', String(hourN));
-    const capN = parseInt(get('cap'));
-    if (get('cap') !== '' && Number.isFinite(capN) && capN >= 0) queries.setSetting.run('payback_max_cap', String(capN));
-    const g = k => { const r = queries.getSetting.get(k); return r ? r.value : null; };
-    const enOn = (g('payback_enabled') !== '0') ? '🟢 ON' : '🔴 OFF';
-    return interaction.editReply(
-      `✅ 페이백 설정 — ${enOn} | 매일 KST **${String(parseInt(g('payback_hour') || '10')).padStart(2, '0')}:${String(parseInt(g('payback_minute') || '0')).padStart(2, '0')}** 자동지급 | ` +
-      `손실 10% | 최대 **${parseInt(g('payback_max_cap') || '5000000').toLocaleString()}P**`
-    );
-  }
-
-  // ── 💎 롤링 콤프 설정 (자동 일괄 지급) ──
-  if (type === 'comp_cfg') {
-    const en = get('enabled');
-    if (en !== '') queries.setSetting.run('comp_enabled', en === '0' ? '0' : '1');
-    const rateN = parseFloat(get('rate'));
-    if (get('rate') !== '' && Number.isFinite(rateN) && rateN >= 0) queries.setSetting.run('comp_rate', String(rateN));
-    const hourN = parseInt(get('hour'));
-    if (get('hour') !== '' && Number.isFinite(hourN) && hourN >= 0 && hourN <= 23) queries.setSetting.run('comp_hour', String(hourN));
-    const minN = parseInt(get('minute'));
-    if (get('minute') !== '' && Number.isFinite(minN) && minN >= 0 && minN <= 59) queries.setSetting.run('comp_minute', String(minN));
-    const g = k => { const r = queries.getSetting.get(k); return r ? r.value : null; };
-    const enOn = (g('comp_enabled') !== '0') ? '🟢 ON' : '🔴 OFF';
-    return interaction.editReply(
-      `✅ 롤링 콤프 설정 — ${enOn} | 매일 KST **${String(parseInt(g('comp_hour') || '10')).padStart(2, '0')}:${String(parseInt(g('comp_minute') || '30')).padStart(2, '0')}** 자동지급 | ` +
-      `베팅 턴오버의 **${+(parseFloat(g('comp_rate') || '3')).toFixed(2)}%**`
-    );
-  }
-
-  // ── 🎰 채팅 잭팟 설정 ──
-  if (type === 'jackpot_cfg') {
-    const en = get('enabled');
-    if (en !== '') queries.setSetting.run('chat_jackpot_enabled', en === '0' ? '0' : '1');
-    const chance = parseFloat(get('chance'));
-    if (get('chance') !== '' && Number.isFinite(chance) && chance >= 0) queries.setSetting.run('chat_jackpot_chance', String(chance / 100));
-    const min = parseInt(get('min'));
-    if (get('min') !== '' && Number.isFinite(min) && min >= 0) queries.setSetting.run('chat_jackpot_min', String(min));
-    const max = parseInt(get('max'));
-    if (get('max') !== '' && Number.isFinite(max) && max >= 0) queries.setSetting.run('chat_jackpot_max', String(max));
-    const cd = parseInt(get('cooldown'));
-    if (get('cooldown') !== '' && Number.isFinite(cd) && cd >= 0) queries.setSetting.run('chat_jackpot_cooldown_ms', String(cd * 1000));
-    const g = k => { const r = queries.getSetting.get(k); return r ? r.value : null; };
-    const enOn = (!g('chat_jackpot_enabled') || g('chat_jackpot_enabled') !== '0') ? '🟢 ON' : '🔴 OFF';
-    return interaction.editReply(
-      `✅ 잭팟 설정 — ${enOn} | 확률 **${(parseFloat(g('chat_jackpot_chance') || '0.02') * 100).toFixed(2)}%** | ` +
-      `${parseInt(g('chat_jackpot_min') || '1').toLocaleString()}~${parseInt(g('chat_jackpot_max') || '1000').toLocaleString()}P | ` +
-      `쿨다운 ${Math.round(parseInt(g('chat_jackpot_cooldown_ms') || '60000') / 1000)}초`
-    );
-  }
-
-  // ── 🎁 잭팟 아이템 드랍 설정 ──
-  if (type === 'jackpot_drop') {
-    const t = parseFloat(get('timeout'));
-    if (get('timeout') !== '' && Number.isFinite(t) && t >= 0) queries.setSetting.run('jackpot_timeout_chance', String(t));
-    const d = parseFloat(get('defense'));
-    if (get('defense') !== '' && Number.isFinite(d) && d >= 0) queries.setSetting.run('jackpot_defense_chance', String(d));
-    const g = k => { const r = queries.getSetting.get(k); return r ? r.value : '0'; };
-    return interaction.editReply(
-      `✅ 잭팟 아이템 드랍 설정 — 잭팟 당첨 시 추가 확률\n` +
-      `⏱️ 탐아권 1분 **${parseFloat(g('jackpot_timeout_chance') || '0')}%** · 🛡️ 방어권 1분 **${parseFloat(g('jackpot_defense_chance') || '0')}%**\n` +
-      `(각각 독립 판정 · 0%면 꺼짐)`
-    );
-  }
-
-  // ── 🎰 통합복권 관리 GUI ──
-  if (type.startsWith('lotto_')) {
-    const lp = require('./src/lottery-panel');
-    if (type === 'lotto_new') {
-      const name  = get('name');
-      const price = parseInt(get('price'));
-      const daily = get('daily') === '' ? 0 : parseInt(get('daily'));
-      if (!name) return interaction.editReply('❌ 이름을 입력하세요.');
-      if (!Number.isFinite(price) || price < 1) return interaction.editReply('❌ 가격은 1 이상이어야 해요.');
-      const r = queries.addUnifiedLotteryItem.run(name, '', price, '[]', Number.isFinite(daily) ? daily : 0);
-      return interaction.editReply(`✅ 통합복권 생성: **#${r.lastInsertRowid} ${name}** (${price.toLocaleString()}P)\n이제 하단 상품 버튼(⏱️🛡️🎭💰)으로 채워주세요! · 🔃 새로고침`);
-    }
-    if (type === 'lotto_edit') {
-      const id = parseInt(get('itemId'));
-      const it = queries.getShopItemAny.get(id);
-      if (!it || it.item_type !== 'unified') return interaction.editReply(`❌ #${id}은(는) 통합복권이 아니에요.`);
-      const name  = get('name') || it.name;
-      const price = get('price') === '' ? it.price : parseInt(get('price'));
-      const daily = get('daily') === '' ? it.lotto_daily_limit : parseInt(get('daily'));
-      if (!Number.isFinite(price) || price < 1) return interaction.editReply('❌ 가격 오류.');
-      db.prepare('UPDATE shop_items SET name = ?, price = ?, lotto_daily_limit = ? WHERE id = ?').run(name, price, Number.isFinite(daily) ? daily : 0, id);
-      return interaction.editReply(`✅ **#${id} ${name}** 수정 완료 (${price.toLocaleString()}P · 하루한정 ${(Number.isFinite(daily) ? daily : 0) === 0 ? '무제한' : daily + '장'}) · 🔃 새로고침`);
-    }
-    if (type === 'lotto_toggle') {
-      const id = parseInt(get('itemId'));
-      const it = queries.getShopItemAny.get(id);
-      if (!it || it.item_type !== 'unified') return interaction.editReply(`❌ #${id}은(는) 통합복권이 아니에요.`);
-      const nv = it.is_enabled ? 0 : 1;
-      db.prepare('UPDATE shop_items SET is_enabled = ? WHERE id = ?').run(nv, id);
-      return interaction.editReply(`✅ **#${id} ${it.name}** → ${nv ? '활성 ✅ (상점 노출)' : '비활성 ❌ (상점 숨김)'} · 🔃 새로고침`);
-    }
-    if (type === 'lotto_delete') {
-      const id = parseInt(get('itemId'));
-      if (get('confirm') !== '삭제') return interaction.editReply('❌ 확인란에 "삭제"를 정확히 입력해야 삭제돼요.');
-      const it = queries.getShopItemAny.get(id);
-      if (!it || it.item_type !== 'unified') return interaction.editReply(`❌ #${id}은(는) 통합복권이 아니에요.`);
-      db.transaction(() => { db.prepare('DELETE FROM user_inventory WHERE item_id = ?').run(id); queries.deleteShopItem.run(id); })();
-      return interaction.editReply(`✅ **#${id} ${it.name}** 통합복권 삭제 완료. · 🔃 새로고침`);
-    }
-    if (type === 'lotto_delprize') {
-      const id = parseInt(get('itemId'));
-      const idx = parseInt(get('idx'));
-      const res = lp.removeBand(id, idx);
-      if (!res.ok) return interaction.editReply(`❌ ${res.error}`);
-      return interaction.editReply(`✅ **#${id} ${res.item.name}**에서 상품 \`${idx}\`번 삭제 완료. · 🔃 새로고침`);
-    }
-    if (type === 'lotto_add_timeout' || type === 'lotto_add_defense') {
-      const id = parseInt(get('itemId'));
-      const pct = parseFloat(get('pct'));
-      const prize = parseInt(get('prize'));
-      if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return interaction.editReply('❌ 확률은 0~100 사이여야 해요.');
-      if (!Number.isFinite(prize)) return interaction.editReply('❌ 지급 아이템 번호를 입력하세요.');
-      const res = lp.addBand(id, { t: type === 'lotto_add_timeout' ? 'timeout' : 'defense', item: prize, pct });
-      if (!res.ok) return interaction.editReply(`❌ ${res.error}`);
-      return interaction.editReply(`✅ ${type === 'lotto_add_timeout' ? '⏱️ 탐아권' : '🛡️ 방어권'} 상품 추가! **${pct}%** → #${prize} · 🔃 새로고침`);
-    }
-    if (type === 'lotto_add_role') {
-      const id = parseInt(get('itemId'));
-      const pct = parseFloat(get('pct'));
-      const roleId = get('roleId').replace(/[^0-9]/g, '');
-      const days = get('days') === '' ? 7 : parseInt(get('days'));
-      const max  = get('max') === '' ? 0 : parseInt(get('max'));
-      if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return interaction.editReply('❌ 확률은 0~100 사이여야 해요.');
-      if (!roleId) return interaction.editReply('❌ 역할 ID를 입력하세요.');
-      const role = interaction.guild && interaction.guild.roles.cache.get(roleId);
-      if (!role) return interaction.editReply(`❌ 역할 ID \`${roleId}\`를 이 서버에서 못 찾았어요.`);
-      const res = lp.addBand(id, { t: 'role', role: roleId, pct, days: Number.isFinite(days) ? days : 7, max: Number.isFinite(max) ? max : 0 });
-      if (!res.ok) return interaction.editReply(`❌ ${res.error}`);
-      return interaction.editReply(`✅ 🎭 역할 상품 추가! **${role.name}** ${pct}% (${Number.isFinite(days) ? days : 7}일) · 🔃 새로고침`);
-    }
-    if (type === 'lotto_add_refund') {
-      const id = parseInt(get('itemId'));
-      const pct = parseFloat(get('pct'));
-      const back = parseFloat(get('back'));
-      if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return interaction.editReply('❌ 확률은 0~100 사이여야 해요.');
-      if (!Number.isFinite(back) || back <= 0) return interaction.editReply('❌ 환급 비율을 입력하세요.');
-      const res = lp.addBand(id, { t: 'refund', pct, back });
-      if (!res.ok) return interaction.editReply(`❌ ${res.error}`);
-      return interaction.editReply(`✅ 💰 환급 상품 추가! **${pct}%** (구매액의 ${back}%) · 🔃 새로고침`);
-    }
-  }
-
-  return interaction.editReply('❌ 알 수 없는 동작');
-}
 
 // ─── 에러 핸들러 ───
 client.on('error', err => console.error('[Bot] Discord 클라이언트 에러:', err));
@@ -3113,8 +1016,23 @@ process.on('uncaughtException',  err => console.error('[Bot] Uncaught Exception:
 process.on('unhandledRejection', err => console.error('[Bot] Unhandled Rejection:', err));
 
 // ─── 프로세스 종료 ───
-process.on('SIGINT',  () => { poller.stop(); process.exit(0); });
-process.on('SIGTERM', () => { poller.stop(); process.exit(0); });
+function ecoRefundOnExit() { try { const n = require('./src/economy/qbox').refundAll(); if (n) console.log(`[eco] 물음표박스 ${n}건 입장료 환불`); } catch (_) {} }
+process.on('SIGINT',  () => { ecoRefundOnExit(); poller.stop(); process.exit(0); });
+process.on('SIGTERM', () => { ecoRefundOnExit(); poller.stop(); process.exit(0); });
 
 // ─── 봇 시작 ───
 client.login(process.env.BOT_TOKEN);
+
+
+// ── [MEMWATCH] 메모리 누수 진단용 임시 샘플러 (2026-10-04, 진단 후 제거) ──
+setInterval(() => {
+  const m = process.memoryUsage();
+  const mb = (x) => Math.round(x / 1048576);
+  let handles = 0, requests = 0, timers = -1, sockets = -1;
+  try { const h = process._getActiveHandles(); handles = h.length;
+    timers = h.filter(x => x && x.constructor && x.constructor.name === 'Timeout').length;
+    sockets = h.filter(x => x && x.constructor && /Socket|TLS/.test(x.constructor.name)).length;
+  } catch (_) {}
+  try { requests = process._getActiveRequests().length; } catch (_) {}
+  console.log(`[MEMWATCH] rss=${mb(m.rss)}MB heapUsed=${mb(m.heapUsed)} heapTotal=${mb(m.heapTotal)} external=${mb(m.external)} arrBuf=${mb(m.arrayBuffers)} handles=${handles} timers=${timers} sockets=${sockets} reqs=${requests} up=${Math.round(process.uptime()/60)}m`);
+}, 120000).unref();

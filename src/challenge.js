@@ -153,8 +153,33 @@ const ACHIEVE_LEVELS = [
   ...genLevels('carder',     'blackjack', 40,      128, '카드마스터'), // 블랙잭
   ...genLevels('holder',     'casino_holdem', 40,  128, '홀덤러'),     // 카지노 홀덤
 ];
-// 전체 업적 = 이름 마일스톤 37 + 레벨 시리즈 1284 = 1321개
-const ACHIEVE = [...ACHIEVE_NAMED.map(m => ({ ...m, tierIdx: rewardTierIdx(m.reward) })), ...ACHIEVE_LEVELS];
+// ─── 경제 육성 업적 (무기/유물/던전/강화/육성레벨) — 칭호로 자동 연동 ───
+const ACHIEVE_ECO = [
+  { key: 'e_wpn20',  metric: 'weapon_level', target: 20,  reward: 1500,  title: '대장장이',          desc: '무기 Lv.20 달성' },
+  { key: 'e_wpn30',  metric: 'weapon_level', target: 30,  reward: 3500,  title: '명장',              desc: '무기 Lv.30 달성' },
+  { key: 'e_wpn40',  metric: 'weapon_level', target: 40,  reward: 6000,  title: '무기 장인',         desc: '무기 Lv.40 달성' },
+  { key: 'e_wpn44',  metric: 'weapon_level', target: 44,  reward: 8000,  title: '전설의 대장장이',   desc: '무기 Lv.44 달성' },
+  { key: 'e_wpn50',  metric: 'weapon_level', target: 50,  reward: 10000, title: '최종병기의 주인',   desc: '무기 Lv.50 달성' },
+  { key: 'e_relic10',  metric: 'eco_relic', target: 10,  reward: 700,  title: '유물 수집가 I',  desc: '유물 10개 발굴' },
+  { key: 'e_relic50',  metric: 'eco_relic', target: 50,  reward: 2000, title: '유물 수집가 II', desc: '유물 50개 발굴' },
+  { key: 'e_relic200', metric: 'eco_relic', target: 200, reward: 5000, title: '고고학자',       desc: '유물 200개 발굴' },
+  { key: 'e_dun10',  metric: 'eco_dungeon', target: 10,  reward: 700,  title: '던전 탐험가',  desc: '던전 토벌 10회' },
+  { key: 'e_dun50',  metric: 'eco_dungeon', target: 50,  reward: 2000, title: '던전 정복자',  desc: '던전 토벌 50회' },
+  { key: 'e_dun200', metric: 'eco_dungeon', target: 200, reward: 5000, title: '성의 주인',    desc: '던전 토벌 200회' },
+  { key: 'e_enh100', metric: 'eco_enhance', target: 100,  reward: 1000, title: '강화 입문',  desc: '강화 100회 시도' },
+  { key: 'e_enh500', metric: 'eco_enhance', target: 500,  reward: 2500, title: '강화 중독',  desc: '강화 500회 시도' },
+  { key: 'e_enh2k',  metric: 'eco_enhance', target: 2000, reward: 5000, title: '강화의 신',  desc: '강화 2,000회 시도' },
+  { key: 'e_mac10',  metric: 'macaron_level', target: 10, reward: 2000, title: '파티시에', desc: '마카롱 Lv.10 달성' },
+  { key: 'e_alba10', metric: 'alba_level',    target: 10, reward: 2000, title: '알바왕',   desc: '알바 Lv.10 달성' },
+  { key: 'e_dig10',  metric: 'dig_level',     target: 10, reward: 2000, title: '땅굴왕',   desc: '땅파기 Lv.10 달성' },
+];
+
+// 전체 업적 = 이름 마일스톤 + 경제 육성 + 레벨 시리즈
+const ACHIEVE = [
+  ...ACHIEVE_NAMED.map(m => ({ ...m, tierIdx: rewardTierIdx(m.reward) })),
+  ...ACHIEVE_ECO.map(m => ({ ...m, tierIdx: rewardTierIdx(m.reward) })),
+  ...ACHIEVE_LEVELS,
+];
 
 // 고정 카테고리(achieve)만 key 인덱스 — daily/weekly는 날짜별 동적 조회
 const BY_KEY = {};
@@ -206,6 +231,15 @@ function weeklySetFor(now) {
   return WEEKLY_SCHEDULE[Math.floor(mondayDay / 7) % WEEKLY_SCHEDULE.length];
 }
 
+// ─── 길드별 도전과제 보상 배율 ───
+//   bot_settings.challenge_reward_mult (기본 1.0). 경제 스케일 축소 시 길드별로 낮춤(예: 0.2).
+//   표시(getProgress)와 지급(claim) 양쪽에 동일 적용 → 카드 금액과 실지급 일치.
+function guildRewardMult() {
+  try { const v = parseFloat((queries.getSetting.get('challenge_reward_mult') || {}).value); return (v > 0) ? v : 1; } catch (_) { return 1; }
+}
+// 완료 보상은 최소 1P 보장(배율이 작아도 0원 지급 방지)
+function effReward(base) { return Math.max(1, Math.floor((base || 0) * guildRewardMult())); }
+
 // ─── metric 집계 (discordId, uid, since) → 값 ───
 const cntTx = (u, s, typeSql) => u ? db.prepare(`SELECT COUNT(*) c FROM transactions WHERE user_id=? AND ${typeSql} AND created_at>=?`).get(u, s).c : 0;
 const METRICS = {
@@ -219,6 +253,14 @@ const METRICS = {
   blackjack: (d, u, s) => db.prepare(`SELECT COUNT(*) c FROM game_stats WHERE discord_id=? AND game_type='blackjack' AND created_at>=?`).get(d, s).c,
   casino_holdem: (d, u, s) => db.prepare(`SELECT COUNT(*) c FROM game_stats WHERE discord_id=? AND game_type='casino_holdem' AND created_at>=?`).get(d, s).c,
   attend:    (d, u, s) => db.prepare(`SELECT COUNT(*) c FROM attendance WHERE discord_id=? AND created_at>=?`).get(d, s).c,
+  // ── 경제 육성(현재레벨 상태 metric은 since 무시, 카운트형은 resetAt 이후) ──
+  weapon_level:  (d) => { try { const r = db.prepare('SELECT weapon_level FROM eco_profile WHERE discord_id=?').get(d); return r ? r.weapon_level : 0; } catch { return 0; } },
+  macaron_level: (d) => { try { const r = db.prepare('SELECT macaron_lv FROM eco_profile WHERE discord_id=?').get(d); return r ? r.macaron_lv : 0; } catch { return 0; } },
+  alba_level:    (d) => { try { const r = db.prepare('SELECT alba_lv FROM eco_profile WHERE discord_id=?').get(d); return r ? r.alba_lv : 0; } catch { return 0; } },
+  dig_level:     (d) => { try { const r = db.prepare('SELECT dig_lv FROM eco_profile WHERE discord_id=?').get(d); return r ? r.dig_lv : 0; } catch { return 0; } },
+  eco_relic:     (d, u, s) => { try { return u ? db.prepare("SELECT COUNT(*) c FROM transactions WHERE user_id=? AND type='eco_dig' AND description LIKE '%유물%' AND created_at>=?").get(u, s).c : 0; } catch { return 0; } },
+  eco_dungeon:   (d, u, s) => { try { return u ? db.prepare("SELECT COUNT(*) c FROM transactions WHERE user_id=? AND type='eco_dungeon' AND created_at>=?").get(u, s).c : 0; } catch { return 0; } },
+  eco_enhance:   (d, u, s) => { try { return u ? db.prepare("SELECT COUNT(*) c FROM transactions WHERE user_id=? AND type='eco_enhance' AND created_at>=?").get(u, s).c : 0; } catch { return 0; } },
 };
 
 // ─── 유저 전체 도전과제 진행 현황 ───
@@ -243,8 +285,9 @@ function getProgress(discordId) {
       const cur = getCur(m.metric);
       const done = cur >= m.target;
       const claimed = claimedSet.has(m.key);
-      if (done && !claimed) { out.claimable++; out.totalClaimable += m.reward; }
-      out[category].push({ ...m, progress: Math.min(cur, m.target), current: cur, done, claimed, period: key });
+      const shownReward = effReward(m.reward);
+      if (done && !claimed) { out.claimable++; out.totalClaimable += shownReward; }
+      out[category].push({ ...m, reward: shownReward, progress: Math.min(cur, m.target), current: cur, done, claimed, period: key });
     }
   }
   return out;
@@ -271,9 +314,9 @@ function claim(discordId, challengeKey) {
   const dup = db.prepare('SELECT 1 FROM challenge_claims WHERE discord_id=? AND challenge_key=? AND period=?').get(discordId, challengeKey, key);
   if (dup) return { ok: false, reason: '이미 수령했습니다' };
 
-  // 칭호 도전과제 부스트 효과(challenge_mult) — 운영기금 차감 지급이라 총량중립 유지
-  let rew = m.reward;
-  try { rew = Math.floor(m.reward * (require('./title-badge').effval(db, discordId, 'challenge_mult') || 1)); } catch (_) {}
+  // 길드 보상 배율 먼저 적용(표시와 일치) → 그 위에 칭호 도전과제 부스트(challenge_mult). 둘 다 운영기금 차감이라 총량중립.
+  let rew = effReward(m.reward);
+  try { rew = Math.floor(rew * (require('./title-badge').effval(db, discordId, 'challenge_mult') || 1)); } catch (_) {}
 
   const bank = queries.getUser.get(BANK_BOT_ID);
   if (!bank || bank.balance < rew) return { ok: false, reason: '운영기금이 부족합니다. 잠시 후 다시 시도해주세요' };

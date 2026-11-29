@@ -1,0 +1,40 @@
+{
+  "daily_limit": 200,
+  "cooldown_sec": 5,
+  "max_level": 10,
+  "level_exp": [0, 50, 150, 350, 700, 1200, 2000, 3200, 5000, 8000],
+  "outcome": [
+    { "kind": "success", "chance": 68 },
+    { "kind": "fail",    "chance": 25 },
+    { "kind": "relic",   "chance": 5 },
+    { "kind": "stick",   "chance": 2 }
+  ],
+  "success_money": [1, 20],
+  "success_exp": 1,
+  "fail_money": [5, 30],
+  "fail_exp": -3,
+  "relic_exp": 10,
+  "stick_exp": 30,
+  "sugo_box_at": 200,
+  "relic_grades": [
+    { "grade": "E",   "label": "E급 유물",   "value": [5, 19],          "base": 50,   "slope": -4.0 },
+    { "grade": "D",   "label": "D급 유물",   "value": [20, 99],         "base": 30,   "slope": -1.0 },
+    { "grade": "C",   "label": "C급 유물",   "value": [100, 499],       "base": 12,   "slope": 0.5 },
+    { "grade": "B",   "label": "B급 유물",   "value": [500, 1299],      "base": 5,    "slope": 1.0 },
+    { "grade": "A",   "label": "A급 유물",   "value": [1300, 2999],     "base": 2,    "slope": 1.0 },
+    { "grade": "AA",  "label": "AA급 유물",  "value": [3000, 9999],     "base": 0.8,  "slope": 0.6 },
+    { "grade": "AAA", "label": "AAA급 유물", "value": [15000, 29999],   "base": 0.3,  "slope": 0.35 },
+    { "grade": "S",   "label": "S급 유물",   "value": [30000, 99999],   "base": 0.1,  "slope": 0.15 },
+    { "grade": "종결", "label": "종결급 유물", "value": [100000, 200000], "base": 0.02, "slope": 0.05 }
+  ],
+  "stick_pick": [
+    { "reward": "stick1",  "code": "stick",        "qty": 1, "label": "막대기 1개",       "chance": 25 },
+    { "reward": "stick2",  "code": "stick",        "qty": 2, "label": "막대기 2개",       "chance": 25 },
+    { "reward": "stick3",  "code": "stick",        "qty": 3, "label": "막대기 3개",       "chance": 25 },
+    { "reward": "hammer",  "code": "smith_hammer", "qty": 1, "label": "대장장이의 망치 1개","chance": 25 }
+  ],
+  "__checks__": [
+    { "path": "outcome",    "key": "chance", "sum": 100 },
+    { "path": "stick_pick", "key": "chance", "sum": 100 }
+  ]
+}

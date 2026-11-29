@@ -20,4 +20,13 @@ function boostBreakdown(tagMult, timeMult = 1, roleMult = 1, titleMult = 1) {
   return `${parts.join(' × ')} = **${fmt(total)}배**`;
 }
 
-module.exports = { fmt, boostBreakdown };
+// 서버태그(길드 아이덴티티) 보유 판정 — 공용.
+// 게이트웨이가 태그 유저인데도 identityEnabled를 null로 주는 부분 payload가 존재하므로 === true 는 틀림.
+// 사용자가 명시적으로 끈(false) 게 아니고 identityGuildId가 해당 길드와 일치하면 태그 보유로 인정.
+function hasGuildTag(primaryGuild, guildId) {
+  return !!(primaryGuild && guildId &&
+    primaryGuild.identityGuildId === guildId &&
+    primaryGuild.identityEnabled !== false);
+}
+
+module.exports = { fmt, boostBreakdown, hasGuildTag };

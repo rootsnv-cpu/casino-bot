@@ -6,7 +6,7 @@ const music = require('../music');
 const OWNER_IDS = ['1476855845454217399', '1513191828629884981'];
 
 module.exports = {
-  data: new SlashCommandBuilder()
+  _data: new SlashCommandBuilder() // 통합 /음악 쿠키 로 이전 — 로더가 등록 건너뜀(execute만 위임용 보존)
     .setName('쿠키상태')
     .setDescription('🍪 유튜브 음악봇 쿠키 유효성 확인 (오너 전용)'),
   async execute(interaction) {
