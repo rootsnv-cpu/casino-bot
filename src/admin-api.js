@@ -19,6 +19,8 @@ const credit = require('./credit');
 const { calcInterest, approveLoan, forceCollect } = require('./loans');
 const { BANK_BOT_ID } = require('./bank');
 const freezeMod = require('./freeze');
+const auction = require('./auction'); // 경매 관리(목록/생성/종료/취소)
+const AUCTION_HOST_ID = '1476855845454217399'; // 경매 주최자 기본값(오너) — 낙찰품 전달 문의 대상
 
 const PORT   = parseInt(process.env.ADMIN_API_PORT || '8790', 10);
 const HOST   = '127.0.0.1'; // SSH 터널 전용 — 외부 바인드 금지
@@ -1115,6 +1117,60 @@ function listBotGuilds() {
 }
 
 // ─── 라우팅 ───
+// ─── 경매 관리 ───
+function auctionList() {
+  const { queries } = bundle();
+  let rows = [];
+  try { rows = queries.aucGetActive.all(); } catch (_) { return { ok: true, auctions: [] }; }
+  const list = rows.map(a => {
+    let channel = a.channel_id, topName = a.top_bidder_id;
+    try { const ch = _client && _client.channels ? _client.channels.cache.get(a.channel_id) : null; if (ch) channel = '#' + ch.name; } catch {}
+    try { if (a.top_bidder_id) { const u = _client && _client.users ? _client.users.cache.get(a.top_bidder_id) : null; if (u) topName = u.username; } } catch {}
+    let bidders = 0; try { bidders = queries.aucCountBidders.get(a.id).cnt; } catch {}
+    return {
+      id: a.id, item: a.item_text, channel_id: a.channel_id, channel,
+      start_price: a.start_price, min_increment: a.min_increment, buyout_price: a.buyout_price,
+      top_bid: a.top_bid, top_bidder_id: a.top_bidder_id, top_bidder: topName,
+      bid_count: a.bid_count, bidders, end_at: a.end_at, status: a.status,
+    };
+  });
+  return { ok: true, auctions: list };
+}
+async function auctionCreate(b) {
+  const channelId = b.channel_id;
+  const item = String(b.item_text || '').trim();
+  if (!channelId) return { ok: false, error: 'no_channel' };
+  if (!item) return { ok: false, error: 'no_item' };
+  const durationSec = auction.parseDuration(b.duration || '');
+  if (!durationSec || durationSec < 30) return { ok: false, error: 'bad_duration (예: 30m, 2h, 3d)' };
+  if (durationSec > 90 * 86400) return { ok: false, error: 'duration_too_long (최대 90일)' };
+  let ch = null;
+  try { ch = _client && _client.channels ? (_client.channels.cache.get(channelId) || await _client.channels.fetch(channelId)) : null; } catch {}
+  if (!ch) return { ok: false, error: 'channel_not_found' };
+  const startPrice = Math.max(0, parseInt(b.start_price) || 0);
+  const increment = Math.max(1, parseInt(b.min_increment) || 1);
+  const buyout = b.buyout_price ? Math.max(startPrice + 1, parseInt(b.buyout_price)) : null;
+  const antiSnipe = Math.max(0, parseInt(b.anti_snipe_sec) || 0);
+  try {
+    const res = await auction.createAuction(_client, {
+      channel: ch, host_id: b.host_id || AUCTION_HOST_ID, item_text: item, desc_text: b.desc_text || null,
+      start_price: startPrice, min_increment: increment, buyout_price: buyout,
+      anti_snipe_sec: antiSnipe, duration_sec: durationSec,
+    });
+    return { ok: true, id: res.id };
+  } catch (e) { return { ok: false, error: 'create_failed:' + e.message }; }
+}
+async function auctionEnd(b, mode) {
+  const id = parseInt(b.id);
+  if (!id) return { ok: false, error: 'no_id' };
+  const { queries } = bundle();
+  const a = queries.aucGet.get(id);
+  if (!a) return { ok: false, error: 'not_found' };
+  if (a.status !== 'active') return { ok: false, error: 'already_closed' };
+  try { const r = await auction.endAuction(_client, id, mode); return { ok: true, result: r }; }
+  catch (e) { return { ok: false, error: 'end_failed:' + e.message }; }
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
@@ -1146,6 +1202,19 @@ async function handle(req, res) {
     if (method === 'GET' && p === '/admin/burn-status')  return send(res, 200, burnStatus());
     if (method === 'GET' && p === '/admin/frozen')       return send(res, 200, frozenList());
     if (method === 'GET' && p === '/admin/progressive')  return send(res, 200, progressiveStatus());
+    if (method === 'GET' && p === '/admin/auctions')     return send(res, 200, auctionList());
+    if (method === 'POST' && p === '/admin/auction/create') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, await auctionCreate(b));
+    }
+    if (method === 'POST' && p === '/admin/auction/end') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, await auctionEnd(b, 'draw'));
+    }
+    if (method === 'POST' && p === '/admin/auction/cancel') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, await auctionEnd(b, 'cancel'));
+    }
 
     if (method === 'POST' && p === '/admin/message') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });

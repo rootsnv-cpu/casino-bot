@@ -417,4 +417,5 @@ function startScheduler(client) {
 module.exports = {
   startScheduler, handleButton, handleModal, createAuction, endAuction, placeBid,
   buildEmbed, buildButtons, nextMinBid,
+  parseDuration, fmtDuration, // 커맨드/admin-api에서 기간 파싱에 사용 (giveaway 규격 재노출)
 };
