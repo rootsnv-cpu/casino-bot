@@ -1,21 +1,8 @@
 'use strict';
 
 // 🎵 음악 플레이어 캔버스 — 앨범아트 + 곡정보 + 진행바 + 대기열. music.js가 호출.
-const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
-const fsMod = require('fs');
-
-// 폰트 등록 (ui-canvas와 동일 스택, 중복 등록 무해)
-let KR = 'sans-serif';
-for (const p of ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc', '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc']) {
-  if (fsMod.existsSync(p)) {
-    try {
-      GlobalFonts.registerFromPath(p, 'UiKR');
-      KR = 'UiKR, NotoEmoji, sans-serif';
-      try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {}
-    } catch (_) {}
-    break;
-  }
-}
+const { createCanvas } = require('@napi-rs/canvas');
+const { KR } = require('./canvas-core');
 const ACCENT = '#1db954';
 
 function fmt(ms) {

@@ -1,14 +1,9 @@
 'use strict';
 
-const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
+const { createCanvas } = require('@napi-rs/canvas');
+const { KR, f, rr, gtext, bolt } = require('./canvas-core');
 const OG = require('./owner-bg'); // 봇 오너 전용 banner 배경
 
-let KR = 'sans-serif';
-try {
-  const fsMod = require('fs');
-  const cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc','C:\\Windows\\Fonts\\malgunbd.ttf','C:\\Windows\\Fonts\\malgun.ttf'];
-  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'RpsKR'); KR = 'RpsKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; } }
-} catch (_) {}
 
 // ============================================================
 //  ✊✌✋ NFL Exclusive 가위바위보 — 캔버스 (프리미엄 재디자인)
@@ -21,10 +16,6 @@ const C = { gold:'#D8C79B', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purp
 const CH_COL = { scissors:'#D8C79B', rock:'#94a3b8', paper:'#22c55e' };
 const CH_KO  = { scissors:'가위', rock:'바위', paper:'보' };
 
-function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
-function rr(ctx, x, y, w, h, r) { if (w<=0||h<=0) return; r=Math.min(r,w/2,h/2); ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
-function gtext(ctx,t,x,y,font,color,blur,align,base){t=String(t).replace(/\*\*/g,'');ctx.save();ctx.font=font;ctx.fillStyle=color;ctx.textAlign=align||'left';ctx.textBaseline=base||'alphabetic';if(blur){ctx.shadowColor=color;ctx.shadowBlur=blur;}ctx.fillText(t,x,y);ctx.restore();}
-function bolt(ctx,cx,cy,h,color,glow){const u=h/100;ctx.save();ctx.translate(cx,cy);ctx.beginPath();ctx.moveTo(6*u,-50*u);ctx.lineTo(-14*u,8*u);ctx.lineTo(-2*u,8*u);ctx.lineTo(-10*u,50*u);ctx.lineTo(16*u,-10*u);ctx.lineTo(2*u,-10*u);ctx.lineTo(12*u,-50*u);ctx.closePath();if(glow){ctx.shadowColor=color;ctx.shadowBlur=glow;}ctx.fillStyle=color;ctx.fill();ctx.restore();}
 function check(ctx, cx, cy, s, color) {
   ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = s*0.22; ctx.lineCap='round'; ctx.shadowColor=color; ctx.shadowBlur=8;
   ctx.beginPath(); ctx.moveTo(cx-s*0.5, cy); ctx.lineTo(cx-s*0.1, cy+s*0.42); ctx.lineTo(cx+s*0.55, cy-s*0.45); ctx.stroke(); ctx.restore();

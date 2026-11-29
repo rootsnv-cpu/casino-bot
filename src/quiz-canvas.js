@@ -7,14 +7,9 @@
 //        count, qNum, category, question, answer, winnerName, solved,
 //        leaders:[{name,score,avatarUrl}], podium:[{name,avatarUrl,score,prize}]
 // ============================================================
-const { createCanvas, GlobalFonts, loadImage } = require('@napi-rs/canvas');
+const { createCanvas, loadImage } = require('@napi-rs/canvas');
+const { KR, f, rr, loadAvatar } = require('./canvas-core');
 
-let KR = 'sans-serif';
-try {
-  const fsMod = require('fs');
-  const cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc', '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc', 'C:\\Windows\\Fonts\\malgunbd.ttf', 'C:\\Windows\\Fonts\\malgun.ttf'];
-  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'QZKR'); KR = 'QZKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; } }
-} catch (_) {}
 
 const W = 860, H = 470, PAD = 24;
 const C = {
@@ -23,15 +18,9 @@ const C = {
   dim: 'rgba(248,250,252,0.5)', card: 'rgba(255,255,255,0.05)', brass: '#C2A868',
 };
 
-function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
-function rr(ctx, x, y, w, h, r) { if (w <= 0 || h <= 0) return; r = Math.min(r, w / 2, h / 2); ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 function gtext(ctx, t, x, y, font, color, blur, align, base) { t = String(t == null ? '' : t).replace(/\*\*/g, ''); ctx.save(); ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align || 'left'; ctx.textBaseline = base || 'alphabetic'; if (blur) { ctx.shadowColor = color; ctx.shadowBlur = blur; } ctx.fillText(t, x, y); ctx.restore(); }
 function clip(s, n) { const a = [...String(s == null ? '' : s)]; return a.length > n ? a.slice(0, n).join('') + '…' : a.join(''); }
 
-async function loadAvatar(url) {
-  if (!url) return null;
-  try { const res = await fetch(url); return await loadImage(Buffer.from(await res.arrayBuffer())); } catch (_) { return null; }
-}
 function avatarCircle(ctx, img, cx, cy, r, ring, name) {
   ctx.save(); ctx.shadowColor = ring || C.gold; ctx.shadowBlur = 16; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = '#1A1D20'; ctx.fill(); ctx.restore();
   if (img) { ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip(); ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2); ctx.restore(); }

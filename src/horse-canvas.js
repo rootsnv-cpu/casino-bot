@@ -5,25 +5,15 @@
 //   opts: { phase:'betting'|'racing'|'result', raceNo, horses:[{num,name,odds}],
 //           positions:[0..1], timerRemain, pot, winnerNum, frame }
 // ──────────────────────────────────────────────────────────────
-const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
+const { createCanvas } = require('@napi-rs/canvas');
+const { KR, f, rr, gtext, bolt } = require('./canvas-core');
 const OG = require('./owner-bg'); // 봇 오너 전용 banner 배경
 
-let KR = 'sans-serif';
-try {
-  const fsMod = require('fs');
-  const cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc','C:\\Windows\\Fonts\\malgunbd.ttf','C:\\Windows\\Fonts\\malgun.ttf'];
-  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'HrKR'); KR = 'HrKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; } }
-} catch (_) {}
 
 const W = 900, PAD = 22, HEADER_H = 78, LANE_H = 64, FOOT_H = 46;
 const C = { gold:'#D8C79B', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purple:'#2FBF84', white:'#f8fafc', dim:'rgba(248,250,252,0.55)' };
 const LANE_COLORS = ['#ef4444', '#3b82f6', '#22c55e', '#C2A878', '#2FBF84', '#ec4899', '#14b8a6', '#CDB884'];
 function laneColor(i) { return LANE_COLORS[i % LANE_COLORS.length]; }
-
-function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
-function rr(ctx, x, y, w, h, r) { if (w<=0||h<=0) return; r=Math.min(r,w/2,h/2); ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
-function gtext(ctx,t,x,y,font,color,blur,align,base){t=String(t).replace(/\*\*/g,'');ctx.save();ctx.font=font;ctx.fillStyle=color;ctx.textAlign=align||'left';ctx.textBaseline=base||'alphabetic';if(blur){ctx.shadowColor=color;ctx.shadowBlur=blur;}ctx.fillText(t,x,y);ctx.restore();}
-function bolt(ctx,cx,cy,h,color,glow){const u=h/100;ctx.save();ctx.translate(cx,cy);ctx.beginPath();ctx.moveTo(6*u,-50*u);ctx.lineTo(-14*u,8*u);ctx.lineTo(-2*u,8*u);ctx.lineTo(-10*u,50*u);ctx.lineTo(16*u,-10*u);ctx.lineTo(2*u,-10*u);ctx.lineTo(12*u,-50*u);ctx.closePath();if(glow){ctx.shadowColor=color;ctx.shadowBlur=glow;}ctx.fillStyle=color;ctx.fill();ctx.restore();}
 
 // 말 실루엣 (기하)
 function drawHorse(ctx, x, y, s, color, running, frame) {

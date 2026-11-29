@@ -6,21 +6,13 @@
 //        chambers, pullIndex, bulletIndex(-1=숨김), loserName, outcome,
 //        seedHash, serverSeed, lastAuto
 // ============================================================
-const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
+const { createCanvas } = require('@napi-rs/canvas');
+const { KR, f, rr, gtext } = require('./canvas-core');
 
-let KR = 'sans-serif';
-try {
-  const fsMod = require('fs');
-  const cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc','C:\\Windows\\Fonts\\malgunbd.ttf','C:\\Windows\\Fonts\\malgun.ttf'];
-  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'RRKR'); KR = 'RRKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; } }
-} catch (_) {}
 
 const W = 860, H = 470, PAD = 22, HEADER_H = 66;
 const C = { gold:'#D8C79B', cyan:'#22d3ee', green:'#22c55e', red:'#ef4444', purple:'#2FBF84', white:'#f8fafc', dim:'rgba(248,250,252,0.5)', brass:'#C2A868', steel:'#9aa3b2' };
 
-function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
-function rr(ctx, x, y, w, h, r) { if (w<=0||h<=0) return; r=Math.min(r,w/2,h/2); ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
-function gtext(ctx,t,x,y,font,color,blur,align,base){t=String(t).replace(/\*\*/g,'');ctx.save();ctx.font=font;ctx.fillStyle=color;ctx.textAlign=align||'left';ctx.textBaseline=base||'alphabetic';if(blur){ctx.shadowColor=color;ctx.shadowBlur=blur;}ctx.fillText(t,x,y);ctx.restore();}
 function clip(s, n) { s = String(s || '?'); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
 // 탄피(bullet) 아이콘 — 헤더용

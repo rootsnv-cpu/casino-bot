@@ -1,25 +1,12 @@
 'use strict';
 
-const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
+const { createCanvas } = require('@napi-rs/canvas');
+const { KR, f, rr, bolt, glowText } = require('./canvas-core');
 const OG = require('./owner-bg'); // 봇 오너 전용 banner 배경
 // 카드 룩을 홀덤/블랙잭과 통일 — 베이스 카드는 blackjack-canvas 의 drawCard 를 그대로 사용.
 // (홀덤·하이로우도 이미 이 drawCard 를 공유함. 순환참조 없음: blackjack 은 baccarat 를 require 하지 않음)
 const { drawCard: drawCardBase } = require('./blackjack-canvas');
 
-// 한글 폰트 등록 (서버 Noto CJK / 로컬 맑은고딕)
-let KR = 'sans-serif';
-try {
-  const fsMod = require('fs');
-  const candidates = [
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc',
-    'C:\\Windows\\Fonts\\malgunbd.ttf',
-    'C:\\Windows\\Fonts\\malgun.ttf',
-  ];
-  for (const p of candidates) {
-    if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'BaccKR'); KR = 'BaccKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; }
-  }
-} catch (_) { /* noop */ }
 
 // ============================================================
 //  ⚡ XXXtreme Lightning Baccarat — 캔버스 렌더러 (완전 재디자인)
@@ -48,48 +35,7 @@ const RANK = { A:'A','2':'2','3':'3','4':'4','5':'5','6':'6','7':'7','8':'8','9'
 const SUIT = { H:'♥', D:'♦', C:'♣', S:'♠' };
 const SUIT_RED = { H:1, D:1 };
 
-function f(px, weight) { return (weight ? weight + ' ' : '') + px + 'px ' + KR; }
-function rr(ctx, x, y, w, h, r) {
-  if (w <= 0 || h <= 0) return;
-  r = Math.min(r, w/2, h/2);
-  ctx.beginPath();
-  ctx.moveTo(x+r, y);
-  ctx.arcTo(x+w, y, x+w, y+h, r);
-  ctx.arcTo(x+w, y+h, x, y+h, r);
-  ctx.arcTo(x, y+h, x, y, r);
-  ctx.arcTo(x, y, x+w, y, r);
-  ctx.closePath();
-}
-function glowText(ctx, text, x, y, font, color, blur, align, baseline) {
-  text = String(text).replace(/\*\*/g, ''); // 캔버스 마크다운 미지원 → ** 제거
-  ctx.save();
-  ctx.font = font; ctx.fillStyle = color;
-  ctx.textAlign = align || 'left'; ctx.textBaseline = baseline || 'alphabetic';
-  if (blur) { ctx.shadowColor = color; ctx.shadowBlur = blur; }
-  ctx.fillText(text, x, y);
-  ctx.restore();
-}
-
 // 벡터 라이트닝 볼트 (중심 cx,cy · 높이 h · 색)
-function bolt(ctx, cx, cy, h, color, glow) {
-  const u = h / 100;
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.beginPath();
-  ctx.moveTo(6*u, -50*u);
-  ctx.lineTo(-14*u, 8*u);
-  ctx.lineTo(-2*u, 8*u);
-  ctx.lineTo(-10*u, 50*u);
-  ctx.lineTo(16*u, -10*u);
-  ctx.lineTo(2*u, -10*u);
-  ctx.lineTo(12*u, -50*u);
-  ctx.closePath();
-  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
-  ctx.fillStyle = color;
-  ctx.fill();
-  ctx.restore();
-}
-
 function calcScore(cards) {
   let t = 0;
   for (const c of cards || []) {

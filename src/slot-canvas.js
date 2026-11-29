@@ -1,22 +1,10 @@
 'use strict';
 
-const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
+const { createCanvas } = require('@napi-rs/canvas');
+const { KR } = require('./canvas-core');
 const OG = require('./owner-bg'); // 봇 오너 전용 banner 배경
 
 // 한글 폰트 명시 등록 (서버: Noto Serif CJK / 로컬 테스트: 맑은고딕)
-let KR = 'sans-serif';
-try {
-  const fsMod = require('fs');
-  const candidates = [
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc',
-    'C:\\Windows\\Fonts\\malgunbd.ttf',
-    'C:\\Windows\\Fonts\\malgun.ttf',
-  ];
-  for (const p of candidates) {
-    if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'SlotKR'); KR = 'SlotKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; }
-  }
-} catch (_) {}
 
 // ============================================================
 // 슬롯 캔버스 렌더러 — 이모지 폰트 없이 전부 벡터 드로잉

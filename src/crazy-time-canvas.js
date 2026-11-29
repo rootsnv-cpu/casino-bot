@@ -1,20 +1,14 @@
 'use strict';
 
 // 🎡 Crazy Time 캔버스 — 메인 머니휠 + 보너스 4종.
-const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
+const { createCanvas } = require('@napi-rs/canvas');
+const { KR, f } = require('./canvas-core');
 
-let KR = 'sans-serif';
-try {
-  const fsMod = require('fs');
-  const cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc', '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc', 'C:\\Windows\\Fonts\\malgunbd.ttf'];
-  for (const p of cands) { if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'CtKR'); KR = 'CtKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; } }
-} catch (_) {}
 
 const SEG_COLOR = { '1':'#3b82f6', '2':'#CDB884', '5':'#ec4899', '10':'#2FBF84', 'coinflip':'#C2A878', 'pachinko':'#14b8a6', 'cashhunt':'#22c55e', 'crazytime':'#ef4444' };
 const SEG_LABEL = { '1':'1', '2':'2', '5':'5', '10':'10', 'coinflip':'COIN', 'pachinko':'PACHI', 'cashhunt':'HUNT', 'crazytime':'CRAZY' };
 const IS_NUM = (s) => ['1','2','5','10'].includes(s);
 
-function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
 function rr(ctx, x, y, w, h, r) { r = Math.min(r, w/2, h/2); ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
 function gtext(ctx, t, x, y, font, color, align) { ctx.save(); ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align || 'left'; ctx.textBaseline = 'middle'; ctx.fillText(String(t), x, y); ctx.restore(); }
 function bgFill(ctx, W, H) { const bg = ctx.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#0C0E12'); bg.addColorStop(1,'#1e1b4b'); ctx.fillStyle = bg; ctx.fillRect(0,0,W,H); }
