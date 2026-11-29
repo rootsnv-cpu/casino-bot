@@ -1,23 +1,12 @@
 'use strict';
 
-const { createCanvas, GlobalFonts, loadImage } = require('@napi-rs/canvas');
 const TB = require('./title-badge'); // 커스텀 칭호 배지(아이콘20×티어5) 정의
 const OG = require('./owner-bg');    // 봇 오너 전용 banner 배경
-
-// 한글 폰트 등록 (서버 Noto CJK / 로컬 맑은고딕)
-let KR = 'sans-serif';
-try {
-  const fsMod = require('fs');
-  const candidates = [
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc',
-    'C:\\Windows\\Fonts\\malgunbd.ttf',
-    'C:\\Windows\\Fonts\\malgun.ttf',
-  ];
-  for (const p of candidates) {
-    if (fsMod.existsSync(p)) { GlobalFonts.registerFromPath(p, 'UiKR'); KR = 'UiKR, NotoEmoji, sans-serif'; try { GlobalFonts.registerFromPath('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 'NotoEmoji'); } catch (_) {} break; }
-  }
-} catch (_) { /* noop */ }
+// 공용 드로잉 커널 — 폰트등록·순수 프리미티브를 canvas-core에서 import(중복 제거)
+const {
+  createCanvas, loadImage, KR, PALETTE,
+  f, rr, gtext, bolt, crown, shield, star, rainbowGrad, loadAvatar,
+} = require('./canvas-core');
 
 // ============================================================
 //  공용 UI 캔버스 — 잔액 / 리더보드 / 채팅 잭팟 (프리미엄 네온 룩)
@@ -46,57 +35,7 @@ function useTheme(o) {
   C = PINK_MODE ? PINK_C : BASE_C;
 }
 
-function f(px, w) { return (w ? w + ' ' : '') + px + 'px ' + KR; }
-function rr(ctx, x, y, w, h, r) {
-  if (w <= 0 || h <= 0) return;
-  r = Math.min(r, w/2, h/2);
-  ctx.beginPath();
-  ctx.moveTo(x+r, y);
-  ctx.arcTo(x+w, y, x+w, y+h, r);
-  ctx.arcTo(x+w, y+h, x, y+h, r);
-  ctx.arcTo(x, y+h, x, y, r);
-  ctx.arcTo(x, y, x+w, y, r);
-  ctx.closePath();
-}
-function gtext(ctx, t, x, y, font, color, blur, align, base) {
-  t = String(t).replace(/\*\*/g, ''); // 캔버스는 마크다운 볼드 미지원 → ** 제거
-  ctx.save();
-  ctx.font = font; ctx.fillStyle = color;
-  ctx.textAlign = align || 'left'; ctx.textBaseline = base || 'alphabetic';
-  if (blur) { ctx.shadowColor = color; ctx.shadowBlur = blur; }
-  ctx.fillText(t, x, y);
-  ctx.restore();
-}
-function bolt(ctx, cx, cy, h, color, glow) {
-  const u = h/100;
-  ctx.save(); ctx.translate(cx, cy);
-  ctx.beginPath();
-  ctx.moveTo(6*u,-50*u); ctx.lineTo(-14*u,8*u); ctx.lineTo(-2*u,8*u);
-  ctx.lineTo(-10*u,50*u); ctx.lineTo(16*u,-10*u); ctx.lineTo(2*u,-10*u);
-  ctx.lineTo(12*u,-50*u); ctx.closePath();
-  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
-  ctx.fillStyle = color; ctx.fill(); ctx.restore();
-}
-// 왕관 벡터 (봇 오너 배지용, 이모지 미사용) — cx,cy=중심, w=폭
-function crown(ctx, cx, cy, w, color, glow) {
-  const h = w * 0.72;
-  ctx.save(); ctx.translate(cx - w/2, cy - h/2);
-  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(0, h);                 // 밑변 좌
-  ctx.lineTo(w, h);                 // 밑변 우
-  ctx.lineTo(w, h*0.30);            // 우 기둥 위
-  ctx.lineTo(w*0.72, h*0.58);       // 우 골
-  ctx.lineTo(w*0.5, h*0.06);        // 중앙 봉
-  ctx.lineTo(w*0.28, h*0.58);       // 좌 골
-  ctx.lineTo(0, h*0.30);            // 좌 기둥 위
-  ctx.closePath(); ctx.fill();
-  // 밑단 보석 바
-  ctx.fillStyle = color;
-  ctx.fillRect(0, h*0.82, w, h*0.18);
-  ctx.restore();
-}
+// f/rr/gtext/bolt/crown/shield/star/rainbowGrad/loadAvatar → canvas-core 에서 import
 // 봇 오너 배지 (왕관 + '봇 오너' 골드 pill). 전 캔버스 공용.
 //  x=기준 x, cy=세로중앙. align 'left'=x부터 오른쪽 / 'right'=x가 우측끝.
 //  limitX 주면 배지 우변이 그 값 넘지 않게 왼쪽으로 당김(겹침 방지).
@@ -115,22 +54,6 @@ function ownerBadge(ctx, x, cy, align, limitX) {
   gtext(ctx, label, bx + padL + cW + gap, cy, f(14, 'bold'), C.gold, 6, 'left', 'middle');
   return pw;
 }
-// 방패 벡터 (서버 관리자 배지용). cx,cy=중심, w=폭
-function shield(ctx, cx, cy, w, color, glow) {
-  const h = w * 1.08;
-  ctx.save(); ctx.translate(cx, cy);
-  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(0, -h/2);
-  ctx.lineTo(w/2, -h/2 + h*0.24);
-  ctx.lineTo(w/2, h*0.08);
-  ctx.quadraticCurveTo(w/2, h*0.42, 0, h/2);
-  ctx.quadraticCurveTo(-w/2, h*0.42, -w/2, h*0.08);
-  ctx.lineTo(-w/2, -h/2 + h*0.24);
-  ctx.closePath(); ctx.fill();
-  ctx.restore();
-}
 // 서버 관리자 배지 (방패 + '서버 관리자' 시안 pill). ownerBadge와 동형.
 function adminBadge(ctx, x, cy, align, limitX) {
   const label = '서버 관리자';
@@ -146,30 +69,6 @@ function adminBadge(ctx, x, cy, align, limitX) {
   shield(ctx, bx + padL + cW / 2, cy, cW, C.cyan, 8);
   gtext(ctx, label, bx + padL + cW + gap, cy, f(14, 'bold'), C.cyan, 6, 'left', 'middle');
   return pw;
-}
-
-// 별 벡터 (칭호 배지용). cx,cy=중심, w=폭
-function star(ctx, cx, cy, w, color, glow) {
-  const r = w / 2, ri = r * 0.42;
-  ctx.save(); ctx.translate(cx, cy);
-  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
-  ctx.fillStyle = color; ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const rad = (i % 2 === 0) ? r : ri;
-    const a = -Math.PI / 2 + i * Math.PI / 5;
-    const px = Math.cos(a) * rad, py = Math.sin(a) * rad;
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-  }
-  ctx.closePath(); ctx.fill(); ctx.restore();
-}
-
-// 레인보우 그라디언트 (전설 티어 배지)
-function rainbowGrad(ctx, x, y, w) {
-  const g = ctx.createLinearGradient(x, y, x + w, y);
-  g.addColorStop(0, '#f43f5e'); g.addColorStop(0.25, '#D8B88A');
-  g.addColorStop(0.5, '#E2D3A4'); g.addColorStop(0.7, '#22c55e');
-  g.addColorStop(0.85, '#22d3ee'); g.addColorStop(1, '#2FBF84');
-  return g;
 }
 
 // 커스텀 칭호 효과 요약 텍스트 (명확 표현: "🎉잭팟 +5% · 🏦세금감면 -5%")
@@ -385,15 +284,7 @@ function goldLine(ctx, y, W) {
   ctx.fillStyle = lg; ctx.fillRect(0, y, W, 2);
 }
 
-// 원형 아바타 (URL → 이미지, 실패 시 이니셜 원)
-async function loadAvatar(url) {
-  if (!url) return null;
-  try {
-    const res = await fetch(url);
-    const buf = Buffer.from(await res.arrayBuffer());
-    return await loadImage(buf);
-  } catch (_) { return null; }
-}
+// 원형 아바타 (이미지 그리기 — loadAvatar는 canvas-core)
 function avatarCircle(ctx, img, cx, cy, r, ringColor, name) {
   ctx.save();
   ctx.shadowColor = ringColor || C.gold; ctx.shadowBlur = 18;
@@ -1157,5 +1048,7 @@ module.exports = { drawBalanceCard, drawLeaderboard, drawChatWin, drawProgRank, 
 module.exports.primitives = {
   createCanvas, loadImage, KR,
   useTheme, f, rr, gtext, background, goldLine, loadAvatar, avatarCircle, clipName, titleBadges, bolt, crown,
+  // 테마결합 위젯(배지류·그리드) — /내정보 등 신규 캔버스가 재사용
+  ownerBadge, adminBadge, titleBadge, infoGrid, effectSummaryTxt, shield, star, rainbowGrad,
   palette: () => C,
 };

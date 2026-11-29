@@ -233,4 +233,5 @@ module.exports = {
   startScheduler,
   sendDailyAnnounce,
   getReward,
+  calcStreak, // /내정보 프로필 연속 출석 집계용
 };
