@@ -313,13 +313,16 @@ function register(client) {
       const key = guild.id + ':' + member.id;
       const who = '<@' + member.id + '> `' + member.user.tag + '`';
       const now = Date.now();
+      // 음성채널 현재 인원(봇 제외). 이벤트는 상태변경 후 발생하므로 입장=본인포함/퇴장=본인제외가 반영됨.
+      const vcCount = (chId) => { try { const c = guild.channels.cache.get(chId); return c && c.members ? [...c.members.values()].filter(m => !m.user.bot).length : null; } catch (_) { return null; } };
+      const cntTxt = (chId, label) => { const n = vcCount(chId); return n == null ? '' : '\n· ' + label + ' **' + n + '명**'; };
 
       // 입장
       if (!oldCh && newCh) {
         voiceSessions.set(key, { channelId: newCh, since: now });
         const e = new EmbedBuilder().setColor(0x22c55e).setTitle('🔊 음성 입장')
           .setThumbnail(member.user.displayAvatarURL())
-          .setDescription(who + '\n· 채널: <#' + newCh + '>')
+          .setDescription(who + '\n· 채널: <#' + newCh + '>' + cntTxt(newCh, '현재 인원'))
           .setFooter({ text: 'id ' + member.id }).setTimestamp();
         return void emit(guild, 'voice', e);
       }
@@ -331,7 +334,7 @@ function register(client) {
         const dur = sess && sess.channelId === oldCh ? fmtDur(now - sess.since) : null;
         const e = new EmbedBuilder().setColor(0x6b7280).setTitle('🔇 음성 퇴장')
           .setThumbnail(member.user.displayAvatarURL())
-          .setDescription(who + '\n· 채널: <#' + oldCh + '>' + (dur ? '\n· 머물 시간: **' + dur + '**' : ''))
+          .setDescription(who + '\n· 채널: <#' + oldCh + '>' + (dur ? '\n· 머물 시간: **' + dur + '**' : '') + cntTxt(oldCh, '남은 인원'))
           .setFooter({ text: 'id ' + member.id }).setTimestamp();
         return void emit(guild, 'voice', e);
       }
@@ -343,7 +346,7 @@ function register(client) {
         voiceSessions.set(key, { channelId: newCh, since: now });
         const e = new EmbedBuilder().setColor(0x3b82f6).setTitle('🔀 음성 이동')
           .setThumbnail(member.user.displayAvatarURL())
-          .setDescription(who + '\n· 이전: <#' + oldCh + '>' + (dur ? ' (머물 시간 **' + dur + '**)' : '') + '\n· 이동: <#' + newCh + '>')
+          .setDescription(who + '\n· 이전: <#' + oldCh + '>' + (dur ? ' (머물 시간 **' + dur + '**)' : '') + cntTxt(oldCh, '이전 채널 남은 인원') + '\n· 이동: <#' + newCh + '>' + cntTxt(newCh, '이동 채널 현재 인원'))
           .setFooter({ text: 'id ' + member.id }).setTimestamp();
         return void emit(guild, 'voice', e);
       }

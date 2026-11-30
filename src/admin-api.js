@@ -114,6 +114,51 @@ async function userBgRemove(body) {
   return { ok: true };
 }
 
+// ─── 전역 커스텀 배경 ───
+//  배경 이미지 파일(assets/user-bg/<id>.ext)은 전역 1개/유저라 타 서버에서 설정해도 모든 서버 캔버스에 렌더됨.
+//  user_bg DB 레코드는 길드별이라 현재 길드 목록(listUserBg)엔 타 서버 설정분이 안 보임 → 전역 파일 기준으로 전수 조회.
+function listUserBgGlobal() {
+  const scan = (dir, status) => {
+    const out = {};
+    try {
+      for (const fn of fs.readdirSync(dir)) {
+        const m = fn.match(/^(\d{5,})\.(png|jpg|jpeg|webp)$/i);
+        if (!m) continue;
+        let size = 0, mtime = 0;
+        try { const st = fs.statSync(path.join(dir, fn)); size = st.size; mtime = Math.floor(st.mtimeMs / 1000); } catch {}
+        out[m[1]] = { discord_id: m[1], ext: m[2].toLowerCase(), status, size, mtime };
+      }
+    } catch (_) {}
+    return out;
+  };
+  const merged = { ...scan(OG.PENDING_DIR, 'pending'), ...scan(OG.BG_DIR, 'active') }; // active가 pending 덮음
+  const guildIds = listGuildDbIds();
+  const items = Object.values(merged).map(it => {
+    const guilds = [];
+    for (const gid of guildIds) {
+      try {
+        const row = getGuildBundle(gid).db.prepare('SELECT status FROM user_bg WHERE discord_id=?').get(it.discord_id);
+        if (row) guilds.push({ guild: gid, status: row.status });
+      } catch (_) {}
+    }
+    return { ...it, name: cachedDisplay(it.discord_id) || it.discord_id, guildCount: guilds.length };
+  }).sort((a, b) => b.mtime - a.mtime);
+  return { ok: true, items, total: items.length };
+}
+// 전역 삭제: 파일(active+pending) + 렌더캐시 + 전 길드 user_bg 레코드 일괄 제거
+async function userBgRemoveGlobal(body) {
+  const id = String((body || {}).discord_id || '').trim();
+  if (!/^\d{5,}$/.test(id)) return { ok: false, error: 'bad_id' };
+  OG.cleanup(OG.PENDING_DIR, id);
+  OG.cleanup(OG.BG_DIR, id);
+  await OG.reloadUser(id);
+  let swept = 0;
+  for (const gid of listGuildDbIds()) {
+    try { swept += (getGuildBundle(gid).db.prepare('DELETE FROM user_bg WHERE discord_id=?').run(id).changes || 0); } catch (_) {}
+  }
+  return { ok: true, swept };
+}
+
 const now = () => Math.floor(Date.now() / 1000);
 const fmtP = (n) => Number(n || 0).toLocaleString('en-US');
 function kstDateKey() { return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10); }
@@ -1342,6 +1387,11 @@ async function handle(req, res) {
     }
     // ── 유저별 커스텀 배경 ──
     if (method === 'GET'  && p === '/admin/userbg/list')  return send(res, 200, listUserBg());
+    if (method === 'GET'  && p === '/admin/userbg/global') return send(res, 200, listUserBgGlobal());
+    if (method === 'POST' && p === '/admin/userbg/remove-global') {
+      const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
+      return send(res, 200, await userBgRemoveGlobal(b));
+    }
     if (method === 'GET'  && p === '/admin/userbg/image') return send(res, 200, userBgImage(url.searchParams.get('id'), url.searchParams.get('kind')));
     if (method === 'POST' && p === '/admin/userbg/grant') {
       const b = await readBody(req); if (!b) return send(res, 400, { ok: false, error: 'bad_json' });
