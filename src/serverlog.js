@@ -118,9 +118,35 @@ function actorLine(res, selfLabel) {
   return '<@' + res.executor.id + '> `' + res.executor.tag + '`' + (res.executor.bot ? ' 🤖' : '');
 }
 
+// 봇 시작/재시작 시 현재 통화방에 있는 사람들로 voiceSessions 시딩.
+//  voiceSessions는 인메모리라 재시작하면 날아가 → 재시작 전부터 음성에 있던 사람이 나갈 때
+//  '머문 시간'이 안 떴음. 이제 부팅 시점을 시작으로 세팅해 머문시간이 끊기지 않게 한다
+//  (재시작 전 체류분은 포함 못 하지만, 상시가동이면 이후 정확).
+function seedVoiceSessions(client) {
+  const now = Date.now();
+  let seeded = 0;
+  try {
+    client.guilds.cache.forEach(guild => {
+      guild.channels.cache.forEach(ch => {
+        if (!ch || typeof ch.isVoiceBased !== 'function' || !ch.isVoiceBased() || !ch.members) return;
+        ch.members.forEach(m => {
+          if (m.user && m.user.bot) return;
+          voiceSessions.set(guild.id + ':' + m.id, { channelId: ch.id, since: now });
+          seeded++;
+        });
+      });
+    });
+  } catch (_) {}
+  if (seeded) console.log('[ServerLog] 음성 세션 시딩:', seeded + '명 (재시작 후 머문시간 복원)');
+}
+
 function register(client) {
   // 메시지 미러 시작 (채팅로그 켜진 길드만 적재) + 원문 적재 훅
   archive.start();
+  // 현재 음성 접속자 시딩 (ready 이후 voice_states가 캐시됨). register는 ready 이전 호출이라 이벤트 대기.
+  // 버전별 이벤트명 차이(ready/clientReady) 대응해 둘 다 listen — 재시딩은 멱등이라 무해.
+  if (client.isReady && client.isReady()) seedVoiceSessions(client);
+  else { client.once('ready', () => seedVoiceSessions(client)); client.once('clientReady', () => seedVoiceSessions(client)); }
   client.on('messageCreate', (msg) => { try { archive.record(msg); } catch (_) {} });
 
   // ── 채팅로그: 삭제 (누가 지웠나 + 사진 복원) ──
@@ -313,16 +339,13 @@ function register(client) {
       const key = guild.id + ':' + member.id;
       const who = '<@' + member.id + '> `' + member.user.tag + '`';
       const now = Date.now();
-      // 음성채널 현재 인원(봇 제외). 이벤트는 상태변경 후 발생하므로 입장=본인포함/퇴장=본인제외가 반영됨.
-      const vcCount = (chId) => { try { const c = guild.channels.cache.get(chId); return c && c.members ? [...c.members.values()].filter(m => !m.user.bot).length : null; } catch (_) { return null; } };
-      const cntTxt = (chId, label) => { const n = vcCount(chId); return n == null ? '' : '\n· ' + label + ' **' + n + '명**'; };
 
       // 입장
       if (!oldCh && newCh) {
         voiceSessions.set(key, { channelId: newCh, since: now });
         const e = new EmbedBuilder().setColor(0x22c55e).setTitle('🔊 음성 입장')
           .setThumbnail(member.user.displayAvatarURL())
-          .setDescription(who + '\n· 채널: <#' + newCh + '>' + cntTxt(newCh, '현재 인원'))
+          .setDescription(who + '\n· 채널: <#' + newCh + '>')
           .setFooter({ text: 'id ' + member.id }).setTimestamp();
         return void emit(guild, 'voice', e);
       }
@@ -334,7 +357,7 @@ function register(client) {
         const dur = sess && sess.channelId === oldCh ? fmtDur(now - sess.since) : null;
         const e = new EmbedBuilder().setColor(0x6b7280).setTitle('🔇 음성 퇴장')
           .setThumbnail(member.user.displayAvatarURL())
-          .setDescription(who + '\n· 채널: <#' + oldCh + '>' + (dur ? '\n· 머물 시간: **' + dur + '**' : '') + cntTxt(oldCh, '남은 인원'))
+          .setDescription(who + '\n· 채널: <#' + oldCh + '>' + (dur ? '\n· 머물 시간: **' + dur + '**' : ''))
           .setFooter({ text: 'id ' + member.id }).setTimestamp();
         return void emit(guild, 'voice', e);
       }
@@ -346,7 +369,7 @@ function register(client) {
         voiceSessions.set(key, { channelId: newCh, since: now });
         const e = new EmbedBuilder().setColor(0x3b82f6).setTitle('🔀 음성 이동')
           .setThumbnail(member.user.displayAvatarURL())
-          .setDescription(who + '\n· 이전: <#' + oldCh + '>' + (dur ? ' (머물 시간 **' + dur + '**)' : '') + cntTxt(oldCh, '이전 채널 남은 인원') + '\n· 이동: <#' + newCh + '>' + cntTxt(newCh, '이동 채널 현재 인원'))
+          .setDescription(who + '\n· 이전: <#' + oldCh + '>' + (dur ? ' (머물 시간 **' + dur + '**)' : '') + '\n· 이동: <#' + newCh + '>')
           .setFooter({ text: 'id ' + member.id }).setTimestamp();
         return void emit(guild, 'voice', e);
       }
