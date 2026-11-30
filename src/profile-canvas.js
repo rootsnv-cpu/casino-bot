@@ -103,8 +103,8 @@ async function drawProfile(o) {
     g.addColorStop(0, EMLO); g.addColorStop(1, EMHI);
     ctx.save(); ctx.shadowColor = EM; ctx.shadowBlur = 10;
     ctx.fillStyle = g; rr(ctx, barX, barY, fillW, barH, 8); ctx.fill(); ctx.restore();
-    gtext(ctx, `다음 레벨까지 ${(o.level.need - o.level.into).toLocaleString()} XP`, PAD, barY + barH + 17, f(13, 'bold'), DIM, 0, 'left', 'middle');
-    gtext(ctx, `XP ${o.level.into.toLocaleString()} / ${o.level.need.toLocaleString()}  (${Math.round(o.level.pct * 100)}%)`, W - PAD, barY + barH + 17, f(13, 'bold'), DIM, 0, 'right', 'middle');
+    gtext(ctx, `다음 레벨까지 ${(o.level.need - o.level.into).toLocaleString()} P`, PAD, barY + barH + 17, f(13, 'bold'), DIM, 0, 'left', 'middle');
+    gtext(ctx, `${o.level.into.toLocaleString()} / ${o.level.need.toLocaleString()} P  (${Math.round(o.level.pct * 100)}%)`, W - PAD, barY + barH + 17, f(13, 'bold'), DIM, 0, 'right', 'middle');
   } else {
     gtext(ctx, '레벨 데이터 없음', PAD, barY + 10, f(14, 'bold'), DIM, 0, 'left', 'middle');
   }

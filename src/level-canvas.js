@@ -38,10 +38,10 @@ async function drawRankCard(o) {
     ctx.save(); ctx.shadowColor = C.cyan; ctx.shadowBlur = 12;
     ctx.fillStyle = g; P.rr(ctx, bx, by, Math.max(bh, bw * pct), bh, 15); ctx.fill(); ctx.restore();
   }
-  P.gtext(ctx, `${o.into.toLocaleString()} / ${o.need.toLocaleString()} XP`, bx + bw / 2, by + bh / 2, P.f(15, 'bold'), C.white, 4, 'center', 'middle');
+  P.gtext(ctx, `${o.into.toLocaleString()} / ${o.need.toLocaleString()} P`, bx + bw / 2, by + bh / 2, P.f(15, 'bold'), C.white, 4, 'center', 'middle');
 
-  // 누적 XP
-  P.gtext(ctx, `누적 ${o.lifetimeXp.toLocaleString()} XP · ${Math.floor(pct * 100)}%`, bx, by + bh + 26, P.f(14, 'bold'), C.dim, 0, 'left', 'middle');
+  // 보유 포인트 (레벨=포인트 기반)
+  P.gtext(ctx, `보유 ${Number(o.balance || 0).toLocaleString()} P · ${Math.floor(pct * 100)}%`, bx, by + bh + 26, P.f(14, 'bold'), C.dim, 0, 'left', 'middle');
 
   // 순위 배지
   const rankStr = o.rank > 0 ? o.rank + '위' : '순위 밖';

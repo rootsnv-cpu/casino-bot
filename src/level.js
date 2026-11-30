@@ -103,13 +103,9 @@ function applyXp(db, info) {
   const monthly = (u.monthly_key === mk ? (u.monthly_xp || 0) : 0) + gain;
   s.bump.run(gain, weekly, monthly, wk, mk, info.user_id);
 
-  // 레벨 경계 통과 감지 → pending 큐에 적재(스위퍼가 역할동기화·알림 처리). 채팅 경로는 즉시 처리.
-  const newXp = (u.lifetime_xp || 0) + gain;
-  const newLevel = levelInfo(c.formula, newXp).level;
-  if (newLevel !== (u.last_level || 0)) {
-    const gid = dbmod.guildIdOfDb(db);
-    _pending.set(gid + ':' + u.discord_id, { guildId: gid, discordId: u.discord_id });
-  }
+  // (2026-11-30) 레벨=포인트 전환: 레벨은 더 이상 lifetime_xp에서 산출하지 않으므로
+  // 활동 적립으로 인한 레벨업 알림/역할동기화 큐 적재를 중단한다. XP 적산(weekly/monthly/lifetime)은
+  // 랭킹/데이터 보존용으로 그대로 유지. 레벨 표시는 balance 기반(pointLevel/getProgress).
 }
 
 // late-bind 등록 — index.js가 이 모듈을 require하는 순간 전 길드 적립에 훅이 걸린다.
@@ -285,13 +281,23 @@ async function syncAllRoles(guild, onProgress) {
 function formulaOf(queries) {
   try { const r = queries.getSetting.get('level_formula'); return r && r.value ? r.value : 'mee6'; } catch { return 'mee6'; }
 }
-// discordId의 레벨/진행도/순위
+// 레벨=포인트 전환(2026-11-30): balance를 divisor로 나눠 레벨 공식에 투입.
+//  · 쓰면↓ 벌면↑, 파산/음수 → clamp 0 → Lv.0.
+//  · divisor는 bot_settings 'level_point_divisor'(기본 1)로 튜닝. 1 = balance 직접.
+function pointDivisor(queries) {
+  try { const v = parseInt((queries.getSetting.get('level_point_divisor') || {}).value, 10); return (Number.isFinite(v) && v > 0) ? v : 1; } catch { return 1; }
+}
+function pointLevel(queries, balance) {
+  const pts = Math.max(0, Math.floor((balance || 0) / pointDivisor(queries)));
+  return levelInfo(formulaOf(queries), pts);
+}
+// discordId의 레벨(=포인트 기반)/진행도/순위(=잔액 순위)
 function getProgress(queries, discordId) {
   const u = queries.getLevelUser.get(discordId);
   if (!u) return null;
-  const info = levelInfo(formulaOf(queries), u.lifetime_xp || 0);
+  const info = pointLevel(queries, u.balance || 0);
   let rank = 0;
-  try { rank = (queries.myLifetimeRank.get(discordId) || {}).rank || 0; } catch {}
+  try { rank = (queries.myBalanceRank.get(discordId) || {}).rank || 0; } catch {}
   return {
     discordId, username: u.username, balance: u.balance,
     lifetimeXp: u.lifetime_xp || 0, weeklyXp: u.weekly_xp || 0, monthlyXp: u.monthly_xp || 0,
@@ -300,10 +306,12 @@ function getProgress(queries, discordId) {
   };
 }
 function levelOfXp(queries, xp) { return levelInfo(formulaOf(queries), xp || 0).level; }
+// balance 기반 레벨 숫자만 (랭킹/외부용)
+function levelOfBalance(queries, balance) { return pointLevel(queries, balance).level; }
 
 module.exports = {
   applyXp, levelInfo, cumulativeToReach, costToNext, weekKey, monthKey,
-  getProgress, levelOfXp, DEFAULT_TYPES, MAX_LEVEL,
+  getProgress, levelOfXp, levelOfBalance, pointLevel, DEFAULT_TYPES, MAX_LEVEL,
   attachClient, startSweeper, onActivity, onMemberAdd, processMember, syncRoles, syncAllRoles, qset,
   updateTopRole, startTopRoleScheduler,
 };

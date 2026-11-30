@@ -665,6 +665,7 @@ function buildGameQueries(db) {
     countLeveled:    db.prepare('SELECT COUNT(*) AS c FROM users WHERE lifetime_xp > 0'),
     allLeveledUsers: db.prepare('SELECT id, discord_id, username, lifetime_xp, last_level FROM users WHERE lifetime_xp > 0'),
     myLifetimeRank:  db.prepare('SELECT COUNT(*)+1 AS rank FROM users WHERE lifetime_xp > (SELECT COALESCE((SELECT lifetime_xp FROM users WHERE discord_id = ?), 0))'),
+    myBalanceRank:   db.prepare('SELECT COUNT(*)+1 AS rank FROM users WHERE balance > (SELECT COALESCE((SELECT balance FROM users WHERE discord_id = ?), 0))'),
     rankLifetime:    db.prepare('SELECT discord_id, username, lifetime_xp, last_level FROM users WHERE lifetime_xp > 0 ORDER BY lifetime_xp DESC LIMIT ? OFFSET ?'),
     rankWeekly:      db.prepare('SELECT discord_id, username, weekly_xp  FROM users WHERE weekly_key = ?  AND weekly_xp  > 0 ORDER BY weekly_xp  DESC LIMIT ? OFFSET ?'),
     rankMonthly:     db.prepare('SELECT discord_id, username, monthly_xp FROM users WHERE monthly_key = ? AND monthly_xp > 0 ORDER BY monthly_xp DESC LIMIT ? OFFSET ?'),
