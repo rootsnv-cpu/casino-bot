@@ -237,7 +237,13 @@ async function handleBoardMessage(msg) {
     const threshold = Math.max(1, row.threshold || 3);
     if (st.msgCount < threshold) return;
     if (Date.now() - st.lastPostedAt < BOARD_COOLDOWN_MS) return; // 쿨다운 중엔 카운트 유지
-    await _postBoardFresh(msg.guildId, msg.channel, row);
+    // 재게시 진행 중이면 스킵 — 동시 메시지가 _postBoardFresh await 사이에 2차 진입해 스티키가
+    // 2개씩 게시되던 race 차단. msgCount도 즉시 리셋해 2중 트리거 봉쇄.
+    if (st.posting) return;
+    st.posting = true;
+    st.msgCount = 0;
+    try { await _postBoardFresh(msg.guildId, msg.channel, row); }
+    finally { st.posting = false; }
   } catch (e) { console.error('[StickyBoard] handle error:', e.message); }
 }
 
