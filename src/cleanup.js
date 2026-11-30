@@ -63,4 +63,54 @@ async function scanLeftMembers(channel, guild, opts = {}) {
   return result;
 }
 
-module.exports = { scanLeftMembers, fetchAllMessages };
+// ─────────────────────────────────────────────────────────────
+//  특정 유저의 메시지 일괄 삭제 (채널 배열 대상). /삭제 커맨드용.
+//  · 14일 이내는 bulkDelete(100개씩, 빠름), 14일 초과는 개별 delete(레이트리밋 간격).
+//  · dryRun(기본)이면 집계만.
+// ─────────────────────────────────────────────────────────────
+const FOURTEEN_MS = 14 * 24 * 60 * 60 * 1000 - 60000; // 14일 직전(bulkDelete 경계 여유)
+
+async function purgeUserMessages(channels, userId, opts = {}) {
+  const dryRun = opts.dryRun !== false;
+  const delayMs = opts.delayMs != null ? opts.delayMs : 1100;
+  let scanned = 0, found = 0, bulk = 0, indiv = 0, failed = 0;
+  const perChannel = [];
+
+  for (const ch of channels) {
+    if (!ch || !ch.messages) continue;
+    const mine = [];
+    let before;
+    for (;;) {
+      const batch = await ch.messages.fetch({ limit: 100, before }).catch(() => null);
+      if (!batch || batch.size === 0) break;
+      scanned += batch.size;
+      for (const m of batch.values()) if (m.author && m.author.id === userId) mine.push(m);
+      before = batch.last().id;
+      if (batch.size < 100) break;
+    }
+    if (!mine.length) continue;
+    found += mine.length;
+    perChannel.push({ channel: ch.name, count: mine.length });
+    if (dryRun) continue;
+
+    const now = Date.now();
+    const recent = mine.filter(m => now - m.createdTimestamp < FOURTEEN_MS);
+    const old = mine.filter(m => now - m.createdTimestamp >= FOURTEEN_MS);
+    for (let i = 0; i < recent.length; i += 100) {
+      const chunk = recent.slice(i, i + 100);
+      try { const d = await ch.bulkDelete(chunk, true); bulk += d.size; }
+      catch (_) { failed += chunk.length; }
+      if (typeof opts.onProgress === 'function') { try { await opts.onProgress(bulk + indiv, found); } catch (_) {} }
+      await new Promise(r => setTimeout(r, 1200));
+    }
+    for (const m of old) {
+      try { await m.delete(); indiv++; } catch (_) { failed++; }
+      if (typeof opts.onProgress === 'function' && (bulk + indiv) % 25 === 0) { try { await opts.onProgress(bulk + indiv, found); } catch (_) {} }
+      if (delayMs) await new Promise(r => setTimeout(r, delayMs));
+    }
+  }
+  perChannel.sort((a, b) => b.count - a.count);
+  return { ok: true, dryRun, scanned, found, deleted: bulk + indiv, bulk, individual: indiv, failed, perChannel };
+}
+
+module.exports = { scanLeftMembers, fetchAllMessages, purgeUserMessages };
