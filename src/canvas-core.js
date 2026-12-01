@@ -49,12 +49,17 @@ function rr(ctx, x, y, w, h, r) {
 }
 
 // ── 텍스트 (마크다운 볼드 ** 제거, 선택 글로우) ──
-function gtext(ctx, t, x, y, font, color, blur, align, base) {
+function gtext(ctx, t, x, y, font, color, blur, align, base, ls) {
   t = String(t).replace(/\*\*/g, '');
   ctx.save();
   ctx.font = font; ctx.fillStyle = color;
   ctx.textAlign = align || 'left'; ctx.textBaseline = base || 'alphabetic';
-  if (blur) { ctx.shadowColor = color; ctx.shadowBlur = blur; }
+  if (ls != null) { try { ctx.letterSpacing = ls + 'px'; } catch (_) {} }
+  if (blur) {
+    ctx.shadowColor = color; ctx.shadowBlur = blur;            // 호출부 지정 컬러 글로우(네온 등) 유지
+  } else {
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 3; ctx.shadowOffsetY = 1; // 기본 대비 그림자(가독성, 레이아웃 영향 0)
+  }
   ctx.fillText(t, x, y);
   ctx.restore();
 }

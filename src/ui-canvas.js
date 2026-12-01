@@ -15,7 +15,7 @@ const {
 const BASE_C = {
   gold:'#D8C79B', gold2:'#C2A878', purple:'#2FBF84', cyan:'#22d3ee',
   green:'#22c55e', red:'#ef4444', white:'#f8fafc',
-  dim:'rgba(248,250,252,0.55)', faint:'rgba(255,255,255,0.08)',
+  dim:'rgba(248,250,252,0.66)', faint:'rgba(255,255,255,0.08)',
   silver:'#cbd5e1', bronze:'#C2A878',
 };
 // 파스텔 핑크 팔레트 (특정 유저 개인 캔버스 전용) — 은은하게: 강조색만 핑크, 승패색(green/red)·순위색 유지
@@ -268,6 +268,7 @@ function titleBadges(ctx, titles, startX, cy, limitX) {
 }
 
 function background(ctx, W, H, tint) {
+  try { ctx.letterSpacing = '0.4px'; } catch (_) {}   // 전역 자간: 카드 텍스트 균일 트래킹(measure+draw 동일 반영)
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, '#0C0E0D'); g.addColorStop(0.5, '#0A0B0C'); g.addColorStop(1, '#050607');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
