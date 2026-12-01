@@ -14,7 +14,7 @@ const security = require('./security');
 const DAY = 86400000;
 
 // 차단 해제·소명 문의처(운영자 계정). 변경은 이 상수 편집.
-const APPEAL_IDS = ['1445999121600217321', '1476855845454217399', '1073065217019355167'];
+const APPEAL_IDS = ['1445999121600217321', '1476855845454217399'];
 function appealBlock() {
   return '\n\n📩 **차단 해제·소명 문의**\n' + APPEAL_IDS.map(id => `<@${id}>`).join('   ');
 }
