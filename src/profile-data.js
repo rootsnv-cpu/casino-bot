@@ -162,6 +162,28 @@ function gatherEconomy(discordId) {
   } catch (_) { return null; }
 }
 
+function gatherExtra(discordId) {
+  const out = {};
+  try { const credit = require('./credit'); const score = credit.getScore(discordId); out.credit = { score, tier: credit.getTier(score) }; } catch (_) {}
+  try {
+    const ch = require('./challenge'); const pr = ch.getProgress(discordId);
+    out.challenge = {
+      dailyDone: pr.daily.filter(m => m.done).length, dailyTotal: pr.daily.length,
+      weeklyDone: pr.weekly.filter(m => m.done).length, weeklyTotal: pr.weekly.length,
+      claimable: pr.claimable, theme: pr.dailyTheme,
+    };
+  } catch (_) {}
+  try { out.dungeonUsed = require('./economy/dungeon').usedToday(discordId); } catch (_) {}
+  try {
+    const db = require('./database').db;
+    const inv = db.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(qualified),0) AS q FROM invites WHERE inviter_id=?').get(discordId);
+    out.invites = { total: inv.c || 0, qualified: inv.q || 0 };
+    const bp = db.prepare('SELECT COUNT(*) AS c FROM bump_log WHERE discord_id=?').get(discordId);
+    out.bumps = bp.c || 0;
+  } catch (_) {}
+  return out;
+}
+
 function gatherProfile(interaction, target, member) {
   const nowSec = Math.floor(Date.now() / 1000);
   const discordId = target.id;
@@ -203,6 +225,7 @@ function gatherProfile(interaction, target, member) {
     streak,
     stats: gatherStats(discordId),
     eco: gatherEconomy(discordId),
+    extra: gatherExtra(discordId),
   };
 }
 

@@ -211,6 +211,58 @@ async function drawProfile(o) {
     });
   }
 
+  // 활동 (신용도 / 초대 / 범프 / 던전)
+  if (o.extra) {
+    const ex = o.extra, rows = [];
+    if (ex.credit) rows.push(['🏦', '신용도', `${ex.credit.tier.emoji} ${ex.credit.tier.name}`, `${ex.credit.score}점`, GOLD, true]);
+    if (ex.invites) rows.push(['📨', '초대', `${ex.invites.qualified}명`, `총 ${ex.invites.total}명 초대`, CYAN, ex.invites.total > 0]);
+    if (typeof ex.bumps === 'number') rows.push(['🚀', '범프', `${ex.bumps}회`, '서버 범프 누적', EM, ex.bumps > 0]);
+    if (typeof ex.dungeonUsed === 'boolean') rows.push(['🗡️', '던전 공격', ex.dungeonUsed ? '오늘 완료' : '오늘 가능', '1일 1회', GOLD, !ex.dungeonUsed]);
+    if (rows.length) push(CT + rows.length * IRH + (rows.length - 1) * IRG, (x, y) => {
+      colTitle(ctx, x, y, colW, '활동');
+      let yy = y + CT;
+      for (const r of rows) { infoRow(ctx, x, yy, colW, r[0], r[1], r[2], r[3], r[4], r[5]); yy += IRH + IRG; }
+    });
+  }
+
+  // 도전과제 진행
+  if (o.extra && o.extra.challenge) {
+    const c = o.extra.challenge;
+    push(CT + 3 * IRH + 2 * IRG, (x, y) => {
+      colTitle(ctx, x, y, colW, '도전과제', c.theme || '');
+      let yy = y + CT;
+      infoRow(ctx, x, yy, colW, '📅', '일일', `${c.dailyDone}/${c.dailyTotal}`, c.theme || '오늘의 미션', GOLD, c.dailyDone > 0); yy += IRH + IRG;
+      infoRow(ctx, x, yy, colW, '🗓️', '주간', `${c.weeklyDone}/${c.weeklyTotal}`, '이번 주 챌린지', CYAN, c.weeklyDone > 0); yy += IRH + IRG;
+      infoRow(ctx, x, yy, colW, '🎁', '수령 가능', `${c.claimable}개`, c.claimable > 0 ? '받을 보상 있음' : '없음', EM, c.claimable > 0);
+    });
+  }
+
+  // 누적 통계 (전 게임 합산)
+  {
+    const all = o.stats || [];
+    if (all.length) {
+      const totPlays = all.reduce((s, x) => s + (x.plays || 0), 0);
+      const totNet = all.reduce((s, x) => s + (x.net || 0), 0);
+      const wr = totPlays > 0 ? Math.round(all.reduce((s, x) => s + (x.winPct || 0) * (x.plays || 0), 0) / totPlays) : 0;
+      push(CT + 3 * IRH + 2 * IRG, (x, y) => {
+        colTitle(ctx, x, y, colW, '누적 통계');
+        let yy = y + CT;
+        infoRow(ctx, x, yy, colW, '🎮', '총 플레이', `${totPlays.toLocaleString()}판`, `${all.length}종 게임`, CYAN, true); yy += IRH + IRG;
+        infoRow(ctx, x, yy, colW, '💰', '총 순익', signed(totNet), '전 게임 합산', totNet >= 0 ? EM : LOSE, true); yy += IRH + IRG;
+        infoRow(ctx, x, yy, colW, '📈', '평균 승률', `${wr}%`, '판수 가중 평균', GOLD, true);
+      });
+    }
+  }
+
+  // 커스텀 칭호
+  {
+    const ct = (o.customTitles || []).filter(t => t && t.title);
+    if (ct.length) push(CT + 44, (x, y) => {
+      colTitle(ctx, x, y, colW, '칭호', `${ct.length}개`);
+      pillFlow(ctx, ct, x + 2, y + CT + 10, colW - 4, 2, (t) => t.title, 'rgba(216,199,155,0.10)', 'rgba(216,199,155,0.3)');
+    });
+  }
+
   // ── 메이슨리 배치: 각 블록을 가장 짧은 열에 ──
   const top = HEADER_H + 14;
   const cur = [top, top, top];
