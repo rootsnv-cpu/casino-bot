@@ -130,6 +130,30 @@ function star(ctx, cx, cy, w, color, glow) {
   ctx.closePath(); ctx.fill(); ctx.restore();
 }
 
+// ── 검 벡터 (무기 아이콘, ⚔️ 이모지 대체) ── cx,cy=중심, w=폭
+function sword(ctx, cx, cy, w, color, glow) {
+  const h = w * 1.2;
+  ctx.save(); ctx.translate(cx, cy);
+  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = glow; }
+  ctx.fillStyle = color;
+  const bw = w * 0.12;          // 날 반폭
+  const top = -h / 2;
+  const guardY = h * 0.18;      // 십자 가드 위치
+  // 날 (뾰족한 끝 → 가드)
+  ctx.beginPath();
+  ctx.moveTo(0, top);
+  ctx.lineTo(bw, top + h * 0.14);
+  ctx.lineTo(bw, guardY);
+  ctx.lineTo(-bw, guardY);
+  ctx.lineTo(-bw, top + h * 0.14);
+  ctx.closePath(); ctx.fill();
+  // 가드(가로바) · 손잡이 · 폼멜
+  ctx.fillRect(-w * 0.45, guardY, w * 0.9, h * 0.075);
+  ctx.fillRect(-bw * 0.9, guardY + h * 0.075, bw * 1.8, h * 0.24);
+  ctx.beginPath(); ctx.arc(0, guardY + h * 0.33, w * 0.1, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
 // ── 레인보우 그라디언트 (전설 티어) ──
 function rainbowGrad(ctx, x, y, w) {
   const g = ctx.createLinearGradient(x, y, x + w, y);
@@ -151,5 +175,5 @@ async function loadAvatar(url) {
 
 module.exports = {
   createCanvas, loadImage, GlobalFonts, PALETTE, KR,
-  f, rr, gtext, glowText, bolt, crown, shield, star, rainbowGrad, loadAvatar,
+  f, rr, gtext, glowText, bolt, crown, shield, star, sword, rainbowGrad, loadAvatar,
 };

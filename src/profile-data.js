@@ -112,6 +112,56 @@ function gatherStats(discordId) {
 
 // ── 메인 수집기 ──
 // target=User, member=GuildMember(nullable). interaction은 guild 접근용.
+function gatherEconomy(discordId) {
+  try {
+    const prof   = require('./economy/profile');
+    const mac    = require('./economy/macaron');
+    const market = require('./economy/market');
+    const inv    = require('./economy/inventory');
+    const cd     = require('./economy/cooldown');
+    const weaponMod = require('./economy/weapon');
+    const config = require('./economy/config');
+
+    const pr = prof.getProfile(discordId);
+    if (!pr) return null;
+
+    const dlimit = (track, def) => { try { return config.load(track).daily_limit || def; } catch (_) { return def; } };
+    const daily = (() => { try { return cd.getDaily(discordId); } catch (_) { return {}; } })();
+    const mkTrack = (lvField, expField, track, defLimit, cntField) => ({
+      lv: pr[lvField] || 1,
+      toNext: (() => { try { return prof.expToNext(track, pr[expField] || 0, pr[lvField] || 1); } catch (_) { return null; } })(),
+      used: daily[cntField] || 0,
+      limit: dlimit(track, defLimit),
+    });
+    const levels = {
+      macaron: mkTrack('macaron_lv','macaron_exp','macaron',20,'macaron_cnt'),
+      alba:    mkTrack('alba_lv','alba_exp','alba',50,'alba_cnt'),
+      dig:     mkTrack('dig_lv','dig_exp','dig',200,'dig_cnt'),
+    };
+
+    let weapon = null;
+    try {
+      const w = prof.getWeapon(discordId);
+      weapon = { name: weaponMod.weaponName(w.level), level: w.level, dur: w.dur, maxdur: w.maxdur,
+                 shards: w.shards, sellPrice: (weaponMod.rowAt(w.level).sell_price) || 0, max: weaponMod.maxLevel() };
+    } catch (_) {}
+
+    let macarons = [], macaronValue = 0;
+    try {
+      const counts = mac.counts(discordId), labels = mac.GRADE_LABEL(), prices = market.getPrices();
+      for (const g of market.GRADES) {
+        const qty = counts[g] || 0;
+        if (qty > 0) { const price = prices[g] || 0; macarons.push({ grade: g, label: labels[g] || g, qty, price }); macaronValue += qty * price; }
+      }
+    } catch (_) {}
+
+    let bag = [];
+    try { bag = inv.list(discordId).map(r => ({ label: inv.label(r.item_code), qty: r.qty })); } catch (_) {}
+
+    return { levels, weapon, macarons, macaronValue, bag };
+  } catch (_) { return null; }
+}
+
 function gatherProfile(interaction, target, member) {
   const nowSec = Math.floor(Date.now() / 1000);
   const discordId = target.id;
@@ -152,6 +202,7 @@ function gatherProfile(interaction, target, member) {
     loan: gatherLoan(discordId),
     streak,
     stats: gatherStats(discordId),
+    eco: gatherEconomy(discordId),
   };
 }
 
