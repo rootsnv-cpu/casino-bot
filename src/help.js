@@ -135,6 +135,22 @@ const TIP_PAGE = {
   ],
 };
 
+// 정적 페이지: 임시 음성채널(Join To Create) 안내
+const VOICE_PAGE = {
+  emoji: '🔊', title: '임시 음성채널',
+  lines: [
+    '**지정된 생성 채널(JTC)에 들어가면 네 전용 음성방이 자동으로 생겨!** 방이 비면 자동 삭제돼.',
+    '',
+    '`/음성` — 내 방 조작 (채널 주인만, 전부 나만 보이는 답장)',
+    '　✏️ 이름 · 👥 인원 · 🔒 잠금/잠금해제 · 👻 숨기기/보이기 · 🎚️ 비트레이트 · 🌐 지역 · 🔞 nsfw',
+    '　✅ 허용 · ⛔ 차단 · 📨 초대 · 👑 가져오기/넘기기 · 💬 상태 · 📝 텍스트채널 · 📣 구인 · 🔔 요청',
+    '',
+    '• 주인이 나가도 방은 남아 — `/음성 가져오기`로 빈 주인자리를 차지할 수 있어',
+    '• 잠긴 방은 `/음성 요청`으로 주인한테 입장 요청(수락/거절 버튼)',
+    '• 관리자가 설치한 **컨트롤 패널**의 드롭다운으로도 똑같이 조작 가능',
+  ],
+};
+
 // ── client.commands → 유저 명령어를 카테고리별 페이지 배열로 변환 ──
 function buildPages(commands) {
   const groups = {};
@@ -168,6 +184,7 @@ function buildPages(commands) {
   pages.push(CHALLENGE_PAGE); // 도전과제 안내
   pages.push(ECONOMY_PAGE);   // 경제 육성 시스템 안내
   pages.push(LOAN_PAGE);      // 셀프대출/신용도 안내
+  pages.push(VOICE_PAGE);    // 임시 음성채널 안내
   pages.push(TIP_PAGE);       // TIP은 항상 마지막
   return pages;
 }

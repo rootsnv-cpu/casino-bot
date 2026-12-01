@@ -268,6 +268,7 @@ client.once('ready', async () => {
   require('./src/retention').startScheduler(); // faucet 로그 90일 retention(길드별, 기본 ON)
   require('./src/tickets').startScheduler(client); // 티켓: 닫기요청 타임아웃 + 자동닫기(무응답/유휴)
   require('./src/voice-camp').restoreAll(client); // 음성 알박기: 저장된 상주 채널 복귀
+  require('./src/voice/jtc').restoreAndCleanup(client).catch(e => console.error('[JTC] 재시작 정리 실패:', e.message)); // 임시 음성채널: 빈 채널 정리 + DB 정합
 
   // ─── 경제 육성 시스템: config 검증 + 마카롱 시세 랜덤워크 스케줄러 ───
   try { require('./src/economy/config').validateAll(); console.log('[eco] config 확률표 검증 통과'); }
@@ -707,6 +708,9 @@ client.on('voiceStateUpdate', (oldState, newState) => {
   const isIn  = !!newState.channelId;
   if (!wasIn && isIn)  rewardManager.onVoiceJoin(userId, username, channelId);
   if (wasIn  && !isIn) rewardManager.onVoiceLeave(userId);
+  // 🔊 임시 음성채널(JTC) — 입장 생성/빈 채널 정리. 적립 로직과 독립(실패해도 적립 영향 X).
+  Promise.resolve(require('./src/voice/jtc').onVoiceStateUpdate(oldState, newState))
+    .catch(e => console.error('[JTC] voiceState 오류:', e.message));
 });
 
 // ─── 인터랙션 처리 ───
@@ -753,6 +757,11 @@ client.on('interactionCreate', async interaction => {
   // ── 🎫 티켓 시스템 (버튼/모달/셀렉트 통합 라우팅, 영속 customId — 재시작해도 동작) ──
   if ((interaction.isButton() || interaction.isModalSubmit() || interaction.isAnySelectMenu()) && /^(ticket_|tk_|mp_|tkfb_)/.test(interaction.customId || '')) {
     return require('./src/tickets').handleInteraction(interaction).catch(e => { console.error('[Ticket] 인터랙션:', e.message); });
+  }
+
+  // ── 🔊 임시 음성채널(JTC) 영속 라우팅 (버튼/셀렉트/모달, 재시작 생존) ──
+  if ((interaction.isButton() || interaction.isModalSubmit() || interaction.isAnySelectMenu()) && /^vc_/.test(interaction.customId || '')) {
+    return require('./src/handlers/voice-buttons').handle(interaction).catch(e => { console.error('[JTC] 인터랙션:', e.message); });
   }
 
   // ── 컨텍스트 메뉴(메시지/유저 우클릭 → 앱) ──
