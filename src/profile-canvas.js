@@ -293,9 +293,11 @@ async function drawProfile(o) {
     ctx.strokeStyle = EM; ctx.lineWidth = 1.5; rr(ctx, px, py, pw, ph, 9); ctx.stroke();
     gtext(ctx, lp, px + pw / 2, 62, f(16, 'bold'), EM, 6, 'center', 'middle');
   }
-  if (o.isOwner) ownerBadge(ctx, W - PAD, 40, 'right');
-  else if (o.isAdmin) adminBadge(ctx, W - PAD, 40, 'right');
-  titleBadges(ctx, o.titles, PAD + 150, 108, W - PAD - 420);
+  // 오너/관리자 배지를 칭호 앞(왼쪽 인라인)에 — 우측 잔액 텍스트와 겹침 방지
+  let trx = PAD + 150;
+  if (o.isOwner) trx += ownerBadge(ctx, trx, 108, 'left') + 10;
+  else if (o.isAdmin) trx += adminBadge(ctx, trx, 108, 'left') + 10;
+  titleBadges(ctx, o.titles, trx, 108, W - PAD - 420);
 
   // 헤더 우측: 잔액 + 랭킹
   gtext(ctx, '보유 포인트', W - PAD, 48, f(14, 'bold'), DIM, 0, 'right', 'middle');

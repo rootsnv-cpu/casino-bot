@@ -271,9 +271,21 @@ function background(ctx, W, H, tint) {
   try { ctx.letterSpacing = '0.4px'; } catch (_) {}   // 전역 자간: 카드 텍스트 균일 트래킹(measure+draw 동일 반영)
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, '#0C0E0D'); g.addColorStop(0.5, '#0A0B0C'); g.addColorStop(1, '#050607');
+  // 커스텀 배경 유저: 이미지를 깔고 → 프리미엄 그라디언트를 반투명으로 덮음(가독성) → 틴트.
+  // 완전 불투명이 아니라 ~68%라 뒤 커스텀 배경이 은은히 비친다.
+  if (BG_ID && OG.drawUserBg(ctx, W, H, BG_ID, 0)) {
+    ctx.save();
+    ctx.globalAlpha = 0.68;                       // 테마 68% 덮기 → 이미지 ~32% 비침
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+    const rgc = ctx.createRadialGradient(W/2, 30, 20, W/2, 30, W*0.75);
+    const tc = PINK_MODE ? 'rgba(244,114,182,0.12)' : (tint || 'rgba(47,191,132,0.13)');
+    rgc.addColorStop(0, tc); rgc.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rgc; ctx.fillRect(0, 0, W, H*0.7);
+    ctx.restore();
+    return;
+  }
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  // 커스텀 배경 유저: 배경 이미지를 깔고 검정 오버레이(가독성). 이후 UI 요소가 위에 그려짐.
-  if (BG_ID && OG.drawUserBg(ctx, W, H, BG_ID)) return;
   const rg = ctx.createRadialGradient(W/2, 30, 20, W/2, 30, W*0.75);
   const _tint = PINK_MODE ? 'rgba(244,114,182,0.18)' : (tint || 'rgba(47,191,132,0.20)');
   rg.addColorStop(0, _tint); rg.addColorStop(1, 'rgba(0,0,0,0)');
