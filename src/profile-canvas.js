@@ -44,9 +44,9 @@ function statChip(ctx, x, y, w, h, topLabel, value, sub, col, active) {
   rr(ctx, x, y, w, h, 12); ctx.fill();
   ctx.strokeStyle = active ? col + '88' : 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1.2;
   rr(ctx, x, y, w, h, 12); ctx.stroke();
-  gtext(ctx, topLabel, x + 16, y + 20, f(12.5, 'bold'), active ? col : DIM, active ? 5 : 0, 'left', 'middle');
-  gtext(ctx, value, x + 16, y + h / 2 + 8, f(21, 'bold'), active ? WHITE : DIM, 0, 'left', 'middle');
-  if (sub) gtext(ctx, sub, x + 16, y + h - 15, f(11.5, 'bold'), DIM, 0, 'left', 'middle');
+  gtext(ctx, topLabel, x + 16, y + 22, f(12.5, 'bold'), active ? col : DIM, active ? 5 : 0, 'left', 'middle');
+  gtext(ctx, value, x + 16, y + 52, f(21, 'bold'), active ? WHITE : DIM, 0, 'left', 'middle');
+  if (sub) gtext(ctx, sub, x + 16, y + h - 18, f(11.5, 'bold'), DIM, 0, 'left', 'middle');
 }
 
 async function drawProfile(o) {
@@ -58,7 +58,7 @@ async function drawProfile(o) {
   const invBodyH = invRows > 0 ? invRows * rowH : 34;
   const statBodyH = stats.length > 0 ? stats.length * statH : 34;
 
-  const headerH = 150, balH = 138, chipsH = 100, secTitleH = 44;
+  const headerH = 150, balH = 138, chipsH = 112, secTitleH = 44;
   const H = headerH + balH + chipsH
     + secTitleH + invBodyH + 16
     + secTitleH + statBodyH + 26;
@@ -111,7 +111,7 @@ async function drawProfile(o) {
 
   // ── 스탯 칩 3종 (부스트 / 대출 / 출석) ──
   y = headerH + balH;
-  const gap = 14, cw = (W - 2 * PAD - 2 * gap) / 3, ch = 78, cy0 = y;
+  const gap = 14, cw = (W - 2 * PAD - 2 * gap) / 3, ch = 92, cy0 = y;
   // 부스트
   {
     const b = o.boost, active = !!b;
