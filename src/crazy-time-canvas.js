@@ -52,7 +52,8 @@ function drawCrazyWheel(opts = {}) {
   const spots=[['1','1x'],['2','2x'],['5','5x'],['10','10x'],['coinflip','🪙 코인'],['pachinko','🔵 파친코'],['cashhunt','📦 헌트'],['crazytime','🎡 크레이지']];
   const sy=198;
   for (let i=0;i<spots.length;i++){ const col=i%2,row=Math.floor(i/2),bx=px+col*(pw/2),by=sy+row*50; rr(ctx,bx+4,by,pw/2-8,42,8); ctx.fillStyle=SEG_COLOR[spots[i][0]]+'cc'; ctx.fill(); if(phase==='result'&&spots[i][0]===seg){ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();} gtext(ctx,spots[i][1],bx+pw/4,by+21,f(15,'bold'),'#fff','center'); }
-  if (phase==='result' && seg) gtext(ctx,`${SEG_LABEL[seg]||seg} 당첨!`,cx,cy+r+44,f(22,'bold'),'#22c55e','center');
+  // 결과 당첨 문구: 휠 아래(cy+r+44=564)는 캔버스(H=560) 밖으로 나가 하단 히스토리와 겹침 → 우측 컬럼 빈 공간에 배치
+  if (phase==='result' && seg) gtext(ctx,`${SEG_LABEL[seg]||seg} 당첨!`,px+pw/2,466,f(26,'bold'),'#22c55e','center');
   gtext(ctx,'최근  '+history.slice(-14).map(h=>SEG_LABEL[h]||h).join(' · '),W/2,H-16,f(12),'rgba(248,250,252,0.6)','center');
   return cv.toBuffer('image/png');
 }

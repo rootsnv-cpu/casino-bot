@@ -20,9 +20,10 @@ async function drawRankCard(o) {
   const img = await P.loadAvatar(o.avatarUrl);
   P.avatarCircle(ctx, img, 110, 176, 64, C.cyan, o.username);
 
-  // 이름 + 칭호
-  P.gtext(ctx, o.username, 200, 120, P.f(30, 'bold'), C.white, 4, 'left', 'middle');
-  try { ctx.font = P.f(30, 'bold'); const unw = ctx.measureText(o.username).width; P.titleBadges(ctx, o.titles, 200 + unw + 16, 120, 560); } catch (_) {}
+  // 이름 + 칭호 — 우측 순위 배지(rbx=536)와 겹치지 않게 이름 길이 클램프 + 칭호 한계선을 배지 앞(524)으로
+  const nm = P.clipName ? P.clipName(o.username, 12) : o.username;
+  P.gtext(ctx, nm, 200, 120, P.f(30, 'bold'), C.white, 4, 'left', 'middle');
+  try { ctx.font = P.f(30, 'bold'); const unw = ctx.measureText(nm).width; P.titleBadges(ctx, o.titles, 200 + unw + 16, 120, 524); } catch (_) {}
 
   // 레벨 대형 표기
   P.gtext(ctx, '레벨', 200, 162, P.f(15, 'bold'), C.dim, 0, 'left', 'middle');

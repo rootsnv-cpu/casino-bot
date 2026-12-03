@@ -64,10 +64,12 @@ module.exports = {
       return `**#${item.id}** ${item.name}${durText} — ${typeLabel} | **${item.price.toLocaleString()}P** | 재고: ${stockText}`;
     });
 
+    const bal = queries.getBalance.get(interaction.user.id)?.balance ?? 0;
+
     const embed = new EmbedBuilder()
       .setColor(0xfee75c)
       .setTitle('🛒 상점')
-      .setDescription(lines.join('\n') + tagText)
+      .setDescription(`💰 **보유 포인트:** ${bal.toLocaleString()} P\n\n` + lines.join('\n') + tagText)
       .setFooter({ text: '아래에서 구매할 아이템을 선택하세요' })
       .setTimestamp();
 

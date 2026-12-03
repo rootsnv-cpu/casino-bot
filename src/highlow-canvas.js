@@ -54,17 +54,18 @@ function drawHighlowCanvas(opts) {
   gtext(ctx,badge,W-PAD-bw/2,HEADER_H/2,f(14,'bold'),bcol,0,'center','middle');
 
   // 좌측 정보 패널
-  const px = PAD, py = HEADER_H+16, pw = 300, ph = 150;
+  // 배당(x..)·예상수령은 각자 한 줄(라벨 좌 / 값 우)로 세로 분리 — 좌우 나란히 두면 큰 값끼리 겹침.
+  const px = PAD, py = HEADER_H+16, pw = 330, ph = 150;
   ctx.fillStyle = 'rgba(255,255,255,0.03)'; rr(ctx,px,py,pw,ph,14); ctx.fill();
   ctx.strokeStyle = 'rgba(216,199,155,0.2)'; ctx.lineWidth=1; rr(ctx,px,py,pw,ph,14); ctx.stroke();
   gtext(ctx,'스텝', px+20, py+26, f(14,'bold'), C.dim, 0, 'left','middle');
   gtext(ctx,`${opts.steps}${opts.maxSteps?' / '+opts.maxSteps:''}`, px+pw-20, py+26, f(18,'bold'), C.white, 0, 'right','middle');
-  gtext(ctx,'베팅', px+20, py+52, f(14,'bold'), C.dim, 0, 'left','middle');
-  gtext(ctx,`${(opts.bet||0).toLocaleString()} P`, px+pw-20, py+52, f(18,'bold'), C.white, 0, 'right','middle');
-  gtext(ctx,'현재 배당', px+20, py+80, f(13,'bold'), C.dim, 0, 'left','top');
-  gtext(ctx,`x${(opts.mult||0).toFixed(2)}`, px+20, py+100, f(34,'bold'), C.gold, 16, 'left','top');
-  gtext(ctx,'예상 수령', px+pw-20, py+84, f(13,'bold'), C.dim, 0, 'right','top');
-  gtext(ctx,`${(opts.payout||0).toLocaleString()} P`, px+pw-20, py+104, f(22,'bold'), C.green, 8, 'right','top');
+  gtext(ctx,'베팅', px+20, py+54, f(14,'bold'), C.dim, 0, 'left','middle');
+  gtext(ctx,`${(opts.bet||0).toLocaleString()} P`, px+pw-20, py+54, f(18,'bold'), C.white, 0, 'right','middle');
+  gtext(ctx,'현재 배당', px+20, py+88, f(13,'bold'), C.dim, 0, 'left','middle');
+  gtext(ctx,`x${(opts.mult||0).toFixed(2)}`, px+pw-20, py+88, f(28,'bold'), C.gold, 14, 'right','middle');
+  gtext(ctx,'예상 수령', px+20, py+122, f(13,'bold'), C.dim, 0, 'left','middle');
+  gtext(ctx,`${(opts.payout||0).toLocaleString()} P`, px+pw-20, py+122, f(22,'bold'), C.green, 8, 'right','middle');
 
   // 현재 카드 (우측 크게)
   const CW=124, CH=176, curX=W-CW-42, curY=HEADER_H+30;
