@@ -18,6 +18,7 @@ const WATCH = {
   [AuditLogEvent.WebhookCreate]: { key: 'webhook',        label: '웹훅 생성' },
 };
 const windows = new Map(); // guild:exec -> [ts]
+const botSeen = new Map(); // guild:botId -> ts  의심봇 감지 더블파이어(게이트웨이 리줌) 방지
 
 function register(client) {
   client.on('guildAuditLogEntryCreate', async (entry, guild) => {
@@ -46,6 +47,11 @@ function register(client) {
       if (!member.user || !member.user.bot) return;
       enterGuild(member.guild.id);
       if (!security.isSetup() || !security.suspiciousBotOn()) return;
+      // 입장 더블파이어 방지 — 안 막으면 의심봇 로그+오너DM이 두 번 간다
+      const _bk = member.guild.id + ':' + member.id, _bnow = Date.now();
+      if (botSeen.get(_bk) > _bnow - 15000) return;
+      botSeen.set(_bk, _bnow);
+      if (botSeen.size > 200) for (const [k, t] of botSeen) if (t <= _bnow - 15000) botSeen.delete(k);
       const p = member.permissions;
       const dangerous = p.has(PermissionFlagsBits.Administrator) || p.has(PermissionFlagsBits.BanMembers) ||
         p.has(PermissionFlagsBits.ManageGuild) || p.has(PermissionFlagsBits.ManageRoles) || p.has(PermissionFlagsBits.ManageChannels);

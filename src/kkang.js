@@ -31,6 +31,7 @@ function bumpJoin(uid) { const n = joinCount(uid) + 1; security.sv('kkang_join:'
 function resetJoin(uid) { security.sv('kkang_join:' + uid, '0'); }
 
 const counts = new Map(); // guildId -> { d, n } 오늘 집행 수
+const seenJoin = new Map(); // guild:uid -> ts  입장 이벤트 더블파이어(게이트웨이 리줌 등) 방지
 function today() { return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10); } // KST
 function bump(gid) { const d = today(); const c = counts.get(gid); if (!c || c.d !== d) { counts.set(gid, { d, n: 1 }); return 1; } c.n++; return c.n; }
 function todayCount(gid) { const c = counts.get(gid); return (c && c.d === today()) ? c.n : 0; }
@@ -61,6 +62,11 @@ function register(client) {
     try {
       if (!member.guild) return;
       enterGuild(member.guild.id);
+      // 입장 더블파이어 방지 — 안 막으면 bumpJoin 누적횟수가 2씩 뛰고 이중 강퇴/로그 발생
+      const _sk = member.guild.id + ':' + member.id, _snow = Date.now();
+      if (seenJoin.get(_sk) > _snow - 15000) return;
+      seenJoin.set(_sk, _snow);
+      if (seenJoin.size > 500) for (const [k, t] of seenJoin) if (t <= _snow - 15000) seenJoin.delete(k);
       if (!shouldCut(member)) return;
       const d = days();
       const ageDays = Math.floor((Date.now() - member.user.createdTimestamp) / DAY);

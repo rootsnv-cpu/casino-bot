@@ -313,15 +313,22 @@ function register(client) {
           !dupSeen('nick:' + guild.id + ':' + newM.id + ':' + (oldM.nickname || '∅') + '>' + (newM.nickname || '∅'))) {
         await sleep(500);
         const res = await auditActor(guild, AuditLogEvent.MemberUpdate, newM.id);
-        const by = actorLine(res, '본인 변경');
-        const e = new EmbedBuilder().setColor(0x3b82f6).setTitle('✏️ 닉네임 변경')
-          .setDescription(
-            '**대상**: <@' + newM.id + '> `' + newM.user.tag + '`\n' +
-            '**변경자**: ' + by + '\n' +
-            '· 이전: ' + (oldM.nickname ? ('`' + clip(oldM.nickname, 80) + '`') : '없음') + '\n' +
-            '· 변경: ' + (newM.nickname ? ('`' + clip(newM.nickname, 80) + '`') : '없음'))
-          .setTimestamp();
-        await emit(guild, 'user', e);
+        // 유령 닉변경 거르기: 실제 닉변경(관리자/본인)이면 감사로그에 반드시 집행자 기록이 남는다.
+        //  권한이 있는데(perm) 최근 집행자가 없으면 = 캐시 재적재로 oldM.nickname이 비어 생긴 오탐 → 스킵.
+        //  (멤버 캐시 maxSize 2000 + 1h 스위퍼로 멤버가 자주 evict → 재적재 시 oldM.nickname=null)
+        if (res && res.perm !== false && !res.executor) {
+          console.log('[ServerLog] 유령 닉변경 스킵(감사로그 無):', guild.id, newM.id, oldM.nickname || '∅', '→', newM.nickname || '∅');
+        } else {
+          const by = actorLine(res, '본인 변경');
+          const e = new EmbedBuilder().setColor(0x3b82f6).setTitle('✏️ 닉네임 변경')
+            .setDescription(
+              '**대상**: <@' + newM.id + '> `' + newM.user.tag + '`\n' +
+              '**변경자**: ' + by + '\n' +
+              '· 이전: ' + (oldM.nickname ? ('`' + clip(oldM.nickname, 80) + '`') : '없음') + '\n' +
+              '· 변경: ' + (newM.nickname ? ('`' + clip(newM.nickname, 80) + '`') : '없음'))
+            .setTimestamp();
+          await emit(guild, 'user', e);
+        }
       }
 
       // 역할 추가/제거
@@ -331,17 +338,24 @@ function register(client) {
           !dupSeen('role:' + guild.id + ':' + newM.id + ':+' + [...added.keys()].sort().join(',') + '-' + [...removed.keys()].sort().join(','))) {
         await sleep(500);
         const res = await auditActor(guild, AuditLogEvent.MemberRoleUpdate, newM.id);
-        const by = actorLine(res, '본인/시스템');
-        const lines = [];
-        if (added.size)   lines.push('➕ 부여: ' + [...added.values()].map(r => '<@&' + r.id + '>').join(' '));
-        if (removed.size) lines.push('➖ 회수: ' + [...removed.values()].map(r => '<@&' + r.id + '>').join(' '));
-        const e = new EmbedBuilder().setColor(0x8b5cf6).setTitle('🏷️ 역할 변경')
-          .setDescription(
-            '**대상**: <@' + newM.id + '> `' + newM.user.tag + '`\n' +
-            '**변경자**: ' + by + '\n' +
-            lines.join('\n'))
-          .setTimestamp();
-        await emit(guild, 'role', e);
+        // 유령 역할변경 거르기(닉과 동형): 캐시 재적재로 oldM.roles가 비면 보유역할 전체가 "부여"로 오탐.
+        //  대량(3+) 부여 + 회수 없음 + 감사로그 집행자 없음 = 실제 변경 아님 → 스킵.
+        //  (실제 대량 부여는 관리자/봇 집행자가 반드시 남으므로 정상 로깅됨)
+        if (!(res && res.executor) && res && res.perm !== false && added.size >= 3 && removed.size === 0) {
+          console.log('[ServerLog] 유령 역할변경 스킵(재적재 추정):', guild.id, newM.id, '+' + added.size);
+        } else {
+          const by = actorLine(res, '본인/시스템');
+          const lines = [];
+          if (added.size)   lines.push('➕ 부여: ' + [...added.values()].map(r => '<@&' + r.id + '>').join(' '));
+          if (removed.size) lines.push('➖ 회수: ' + [...removed.values()].map(r => '<@&' + r.id + '>').join(' '));
+          const e = new EmbedBuilder().setColor(0x8b5cf6).setTitle('🏷️ 역할 변경')
+            .setDescription(
+              '**대상**: <@' + newM.id + '> `' + newM.user.tag + '`\n' +
+              '**변경자**: ' + by + '\n' +
+              lines.join('\n'))
+            .setTimestamp();
+          await emit(guild, 'role', e);
+        }
       }
     } catch (err) { console.error('[ServerLog] memberUpdate:', err.message); }
   });
