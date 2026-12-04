@@ -20,6 +20,21 @@ const MAX_BYTES = 8 * 1024 * 1024;      // 개당 상한 (8MB — 비부스트 �
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function clip(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
+// ── 중복 로그 억제 ──
+//  discord.js는 한 동작(닉변/역할/음성입퇴장 등)에 guildMemberUpdate·voiceStateUpdate를
+//  두 번 이상 쏘는 경우가 있고(캐시 스위핑·유저객체 번들·게이트웨이 리줌), 핸들러엔 dedup이 없어
+//  같은 로그가 겹쳐 찍혔다. (키=행동 시그니처) 기준 TTL 창 안의 중복을 접는다.
+//  억제될 때 콘솔 1줄 → 실제로 두 번 오는지 라이브로 확인 가능. 인메모리(재시작 초기화, 무해).
+const _dedup = new Map(); // sigKey -> 만료 ts(ms)
+function dupSeen(key, ttlMs = 5000) {
+  const now = Date.now();
+  if (_dedup.size > 1000) for (const [k, exp] of _dedup) if (exp <= now) _dedup.delete(k); // 기회적 정리
+  const exp = _dedup.get(key);
+  if (exp && exp > now) { console.log('[ServerLog] 중복 억제:', key); return true; }
+  _dedup.set(key, now + ttlMs);
+  return false;
+}
+
 // 음성 체류시간 계산용 — 입장 시각을 메모리에 보관(`guildId:userId`). 재시작 시 초기화(허용).
 const voiceSessions = new Map();
 function fmtDur(ms) {
@@ -155,6 +170,7 @@ function register(client) {
       if (!msg.guild) return;
       if (msg.system) return;
       if (msg.author && msg.author.bot) return;
+      if (dupSeen('del:' + msg.id, 10000)) return; // 같은 메시지 삭제 이벤트 중복 방지
 
       // 미러 보관본 조회 (캐시에 없거나 내용이 비었을 때 폴백)
       const arch = archive.get(msg.guild.id, msg.id);
@@ -225,6 +241,8 @@ function register(client) {
       // 미러를 최신본으로 갱신 → 다음 수정의 "이전"이 정확해짐
       if (newMsg.content != null) archive.updateContent(guild.id, newMsg.id, newContent);
 
+      if (dupSeen('edit:' + newMsg.id + ':' + clip(newContent, 80))) return; // 같은 수정 이벤트 중복 방지
+
       const before = rawBefore != null
         ? (rawBefore || '*(없음)*') + (oldMsg.partial || oldMsg.content == null ? '  *(미러 기록)*' : '')
         : '*(이전 내용이 캐시에도 미러에도 없음 — 미러 시작 전 메시지)*';
@@ -244,6 +262,7 @@ function register(client) {
   // ── 유저로그: 입장 ──
   client.on('guildMemberAdd', async (member) => {
     try {
+      if (dupSeen('add:' + member.guild.id + ':' + member.id)) return; // 입장 이벤트 중복 방지
       const created = Math.floor(member.user.createdTimestamp / 1000);
       const e = new EmbedBuilder().setColor(0x22c55e).setTitle('📥 멤버 입장')
         .setThumbnail(member.user.displayAvatarURL())
@@ -258,6 +277,7 @@ function register(client) {
   client.on('guildMemberRemove', async (member) => {
     try {
       const guild = member.guild;
+      if (dupSeen('rem:' + guild.id + ':' + member.id)) return; // 퇴장 이벤트 중복 방지
       const roles = member.roles
         ? [...member.roles.cache.filter(r => r.id !== guild.id).values()].map(r => r.name).slice(0, 15).join(', ')
         : '';
@@ -289,7 +309,8 @@ function register(client) {
       if (!guild) return;
 
       // 닉네임 변경
-      if (oldM.nickname !== newM.nickname) {
+      if (oldM.nickname !== newM.nickname &&
+          !dupSeen('nick:' + guild.id + ':' + newM.id + ':' + (oldM.nickname || '∅') + '>' + (newM.nickname || '∅'))) {
         await sleep(500);
         const res = await auditActor(guild, AuditLogEvent.MemberUpdate, newM.id);
         const by = actorLine(res, '본인 변경');
@@ -306,7 +327,8 @@ function register(client) {
       // 역할 추가/제거
       const added   = newM.roles.cache.filter(r => !oldM.roles.cache.has(r.id));
       const removed = oldM.roles.cache.filter(r => !newM.roles.cache.has(r.id));
-      if (added.size || removed.size) {
+      if ((added.size || removed.size) &&
+          !dupSeen('role:' + guild.id + ':' + newM.id + ':+' + [...added.keys()].sort().join(',') + '-' + [...removed.keys()].sort().join(','))) {
         await sleep(500);
         const res = await auditActor(guild, AuditLogEvent.MemberRoleUpdate, newM.id);
         const by = actorLine(res, '본인/시스템');
@@ -343,6 +365,7 @@ function register(client) {
       // 입장
       if (!oldCh && newCh) {
         voiceSessions.set(key, { channelId: newCh, since: now });
+        if (dupSeen('vj:' + key + ':' + newCh, 1500)) return;
         const e = new EmbedBuilder().setColor(0x22c55e).setTitle('🔊 음성 입장')
           .setThumbnail(member.user.displayAvatarURL())
           .setDescription(who + '\n· 채널: <#' + newCh + '>')
@@ -355,6 +378,7 @@ function register(client) {
         const sess = voiceSessions.get(key);
         voiceSessions.delete(key);
         const dur = sess && sess.channelId === oldCh ? fmtDur(now - sess.since) : null;
+        if (dupSeen('vl:' + key + ':' + oldCh, 1500)) return;
         const e = new EmbedBuilder().setColor(0x6b7280).setTitle('🔇 음성 퇴장')
           .setThumbnail(member.user.displayAvatarURL())
           .setDescription(who + '\n· 채널: <#' + oldCh + '>' + (dur ? '\n· 머물 시간: **' + dur + '**' : ''))
@@ -367,6 +391,7 @@ function register(client) {
         const sess = voiceSessions.get(key);
         const dur = sess && sess.channelId === oldCh ? fmtDur(now - sess.since) : null;
         voiceSessions.set(key, { channelId: newCh, since: now });
+        if (dupSeen('vm:' + key + ':' + oldCh + '>' + newCh, 1500)) return;
         const e = new EmbedBuilder().setColor(0x3b82f6).setTitle('🔀 음성 이동')
           .setThumbnail(member.user.displayAvatarURL())
           .setDescription(who + '\n· 이전: <#' + oldCh + '>' + (dur ? ' (머물 시간 **' + dur + '**)' : '') + '\n· 이동: <#' + newCh + '>')
